@@ -182,7 +182,7 @@ export function SheetEditor() {
     const isApplyingRemoteRef = useRef(false);
     const prevDataForBroadcastRef = useRef<Map<string, CellProps> | null>(null);
     const broadcastCellsRef = useRef<(sheetIndex: number, cells: CellSyncItem[]) => void>(() => {});
-    const isViewerRef = useRef(false);
+    const editLockedRef = useRef(true);
 
     // Presence is keyed on the Drive file id and carries the editor's own cell
     // model, so it does not care which format the file is stored in. It used to
@@ -386,7 +386,12 @@ export function SheetEditor() {
     });
 
     const isViewer = persist.yourRole === 'viewer';
-    useEffect(() => { isViewerRef.current = isViewer; }, [isViewer]);
+    // No edits until the stored workbook is in (issue #265): a cell typed into the
+    // empty grid the editor mounts with is replaced by the load a moment later, so
+    // the grid is locked as it is for a viewer until then. The menu keeps the role
+    // alone, or it would lose its Edit and Format menus for the length of a load.
+    const editLocked = isViewer || !persist.contentLoaded;
+    useEffect(() => { editLockedRef.current = editLocked; }, [editLocked]);
 
     // ── Cross-sheet reference helper ─────────────────────────────────────────
     // Builds the SheetRef[] array needed by computeCell / propagateDeps so that
@@ -573,7 +578,7 @@ export function SheetEditor() {
     // Cell formatting, from anywhere in the editor including the formula bar — but not from a
     // contenteditable (the title, a text box), which formats its own text.
     const cellFormat = (run: () => void) => () => {
-        if (isViewerRef.current) return false;
+        if (editLockedRef.current) return false;
         if ((document.activeElement as HTMLElement | null)?.isContentEditable) return false;
         run();
     };
@@ -672,7 +677,7 @@ export function SheetEditor() {
             return;
         }
 
-        if (isViewerRef.current) return;
+        if (editLockedRef.current) return;
 
         if (e.key === 'Delete' || e.key === 'Backspace') {
             e.preventDefault();
@@ -759,7 +764,7 @@ export function SheetEditor() {
 
     const activateCell = editing.stableOnCellActivate;
     const handleCellContextMenu = useCallback((cellId: string, x: number, y: number) => {
-        if (isViewer) return;
+        if (editLocked) return;
         if (!isCellSelected(cellId)) {
             activateCell(cellId);
         }
@@ -782,7 +787,7 @@ export function SheetEditor() {
         }
 
         setContextMenu({ cellId, x, y });
-    }, [isViewer, isCellSelected, activateCell, spellCheck, nspell, dataRef, showCellSpelling]);
+    }, [editLocked, isCellSelected, activateCell, spellCheck, nspell, dataRef, showCellSpelling]);
 
     const handleApplySuggestion = useCallback((word: string) => {
         if (!contextMenu || !spellWord) return;
@@ -1593,13 +1598,13 @@ export function SheetEditor() {
     // menu acts on every selected row/column; right-clicking outside selects
     // just the header under the cursor first.
     const openHeaderContextMenu = useCallback((axis: HeaderAxis, index: number, x: number, y: number) => {
-        if (isViewer) return;
+        if (editLocked) return;
         const current = headerSelectionRef.current;
         if (!current || current.axis !== axis || !current.indices.includes(index)) {
             handleHeaderSelect(axis, index, {});
         }
         setHeaderContextMenu({ type: axis, index, x, y });
-    }, [isViewer, handleHeaderSelect]);
+    }, [editLocked, handleHeaderSelect]);
 
     const handleColHeaderContextMenu = useCallback(
         (colIndex: number, x: number, y: number) => openHeaderContextMenu('col', colIndex, x, y),
@@ -1667,13 +1672,13 @@ export function SheetEditor() {
 
     // ── Resize handlers ──────────────────────────────────────────────────────
     const handleColResize = (colIndex: number, width: number) => {
-        if (isViewer) return;
+        if (editLocked) return;
         setColWidths(prev => { const next = new Map(prev); next.set(colIndex, width); return next; });
         dirtyRef.current = true;
     };
 
     const handleRowResize = (rowIndex: number, height: number) => {
-        if (isViewer) return;
+        if (editLocked) return;
         setRowHeights(prev => { const next = new Map(prev); next.set(rowIndex, height); return next; });
         dirtyRef.current = true;
     };
@@ -1747,7 +1752,7 @@ export function SheetEditor() {
                     onOpenFindReplace={() => setFindReplaceMode('replace')}
                     cellStyle={editing.selectedCellStyle}
                     onStyleChange={applyStyleToSelection}
-                    formatDisabled={!selectionAnchor || isViewer}
+                    formatDisabled={!selectionAnchor || editLocked}
                     isMerged={editing.isMerged}
                     onMergeCells={editing.mergeCells}
                     onInsertChart={() => setShowChartDialog(true)}
@@ -1761,11 +1766,11 @@ export function SheetEditor() {
                         ref={titleInputRef}
                         data-testid="worksheet.name"
                         className={styles.titleInput}
-                        contentEditable={!isViewer}
+                        contentEditable={!editLocked}
                         suppressContentEditableWarning={true}
                         spellCheck={spellCheck}
-                        onKeyDown={isViewer ? undefined : e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
-                        onBlur={isViewer ? undefined : persist.updateTitle}
+                        onKeyDown={editLocked ? undefined : e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
+                        onBlur={editLocked ? undefined : persist.updateTitle}
                     />
                 </div>
                 <div className={styles.actions} style={{ marginLeft: 'auto' }}>
@@ -1818,13 +1823,13 @@ export function SheetEditor() {
                 onToggleAllFunctions={editing.toggleAllFunctions}
                 onFunctionSelect={editing.handleFunctionSelect}
                 spellCheck={false}
-                readOnly={isViewer}
+                readOnly={editLocked}
             />
 
             <StyleToolbar
                 cellStyle={editing.selectedCellStyle}
                 onStyleChange={applyStyleToSelection}
-                disabled={!selectionAnchor || isViewer}
+                disabled={!selectionAnchor || editLocked}
                 onUndo={history.undo}
                 onRedo={history.redo}
                 canUndo={history.historyLen.undo > 0}
@@ -1933,7 +1938,7 @@ export function SheetEditor() {
                     setSheetColors={sheets.setSheetColors}
                     activeSheetIndex={sheets.activeSheetIndex}
                     dirtyRef={dirtyRef}
-                    readOnly={isViewer}
+                    readOnly={editLocked}
                     onSwitchSheet={(idx) => {
                         // Flush before switchSheet updates activeSheetIndexRef, so
                         // the current sheet's charts land in the correct slot.

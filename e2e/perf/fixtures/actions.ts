@@ -201,6 +201,12 @@ export async function toggleFilterChip(page: Page, label: string): Promise<void>
 export async function openDoc(page: Page, fileId: string): Promise<void> {
   await page.goto(`/docs/editor?id=${fileId}`);
   await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: RENDER_TIMEOUT });
+  // Editable is what "the document's own content is in" looks like (issue #265):
+  // the editor mounts read-only on an empty placeholder paragraph, which the
+  // paragraph check below would otherwise accept, and opens once the stored
+  // body has been applied.
+  await expect(page.locator('.ProseMirror[contenteditable="true"]'))
+    .toBeVisible({ timeout: RENDER_TIMEOUT });
   await expect(page.locator('.ProseMirror p, .ProseMirror h1, .ProseMirror h2').first())
     .toBeVisible({ timeout: RENDER_TIMEOUT });
 }

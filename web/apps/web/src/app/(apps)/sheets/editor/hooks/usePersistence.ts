@@ -199,6 +199,19 @@ export function usePersistence({
     // loadCount increments every time load() completes successfully.
     // The autosave useEffect depends on it so it restarts (with cleanup) on each reload.
     const [loadCount, setLoadCount] = useState(0);
+    /**
+     * Whether the grid holds this spreadsheet's stored content (issue #265).
+     * Until a load has applied it, the grid is the empty one the editor mounts
+     * with, and a save would write that over the workbook — so nothing saves,
+     * and the editor locks the grid. Cleared when a load starts, since a reload
+     * (a version restore) is replacing what is on screen too.
+     */
+    const [contentLoaded, setContentLoaded] = useState(false);
+    const contentLoadedRef = useRef(false);
+    const markContentLoaded = (loaded: boolean) => {
+        contentLoadedRef.current = loaded;
+        setContentLoaded(loaded);
+    };
     const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     // Always points to the latest save function so the flush-on-unmount effect
     // (which uses empty deps) can call it without a stale closure.
@@ -290,6 +303,10 @@ export function usePersistence({
         writeXlsx(model, storedPackageRef.current ?? undefined);
 
     const save = async ({ keepalive = false }: SaveOptions = {}) => {
+        // The grid is not the spreadsheet yet: saving it would replace the
+        // stored workbook with it (issue #265). Every save comes through here —
+        // the timer, leaving the page, Back, an import.
+        if (!contentLoadedRef.current) return;
         const transport = { signal: abortAfter(SAVE_DEADLINE_MS), keepalive };
         // Checked before the office branch, not after: office-mode bytes are
         // encrypted too. They used not to be, on the grounds that "downloading
@@ -348,6 +365,8 @@ export function usePersistence({
     saveRef.current = save;
 
     const manualSave = async () => {
+        // A version of the empty grid would be a version of nothing (issue #265).
+        if (!contentLoadedRef.current) return;
         // No key, no write. The plaintext fallback
         // this used to have wrote a readable version snapshot of an encrypted
         // spreadsheet, which is a file with no key ref and so no way back
@@ -515,6 +534,7 @@ export function usePersistence({
         // colWidths/rowHeights save-on-change effect with stale unsaved state.
         dirtyRef.current = false;
         loadBlockedRef.current = false;
+        markContentLoaded(false);
 
         // Waited for, not sampled: the editor fires this off `dekResolved`,
         // which is true while a brand-new spreadsheet's key is still being
@@ -576,6 +596,7 @@ export function usePersistence({
                 // zero bytes as one would only raise "failed to open" on every
                 // new spreadsheet.
                 if (plain.byteLength === 0) {
+                    markContentLoaded(true);
                     setLoadCount(c => c + 1);
                     await queueSave();
                     return;
@@ -597,6 +618,7 @@ export function usePersistence({
                 // parse it back, a whole extra pass over every cell.
                 const file = legacy ? (JSON.parse(legacy) as SheetFile) : await readXlsx(plain);
                 await applySheetFile(file);
+                markContentLoaded(true);
                 setLoadCount(c => c + 1);
                 previewSheetRef.current = file.sheets[0];
                 preview.loaded(sheetFirstPageSignature(file.sheets[0]), !!meta.coverThumbnailUrl);
@@ -673,6 +695,8 @@ export function usePersistence({
         title,
         setTitle,
         yourRole,
+        /** Whether the stored content is in the grid yet; nothing may edit or save before it is. */
+        contentLoaded,
         load,
         /**
          * Queued, not the raw `save`. Callers outside this hook — the back

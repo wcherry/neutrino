@@ -679,6 +679,9 @@ export function SlideEditor() {
     {
       const meta = officeFileMetaRef.current;
       if (!meta) throw new Error('office-meta-missing');
+      // The backstop for every caller above (issue #265): the deck on screen
+      // is not this file's until the load has applied it.
+      if (!contentAppliedRef.current) throw new Error('content-not-loaded');
       if (!dekRef.current) throw new Error('no-dek');
       // The package carries both halves: the PowerPoint deck other tools
       // read, and this editor's own presentation model, which is what keeps
@@ -750,6 +753,11 @@ export function SlideEditor() {
   }, [contentMutation]);
 
   const scheduleAutoSave = useCallback((pres: SlidePresentation) => {
+    // Nothing is saved before the stored deck is in (issue #265): until then
+    // the deck on screen is `makeDefaultPresentation()`, and writing it — or an
+    // edit of it — would replace the file. The load does not save what it
+    // applies, so a write that landed first would never be put right.
+    if (!contentAppliedRef.current) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     hasEditedRef.current = true;
     setSaveStatus('unsaved');
@@ -760,6 +768,10 @@ export function SlideEditor() {
   }, [contentMutation]);
 
   function updatePresentation(updater: (p: SlidePresentation) => SlidePresentation) {
+    // Every edit comes through here, so this is the deck's read-only gate while
+    // it loads (issue #265): an edit of the default deck would be replaced by
+    // the load a moment later anyway, and must never be saved over the file.
+    if (!contentAppliedRef.current) return;
     setPresentation((prev) => {
       const next = updater(prev);
       scheduleAutoSave(next);
@@ -774,7 +786,9 @@ export function SlideEditor() {
       saveTimerRef.current = null;
     }
     const content = JSON.stringify(presentation);
-    if (content !== lastSavedRef.current) {
+    // Before the load, "differs from what was saved" is true of the default
+    // deck too — and saving it would replace the file (issue #265).
+    if (contentAppliedRef.current && content !== lastSavedRef.current) {
       await contentMutation.mutateAsync({ content });
     }
     queryClient.invalidateQueries({ queryKey: ['slides'] });
@@ -783,6 +797,8 @@ export function SlideEditor() {
 
   /** Menu / Ctrl+S: skip the autosave debounce and write the deck now. */
   const handleManualSave = useCallback(() => {
+    // Ctrl+S during the load would save the default deck over the file (issue #265).
+    if (!contentAppliedRef.current) return;
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -908,7 +924,7 @@ export function SlideEditor() {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    if (!hasEditedRef.current) return;
+    if (!hasEditedRef.current || !contentAppliedRef.current) return;
     const content = JSON.stringify(presentationRef.current);
     if (content === lastSavedRef.current || content === lastFlushedRef.current) return;
     lastFlushedRef.current = content;
