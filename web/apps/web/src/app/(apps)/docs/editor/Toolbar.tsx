@@ -7,6 +7,7 @@ import {
   AlignLeft, AlignCenter, AlignRight, AlignJustify,
   Link, Image as ImageIcon, Table, Minus, Undo, Redo, Quote, ArrowUpDown,
   Superscript, Subscript, Indent, Outdent, Sparkles, Search, SpellCheck, Network,
+  Bold, Baseline, Plus, Wrench, Type,
 } from 'lucide-react';
 import {
   Toolbar as RickTextToolbar, ToolbarGroup, ToolbarDivider, ToolbarButton, ToolbarSelect, ColorPickerPopover,
@@ -311,8 +312,14 @@ export function Toolbar({
     }
   };
 
+  const AlignIcon = editor.isActive({ textAlign: 'center' }) ? AlignCenter
+    : editor.isActive({ textAlign: 'right' }) ? AlignRight
+      : editor.isActive({ textAlign: 'justify' }) ? AlignJustify
+        : AlignLeft;
+
   // Each group is one entry the user can reorder, hide or caption (U10, lib/editorToolbars.ts);
-  // `ToolbarItems` puts the dividers between them, where the toolbar always had one.
+  // `ToolbarItems` puts the dividers between them, where the toolbar always had one. `collapse` is
+  // the one button a group folds into when the window is narrow (issue #57).
   const tools: ToolDef[] = [
     {
       id: 'history',
@@ -358,6 +365,7 @@ export function Toolbar({
     },
     {
       id: 'font',
+      collapse: { icon: <Type size={15} /> },
       render: () => (
       <>
         <ToolbarSelect
@@ -386,6 +394,7 @@ export function Toolbar({
     },
     {
       id: 'marks',
+      collapse: { icon: <Bold size={15} /> },
       render: () => (
         <ToolbarGroup>
           <ToolbarButton active={editor.isActive('bold')} onClick={() => editor.chain().focus().toggleBold().run()} title="Bold (Ctrl+B)" style={{ fontWeight: 700 }}>B</ToolbarButton>
@@ -413,6 +422,7 @@ export function Toolbar({
     },
     {
       id: 'colors',
+      collapse: { icon: <Baseline size={15} /> },
       render: () => (
         <ToolbarGroup>
           <ColorPickerPopover
@@ -453,6 +463,7 @@ export function Toolbar({
     { id: 'spacing', render: () => <LineSpacingMenu editor={editor} /> },
     {
       id: 'align',
+      collapse: { icon: <AlignIcon size={15} /> },
       render: () => (
         <ToolbarGroup>
           <ToolbarButton active={editor.isActive({ textAlign: 'left' })} onClick={() => editor.chain().focus().setTextAlign('left').run()} title="Align left"><AlignLeft size={15} /></ToolbarButton>
@@ -464,6 +475,7 @@ export function Toolbar({
     },
     {
       id: 'lists',
+      collapse: { icon: editor.isActive('orderedList') ? <ListOrdered size={15} /> : <List size={15} /> },
       render: () => (
         <ToolbarGroup>
           <ToolbarButton active={editor.isActive('bulletList')} onClick={() => editor.chain().focus().toggleBulletList().run()} title="Bulleted list"><List size={15} /></ToolbarButton>
@@ -479,6 +491,7 @@ export function Toolbar({
     },
     {
       id: 'indent',
+      collapse: { icon: <Indent size={15} /> },
       render: () => (
         <ToolbarGroup>
           <ToolbarButton
@@ -500,6 +513,7 @@ export function Toolbar({
     },
     {
       id: 'insert',
+      collapse: { icon: <Plus size={15} /> },
       render: () => (
         <ToolbarGroup>
           <ToolbarButton active={editor.isActive('link')} onClick={setLink} title="Insert link"><Link size={15} /></ToolbarButton>
@@ -531,6 +545,7 @@ export function Toolbar({
     },
     {
       id: 'table',
+      collapse: { icon: <Table size={15} /> },
       render: () => editor.isActive('table') ? (
         <ToolbarGroup>
           <ToolbarButton wide onClick={() => editor.chain().focus().addColumnAfter().run()} title="Add column">+Col</ToolbarButton>
@@ -550,6 +565,7 @@ export function Toolbar({
     },
     {
       id: 'tools',
+      collapse: { icon: <Wrench size={15} /> },
       render: () => (
         <ToolbarGroup>
           <ToolbarButton

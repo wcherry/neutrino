@@ -13,6 +13,7 @@ import {
     Palette,
     Paintbrush,
     TableProperties,
+    Bold, Baseline, Type, Hash,
 } from 'lucide-react';
 import type { CellStyle } from './types';
 import { ColorPickerPopover, FontSizeInput, Toolbar, ToolbarGroup, ToolbarDivider, ToolbarButton, ToolbarSelect } from '@neutrino/ui';
@@ -115,8 +116,16 @@ export function StyleToolbar({ cellStyle, onStyleChange, disabled, onUndo, onRed
     const [showFormatDialog, setShowFormatDialog] = useState(false);
     const [showTableStyles, setShowTableStyles] = useState(false);
 
+    // What a folded group's button shows: the setting the selection has now.
+    const AlignIcon = cellStyle?.textAlign === 'center' ? AlignCenter : cellStyle?.textAlign === 'right' ? AlignRight : AlignLeft;
+    const VAlignIcon = cellStyle?.verticalAlign === 'top' ? AlignVerticalJustifyStart
+        : cellStyle?.verticalAlign === 'bottom' ? AlignVerticalJustifyEnd
+            : AlignVerticalJustifyCenter;
+    const WrapIcon = cellStyle?.wrapMode === 'wrap' ? WrapWrapIcon : cellStyle?.wrapMode === 'clip' ? WrapClipIcon : WrapOverflowIcon;
+
     // One entry per group, in the order and with the dividers the toolbar always had; the user
-    // reorders, hides and captions them (U10, lib/editorToolbars.ts).
+    // reorders, hides and captions them (U10, lib/editorToolbars.ts). `collapse` is the one button
+    // a group folds into when the window is narrow (issue #57).
     const tools: ToolDef[] = [
         {
             id: 'history',
@@ -140,6 +149,7 @@ export function StyleToolbar({ cellStyle, onStyleChange, disabled, onUndo, onRed
         },
         {
             id: 'font',
+            collapse: { icon: <Type size={15} /> },
             render: () => (
                 <>
                     {/* Font family */}
@@ -167,6 +177,7 @@ export function StyleToolbar({ cellStyle, onStyleChange, disabled, onUndo, onRed
         },
         {
             id: 'marks',
+            collapse: { icon: <Bold size={15} /> },
             render: () => (
                 <ToolbarGroup>
                     <ToolbarButton
@@ -195,6 +206,7 @@ export function StyleToolbar({ cellStyle, onStyleChange, disabled, onUndo, onRed
         },
         {
             id: 'colors',
+            collapse: { icon: <Baseline size={15} /> },
             render: () => (
                 <ToolbarGroup>
                     <ColorPickerPopover
@@ -225,6 +237,7 @@ export function StyleToolbar({ cellStyle, onStyleChange, disabled, onUndo, onRed
         },
         {
             id: 'align',
+            collapse: { icon: <AlignIcon size={15} /> },
             render: () => (
                 <ToolbarGroup>
                     <ToolbarButton
@@ -250,6 +263,7 @@ export function StyleToolbar({ cellStyle, onStyleChange, disabled, onUndo, onRed
         },
         {
             id: 'valign',
+            collapse: { icon: <VAlignIcon size={15} /> },
             joined: true,
             render: () => (
                 <ToolbarGroup>
@@ -311,6 +325,7 @@ export function StyleToolbar({ cellStyle, onStyleChange, disabled, onUndo, onRed
         },
         {
             id: 'wrap',
+            collapse: { icon: <WrapIcon /> },
             render: () => (
                 <ToolbarGroup>
                     <ToolbarButton
@@ -336,6 +351,7 @@ export function StyleToolbar({ cellStyle, onStyleChange, disabled, onUndo, onRed
         },
         {
             id: 'numberFormat',
+            collapse: { icon: <Hash size={15} /> },
             tour: 'sheets-number-format',
             render: () => (
                 <ToolbarGroup>
@@ -389,6 +405,7 @@ export function StyleToolbar({ cellStyle, onStyleChange, disabled, onUndo, onRed
         },
         {
             id: 'decimals',
+            collapse: { icon: <DecimalIncIcon /> },
             render: () => (
                 <ToolbarGroup>
                     <ToolbarButton

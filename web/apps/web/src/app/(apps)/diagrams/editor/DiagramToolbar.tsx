@@ -37,6 +37,8 @@ import {
   Code2,
   // Phase 10 — AI
   Sparkles,
+  Layers,
+  PanelRight,
 } from 'lucide-react';
 import { ColorPickerPopover, ShareButton } from '@neutrino/ui';
 import type { EditorSelection, SelectionMode } from '../types';
@@ -144,6 +146,28 @@ export function DiagramToolbar({
 
   // Tool groups either side of the title (U10, lib/editorToolbars.ts), with the dividers the
   // toolbar always drew; Back, the menu, the title, Share and Save stay put.
+  // Align and Arrange draw the divider after themselves; folded into one button (issue #57), their
+  // panel holds the buttons alone.
+  const alignButtons = (
+    <>
+      <button className={styles.toolBtn} onClick={() => onAlign('left')} title="Align left"><AlignLeft size={15} /></button>
+      <button className={styles.toolBtn} onClick={() => onAlign('center-h')} title="Align center"><AlignCenter size={15} /></button>
+      <button className={styles.toolBtn} onClick={() => onAlign('right')} title="Align right"><AlignRight size={15} /></button>
+      <button className={styles.toolBtn} onClick={() => onAlign('top')} title="Align top"><AlignStartVertical size={15} /></button>
+      <button className={styles.toolBtn} onClick={() => onAlign('center-v')} title="Align middle"><AlignCenterVertical size={15} /></button>
+      <button className={styles.toolBtn} onClick={() => onAlign('bottom')} title="Align bottom"><AlignEndVertical size={15} /></button>
+    </>
+  );
+  const arrangeButtons = (
+    <>
+      <button className={styles.toolBtn} onClick={onBringToFront} title="Bring to front"><ArrowUpToLine size={15} /></button>
+      <button className={styles.toolBtn} onClick={onBringForward} title="Bring forward"><ChevronUp size={15} /></button>
+      <button className={styles.toolBtn} onClick={onSendBackward} title="Send backward"><ChevronDown size={15} /></button>
+      <button className={styles.toolBtn} onClick={onSendToBack} title="Send to back"><ArrowDownToLine size={15} /></button>
+    </>
+  );
+  const DrawIcon = mode === 'highlighter' ? Highlighter : mode === 'eraser' ? Eraser : Pen;
+
   const tools: ToolDef[] = [
     {
       id: 'modes',
@@ -233,6 +257,7 @@ export function DiagramToolbar({
     },
     {
       id: 'whiteboard',
+      collapse: { icon: <DrawIcon size={15} /> },
       render: () => (
         <>
           {/* Phase 4 — Whiteboard tools */}
@@ -296,30 +321,14 @@ export function DiagramToolbar({
     {
       id: 'align',
       joined: true,
-      render: () => hasMultiSelection ? (
-        <>
-          <button className={styles.toolBtn} onClick={() => onAlign('left')} title="Align left"><AlignLeft size={15} /></button>
-          <button className={styles.toolBtn} onClick={() => onAlign('center-h')} title="Align center"><AlignCenter size={15} /></button>
-          <button className={styles.toolBtn} onClick={() => onAlign('right')} title="Align right"><AlignRight size={15} /></button>
-          <button className={styles.toolBtn} onClick={() => onAlign('top')} title="Align top"><AlignStartVertical size={15} /></button>
-          <button className={styles.toolBtn} onClick={() => onAlign('center-v')} title="Align middle"><AlignCenterVertical size={15} /></button>
-          <button className={styles.toolBtn} onClick={() => onAlign('bottom')} title="Align bottom"><AlignEndVertical size={15} /></button>
-          <div className={styles.divider} />
-        </>
-      ) : null,
+      render: () => hasMultiSelection ? <>{alignButtons}<div className={styles.divider} /></> : null,
+      collapse: { icon: <AlignLeft size={15} />, panel: () => alignButtons },
     },
     {
       id: 'arrange',
       joined: true,
-      render: () => hasSelection ? (
-        <>
-          <button className={styles.toolBtn} onClick={onBringToFront} title="Bring to front"><ArrowUpToLine size={15} /></button>
-          <button className={styles.toolBtn} onClick={onBringForward} title="Bring forward"><ChevronUp size={15} /></button>
-          <button className={styles.toolBtn} onClick={onSendBackward} title="Send backward"><ChevronDown size={15} /></button>
-          <button className={styles.toolBtn} onClick={onSendToBack} title="Send to back"><ArrowDownToLine size={15} /></button>
-          <div className={styles.divider} />
-        </>
-      ) : null,
+      render: () => hasSelection ? <>{arrangeButtons}<div className={styles.divider} /></> : null,
+      collapse: { icon: <Layers size={15} />, panel: () => arrangeButtons },
     },
     {
       id: 'layout',
@@ -356,6 +365,7 @@ export function DiagramToolbar({
     },
     {
       id: 'panels',
+      collapse: { icon: <PanelRight size={15} /> },
       render: () => (
         <>
           {/* Phase 6 — Data panel */}
@@ -410,6 +420,7 @@ export function DiagramToolbar({
     },
     {
       id: 'importExport',
+      collapse: { icon: <Download size={15} /> },
       joined: true,
       render: () => (
         <>

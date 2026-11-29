@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { MoreHorizontal, SlidersHorizontal } from 'lucide-react';
+import { createPortal, flushSync } from 'react-dom';
+import { ChevronDown, ChevronRight, MoreHorizontal, SlidersHorizontal } from 'lucide-react';
 import { useDismiss } from '@neutrino/commands';
 import { EDITOR_TOOLBARS, useToolbarLayout, type EditorToolbarId } from '@/lib/editorToolbars';
 import { CustomizeToolbarDialog } from './CustomizeToolbar';
@@ -21,6 +21,111 @@ export interface ToolDef {
    * on screen and the step is left out.
    */
   tour?: string;
+  /**
+   * How the group folds into one button when the toolbar runs short of room (issue #57): the button
+   * shows `icon` and opens a panel holding the group. A group without it never folds.
+   */
+  collapse?: {
+    /** The one button's face. Show what the group is set to now where it can (the current alignment). */
+    icon: React.ReactNode;
+    /** What the panel holds, when it is not the group itself (one that draws its own divider). */
+    panel?: () => React.ReactNode;
+  };
+}
+
+/** The element a toolbar's room is measured on: the `[data-toolbar-root]`, or what the items are in. */
+function toolbarOf(items: HTMLElement | null): HTMLElement | null {
+  return items?.closest<HTMLElement>('[data-toolbar-root]') ?? items?.parentElement ?? null;
+}
+
+/**
+ * Whether the toolbar holds more than it has room for. A bar that wraps is measured as if it did
+ * not, by turning the wrap off for the measurement only (the browser lays out, nothing is drawn).
+ */
+function overflows(bar: HTMLElement, vertical: boolean): boolean {
+  if (vertical) return bar.scrollHeight > bar.clientHeight + 1;
+  const wrap = bar.style.flexWrap;
+  bar.style.flexWrap = 'nowrap';
+  const over = bar.scrollWidth > bar.clientWidth + 1;
+  bar.style.flexWrap = wrap;
+  return over;
+}
+
+/** Places a panel on <body> beside its button: to the right of a rail, below a bar. */
+function placeBeside(button: HTMLElement, panel: HTMLElement, vertical: boolean, align: 'start' | 'end') {
+  const at = button.getBoundingClientRect();
+  const { width, height } = panel.getBoundingClientRect();
+  const left = vertical ? at.right + 6 : align === 'end' ? at.right - width : at.left;
+  const top = vertical ? at.top : at.bottom + 6;
+  panel.style.left = `${Math.max(4, Math.min(left, window.innerWidth - width - 4))}px`;
+  panel.style.top = `${Math.max(4, Math.min(top, window.innerHeight - height - 4))}px`;
+}
+
+/**
+ * A tool group folded into one button. Its panel stays open while the group is used (B then I, say)
+ * and closes on Escape or a click elsewhere — but not on a click in a popover the group opened
+ * itself (a colour picker, the font sizes), which also lands on <body>, after the panel.
+ */
+function CollapsedTool({ label, icon, vertical, children }: { label: string; icon: React.ReactNode; vertical: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  useDismiss(() => setOpen(false), open);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (open && buttonRef.current && panelRef.current) placeBeside(buttonRef.current, panelRef.current, vertical, 'start');
+  }, [open, vertical]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const panel = panelRef.current;
+      const target = e.target as Node;
+      if (!panel || panel.contains(target) || buttonRef.current?.contains(target)) return;
+      let top: Node | null = target;
+      while (top?.parentNode && top.parentNode !== document.body) top = top.parentNode;
+      if (top && top.parentNode === document.body && panel.compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING) return;
+      setOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [open]);
+
+  const Chevron = vertical ? ChevronRight : ChevronDown;
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={vertical ? `${styles.collapsedButton} ${styles.collapsedRail}` : styles.collapsedButton}
+        title={label}
+        aria-label={label}
+        aria-haspopup="true"
+        aria-expanded={open}
+        // Keeps the editor's selection, as the toolbar's own popovers do.
+        onMouseDown={e => e.preventDefault()}
+        onClick={() => setOpen(v => !v)}
+      >
+        {icon}
+        <Chevron size={10} aria-hidden="true" className={styles.collapsedChevron} />
+      </button>
+      {open && createPortal(
+        <div
+          ref={panelRef}
+          className={`${styles.morePopover} ${styles.collapsedPanel}`}
+          data-toolbar-menu
+          role="group"
+          aria-label={label}
+          onMouseDown={e => {
+            if (!(e.target as HTMLElement).closest('input, textarea, select')) e.preventDefault();
+          }}
+        >
+          {children}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
 }
 
 export interface ToolbarItemsProps {
@@ -47,6 +152,11 @@ export interface ToolbarItemsProps {
  *
  * The toolbar is the nearest `[data-toolbar-root]` ancestor, or else the element this is drawn in.
  * Text fields keep the browser's own menu, for paste.
+ *
+ * When the toolbar runs short of room it gives way a step at a time, measured, only as far as it has
+ * to (issue #57): first its drop-downs and fields narrow, then its groups fold into one button each,
+ * from the far end of the bar (the bottom of a rail) back. Past that a bar wraps, as it always did.
+ * It measures the toolbar itself, so a side panel opening takes room as a narrower window does.
  */
 export function ToolbarItems({ editor, tools, divider, region, overflow = true, vertical = false }: ToolbarItemsProps) {
   const layout = useToolbarLayout(editor);
@@ -57,6 +167,9 @@ export function ToolbarItems({ editor, tools, divider, region, overflow = true, 
   useDismiss(() => setMenu(null), menu !== null);
   useDismiss(() => setMoreOpen(false), moreOpen);
   const itemsRef = useRef<HTMLDivElement>(null);
+  // How far the toolbar has given way: 0 is everything at full size, 1 narrows the fields, and each
+  // step after folds one more group.
+  const [fit, setFit] = useState(0);
 
   // The items are `display: contents`, so the gaps and the rest of the bar belong to the toolbar
   // element itself: listen there.
@@ -92,12 +205,7 @@ export function ToolbarItems({ editor, tools, divider, region, overflow = true, 
     const button = moreButtonRef.current;
     const panel = morePanelRef.current;
     if (!moreOpen || !button || !panel) return;
-    const at = button.getBoundingClientRect();
-    const { width, height } = panel.getBoundingClientRect();
-    const left = vertical ? at.right + 6 : at.right - width;
-    const top = vertical ? at.top : at.bottom + 6;
-    panel.style.left = `${Math.max(4, Math.min(left, window.innerWidth - width - 4))}px`;
-    panel.style.top = `${Math.max(4, Math.min(top, window.innerHeight - height - 4))}px`;
+    placeBeside(button, panel, vertical, 'end');
   }, [moreOpen, vertical]);
   useEffect(() => {
     if (!moreOpen) return;
@@ -113,7 +221,8 @@ export function ToolbarItems({ editor, tools, divider, region, overflow = true, 
   const captionOf = (id: string) => catalog.find(t => t.id === id)?.caption ?? id;
   const inRegion = (id: string) => !region || catalog.find(t => t.id === id)?.region === region;
 
-  const shown: React.ReactNode[] = [];
+  // What this region draws, in order, before any folding.
+  const drawn: { id: string; tool: ToolDef; body: React.ReactNode }[] = [];
   const tucked: { id: string; body: React.ReactNode }[] = [];
   for (const id of layout.order) {
     const tool = byId.get(id);
@@ -128,17 +237,77 @@ export function ToolbarItems({ editor, tools, divider, region, overflow = true, 
     if (!inRegion(id)) continue;
     const body = tool.render();
     if (body == null || body === false) continue;
-    if (shown.length > 0 && !tool.joined) shown.push(<React.Fragment key={`${id}:divider`}>{divider}</React.Fragment>);
+    drawn.push({ id, tool, body });
+  }
+
+  // The groups that can fold, the one at the far end first.
+  const foldable = drawn.filter(d => d.tool.collapse).map(d => d.id).reverse();
+  const maxFit = 1 + foldable.length;
+  const folded = new Set(foldable.slice(0, Math.max(0, fit - 1)));
+
+  const shown: React.ReactNode[] = [];
+  for (const { id, tool, body } of drawn) {
+    const fold = folded.has(id) ? tool.collapse : undefined;
+    // A folded group that drew its own divider (`joined`) has it back from the toolbar.
+    if (shown.length > 0 && (!tool.joined || (fold && tool.collapse?.panel))) {
+      shown.push(<React.Fragment key={`${id}:divider`}>{divider}</React.Fragment>);
+    }
+    const face = fold ? (
+      <CollapsedTool label={captionOf(id)} icon={fold.icon} vertical={vertical}>
+        {fold.panel ? fold.panel() : body}
+      </CollapsedTool>
+    ) : body;
     shown.push(
-      <span key={id} data-tool={id} data-tour={tool.tour} className={layout.labels ? styles.toolLabelled : styles.tool}>
-        {layout.labels ? <span className={styles.toolBody}>{body}</span> : body}
+      <span key={id} data-tool={id} data-tour={fold ? undefined : tool.tour} data-folded={fold ? '' : undefined} className={layout.labels ? styles.toolLabelled : styles.tool}>
+        {layout.labels ? <span className={styles.toolBody}>{face}</span> : face}
         {layout.labels && <span className={styles.toolCaption}>{captionOf(id)}</span>}
       </span>,
     );
   }
 
+  // Measured when the toolbar's make-up changes, not on every render (Docs redraws its toolbar on
+  // every keystroke): start again from full size when what the region draws changes (a table's
+  // tools come and go), else take one more step while the toolbar still overflows. It runs before
+  // the browser paints, so the toolbar is never seen overflowing.
+  const drawnKey = `${drawn.map(d => d.id).join(' ')}|${layout.labels}`;
+  const lastKey = useRef(drawnKey);
+  useLayoutEffect(() => {
+    if (lastKey.current !== drawnKey) {
+      lastKey.current = drawnKey;
+      setFit(0);
+      return;
+    }
+    const bar = toolbarOf(itemsRef.current);
+    if (bar && fit < maxFit && overflows(bar, vertical)) setFit(f => Math.min(f + 1, maxFit));
+  }, [drawnKey, fit, maxFit, vertical]);
+
+  // The toolbar growing starts again from full size; shrinking steps on from where it is.
+  const fitRef = useRef({ fit, maxFit });
+  fitRef.current = { fit, maxFit };
+  useEffect(() => {
+    const bar = toolbarOf(itemsRef.current);
+    if (!bar || typeof ResizeObserver === 'undefined') return;
+    // Only the length along the toolbar: folding changes how tall a wrapping bar is.
+    const length = () => (vertical ? bar.clientHeight : bar.clientWidth);
+    let last = length();
+    const observer = new ResizeObserver(() => {
+      const now = length();
+      if (now === last) return;
+      const grew = now > last;
+      last = now;
+      if (grew) flushSync(() => setFit(0));
+      else if (fitRef.current.fit < fitRef.current.maxFit && overflows(bar, vertical)) flushSync(() => setFit(f => f + 1));
+    });
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [vertical]);
+
   return (
-    <div ref={itemsRef} className={vertical ? `${styles.toolItems} ${styles.vertical}` : styles.toolItems}>
+    <div
+      ref={itemsRef}
+      className={[styles.toolItems, vertical && styles.vertical, fit >= 1 && styles.compact].filter(Boolean).join(' ')}
+      data-toolbar-fit={fit > 0 ? fit : undefined}
+    >
       {shown}
       {overflow && tucked.length > 0 && (
         <>
