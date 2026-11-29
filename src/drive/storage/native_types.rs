@@ -77,6 +77,12 @@ pub const PPTX: &str = "application/vnd.openxmlformats-officedocument.presentati
 /// one from a document — that copy needs the plaintext, which only the client
 /// holds — so like the documents it is unseeded.
 pub const DOTX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.template";
+/// An Excel template (issue #235), on the same terms as [`DOTX`]: opened and
+/// saved as itself by Sheets, and unseeded.
+pub const XLTX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.template";
+/// A PowerPoint template (issue #235), on the same terms as [`DOTX`]: opened
+/// and saved as itself by Slides, and unseeded.
+pub const POTX: &str = "application/vnd.openxmlformats-officedocument.presentationml.template";
 
 // Default bodies written when a file of each type is created, so a new
 // document opens in a valid state rather than as a zero-byte read every
@@ -102,6 +108,14 @@ pub const NATIVE_TYPES: &[NativeType] = &[
     },
     NativeType {
         mime_type: DOTX,
+        default_content: "",
+    },
+    NativeType {
+        mime_type: XLTX,
+        default_content: "",
+    },
+    NativeType {
+        mime_type: POTX,
         default_content: "",
     },
     // ── The canvas apps' own JSON, which is the only format they have ─────
@@ -140,7 +154,7 @@ mod tests {
     /// plaintext one the server had no way to make valid anyway.
     #[test]
     fn ooxml_types_are_seeded_by_the_client() {
-        for mime in [DOCX, XLSX, PPTX, DOTX] {
+        for mime in [DOCX, XLSX, PPTX, DOTX, XLTX, POTX] {
             assert_eq!(lookup(mime).unwrap().default_content, "");
         }
     }
@@ -176,6 +190,14 @@ mod tests {
     #[test]
     fn word_templates_are_native() {
         assert!(lookup(DOTX).is_some());
+    }
+
+    /// So are Excel and PowerPoint templates, which Sheets and Slides keep as
+    /// templates on save (issue #235).
+    #[test]
+    fn excel_and_powerpoint_templates_are_native() {
+        assert!(lookup(XLTX).is_some());
+        assert!(lookup(POTX).is_some());
     }
 
     #[test]

@@ -87,9 +87,13 @@ export interface HamburgerMenuProps {
   titleInputRef: React.RefObject<HTMLInputElement | null>;
   onSave: () => void;
   onNewPresentation: () => void;
+  /** New from template: the user's `.potx` templates and the starter decks (issue #235). */
+  onNewFromTemplate: () => void;
   onDuplicate: () => void;
   onImport: () => void;
   onExportPptx: () => void;
+  /** Export as a PowerPoint template, to Drive or to disk (issue #235). */
+  onExportTemplate: () => void;
   onExportPdf: () => void;
   onShare: () => void;
   // Office mode (issue #43) — true when this file is a raw .pptx being edited
@@ -135,9 +139,11 @@ export function HamburgerMenu({
   titleInputRef,
   onSave,
   onNewPresentation,
+  onNewFromTemplate,
   onDuplicate,
   onImport,
   onExportPptx,
+  onExportTemplate,
   onExportPdf,
   onShare,
   onNewSlide,
@@ -180,6 +186,7 @@ export function HamburgerMenu({
       label: 'File',
       items: [
         { kind: 'action', label: 'New presentation',                    action: () => onNewPresentation() },
+        { kind: 'action', label: 'New from template…',                  action: () => onNewFromTemplate() },
         { kind: 'action', label: 'Open slides list',                    action: () => router.push('/slides') },
         { kind: 'separator' },
         { kind: 'action', label: 'Rename',                              action: () => { titleInputRef.current?.focus(); titleInputRef.current?.select(); } },
@@ -191,6 +198,7 @@ export function HamburgerMenu({
         {
           kind: 'submenu', label: 'Export as…', items: [
             { kind: 'action', label: 'PowerPoint (.pptx)', action: () => onExportPptx() },
+            { kind: 'action', label: 'PowerPoint template (.potx)', action: () => onExportTemplate() },
             { kind: 'action', label: 'PDF (.pdf)',         action: () => onExportPdf() },
           ],
         },

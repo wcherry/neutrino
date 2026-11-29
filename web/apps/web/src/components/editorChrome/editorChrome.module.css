@@ -278,3 +278,15 @@
   margin-left: var(--space-2);
 }
 
+
+/* An open template's badge beside the title (issue #235), as Docs draws its own. */
+.templateBadge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}

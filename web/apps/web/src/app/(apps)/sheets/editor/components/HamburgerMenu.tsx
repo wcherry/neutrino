@@ -163,6 +163,8 @@ export function HamburgerMenu({
                 { kind: 'action', label: 'Comma Separated Values (.csv)', action: () => onOpenCsvExport() },
                 { kind: 'action', label: 'Microsoft Excel (.xlsx)',        action: () => onOpenXlsxExport() },
                 { kind: 'action', label: 'Web Page (.html)',               action: () => onOpenHtmlExport() },
+                // To Drive or to disk; saved to Drive it is offered by New → Template (issue #235).
+                { kind: 'action', label: 'Excel template (.xltx)',         action: () => openDialog('export-xltx') },
             ],
         },
         ...(!isViewer ? [{

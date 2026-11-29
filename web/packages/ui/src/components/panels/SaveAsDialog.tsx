@@ -57,6 +57,9 @@ const FORMAT_LABELS: Record<string, string> = {
   docx: 'Word Document (.docx)',
   // Saved to Drive, a template is listed by Docs' New from template.
   dotx: 'Word Template (.dotx)',
+  // Likewise for Sheets and Slides (issue #235).
+  xltx: 'Excel Template (.xltx)',
+  potx: 'PowerPoint Template (.potx)',
   html: 'HTML File (.html)',
   txt:  'Plain Text (.txt)',
   // Both formats a diagram can be stored in. The SVG carries the diagram

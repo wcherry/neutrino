@@ -104,10 +104,12 @@ const NATIVE_PREVIEW_KIND: Record<string, PreviewKind> = {
   [DRAWING_MIME]: 'drawing',
   // `DocumentPreviewModal` reads the model out of the OOXML package (issue #127).
   [OOXML_MIME.docx]: 'doc',
-  // A Word template is the same package as a document (issue #128).
+  // A template is the same package as a document (issues #128, #235).
   [OOXML_TEMPLATE_MIME.dotx]: 'doc',
   [OOXML_MIME.xlsx]: 'sheet',
+  [OOXML_TEMPLATE_MIME.xltx]: 'sheet',
   [OOXML_MIME.pptx]: 'slide',
+  [OOXML_TEMPLATE_MIME.potx]: 'slide',
 };
 
 /**

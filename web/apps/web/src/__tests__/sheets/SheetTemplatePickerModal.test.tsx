@@ -1,25 +1,17 @@
 /**
- * Component tests for SheetTemplatePickerModal (TDD red phase — component
- * does not exist yet).
+ * The Sheets template gallery: the user's own Excel templates (issue #235) in a
+ * section above the 20 built-in starters, in one gallery.
  *
- * `SheetTemplatePickerModal({ open, onClose, onSelect, busy })` mirrors the
- * Diagrams app's `TemplatePickerModal.tsx` structurally (one clickable card
- * per catalog entry, disabled while `busy`), but for Sheets' 20-entry
- * `SHEET_TEMPLATES` catalog, with a live `MiniGridPreview` per card instead
- * of an icon.
- *
- * `@neutrino/ui` is mocked the same way this repo's other component tests
- * mock it (see EventDetail.test.tsx) so these tests don't depend on
- * framer-motion/portal timing in jsdom — only on the `open`/`onClose` contract
+ * `@neutrino/ui` is mocked the same way this repo's other component tests mock
+ * it (see EventDetail.test.tsx) so these tests don't depend on framer-motion or
+ * portal timing in jsdom — only on the `open`/`onClose` contract
  * `Modal`/`ModalHeader`/`ModalBody` expose.
- *
- * See /Users/williamcherry/Playground/getneutrino.app/neutrino/agent_docs/plans/feature-sheets-template-gallery.md
- * for the full plan this test file is written against.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import React from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SheetTemplatePickerModal } from '../../app/(apps)/sheets/editor/components/SheetTemplatePickerModal';
 import { SHEET_TEMPLATES } from '../../app/(apps)/sheets/editor/templates/sheetTemplates';
 
@@ -35,6 +27,9 @@ vi.mock('@neutrino/ui', () => ({
     ModalBody: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
+const listTemplates = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/api', () => ({ sheetsApi: { listTemplates } }));
+
 function escapeRegExp(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -43,9 +38,23 @@ function cardButtonFor(name: string): HTMLElement {
     return screen.getByRole('button', { name: new RegExp(escapeRegExp(name)) });
 }
 
+function renderPicker(props: Partial<React.ComponentProps<typeof SheetTemplatePickerModal>> = {}) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+        <QueryClientProvider client={qc}>
+            <SheetTemplatePickerModal open onClose={vi.fn()} onSelect={vi.fn()} {...props} />
+        </QueryClientProvider>,
+    );
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    listTemplates.mockResolvedValue({ sheets: [] });
+});
+
 describe('SheetTemplatePickerModal', () => {
     it('renders exactly one card per entry in SHEET_TEMPLATES (20 total) when open', () => {
-        render(<SheetTemplatePickerModal open onClose={vi.fn()} onSelect={vi.fn()} />);
+        renderPicker();
         // getByRole throws unless exactly one match, so this loop also proves
         // there is no ambiguity/duplication across the 20 cards.
         for (const t of SHEET_TEMPLATES) {
@@ -55,29 +64,28 @@ describe('SheetTemplatePickerModal', () => {
     });
 
     it("renders each template's name and description text", () => {
-        render(<SheetTemplatePickerModal open onClose={vi.fn()} onSelect={vi.fn()} />);
+        renderPicker();
         for (const t of SHEET_TEMPLATES) {
             expect(screen.getByText(t.name)).toBeInTheDocument();
             expect(screen.getByText(t.description)).toBeInTheDocument();
         }
     });
 
-    it('calls onSelect with the corresponding template object when a card is clicked', () => {
+    it('calls onSelect with the corresponding starter when a card is clicked', () => {
         const onSelect = vi.fn();
-        render(<SheetTemplatePickerModal open onClose={vi.fn()} onSelect={onSelect} />);
+        renderPicker({ onSelect });
         const target = SHEET_TEMPLATES[3];
 
         fireEvent.click(cardButtonFor(target.name));
 
         expect(onSelect).toHaveBeenCalledTimes(1);
-        expect(onSelect).toHaveBeenCalledWith(target);
+        expect(onSelect).toHaveBeenCalledWith({ kind: 'starter', template: target });
     });
 
     it('disables cards when busy is true, and clicking does not call onSelect', () => {
         const onSelect = vi.fn();
-        render(<SheetTemplatePickerModal open onClose={vi.fn()} onSelect={onSelect} busy />);
-        const target = SHEET_TEMPLATES[0];
-        const btn = cardButtonFor(target.name);
+        renderPicker({ onSelect, busy: true });
+        const btn = cardButtonFor(SHEET_TEMPLATES[0].name);
 
         expect(btn).toBeDisabled();
         fireEvent.click(btn);
@@ -86,9 +94,31 @@ describe('SheetTemplatePickerModal', () => {
     });
 
     it('renders no template cards when open is false', () => {
-        render(<SheetTemplatePickerModal open={false} onClose={vi.fn()} onSelect={vi.fn()} />);
+        renderPicker({ open: false });
         for (const t of SHEET_TEMPLATES) {
             expect(screen.queryByText(t.name)).not.toBeInTheDocument();
         }
+        expect(listTemplates).not.toHaveBeenCalled();
+    });
+
+    it('lists the user\'s own templates above the starters, and picks one by id', async () => {
+        listTemplates.mockResolvedValue({ sheets: [{ id: 'tpl-1', title: 'Team budget' }] });
+        const onSelect = vi.fn();
+        renderPicker({ onSelect });
+
+        const own = await screen.findByRole('button', { name: /Team budget/ });
+        const ownHeading = screen.getByRole('heading', { name: 'Your templates' });
+        const startersHeading = screen.getByRole('heading', { name: 'Starter templates' });
+        // Your templates come first in the gallery.
+        expect(ownHeading.compareDocumentPosition(startersHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        fireEvent.click(own);
+        expect(onSelect).toHaveBeenCalledWith({ kind: 'user', id: 'tpl-1', title: 'Team budget' });
+    });
+
+    it('shows no section headings when the user has no templates', async () => {
+        renderPicker();
+        await new Promise(r => setTimeout(r, 0));
+        expect(screen.queryByRole('heading', { name: 'Your templates' })).toBeNull();
     });
 });

@@ -18,6 +18,7 @@ import {
   OOXML_EXTENSION,
   ooxmlAppForMime,
   isOoxmlTemplateMime as isOoxmlTemplateMimeImpl,
+  hasOoxmlTemplateExtension,
   type OoxmlApp,
 } from '@neutrino/api-core';
 
@@ -25,6 +26,7 @@ export {
   OOXML_MIME,
   OOXML_EXTENSION,
   OOXML_TEMPLATE_MIME,
+  OOXML_TEMPLATE_EXTENSION,
   ooxmlMimeFor,
   ooxmlTemplateMimeFor,
   ooxmlAppForMime,
@@ -43,8 +45,10 @@ const EXTENSION_TO_APP: Record<string, OfficeApp> = {
   [OOXML_EXTENSION.docs]: 'docs',
   [OOXML_EXTENSION.sheets]: 'sheets',
   [OOXML_EXTENSION.slides]: 'slides',
-  // A Word template opens in Docs like the document it is a template for.
+  // A template opens in the editor of the document it is a template for.
   dotx: 'docs',
+  xltx: 'sheets',
+  potx: 'slides',
 };
 
 function extensionOf(name: string): string | null {
@@ -73,13 +77,14 @@ export function officeAppForFile(mimeType: string, name: string): OfficeApp | nu
 }
 
 /**
- * Whether a file is a Word template (issue #128) — by mime type, or by its
- * `.dotx` name when the upload arrived as `application/octet-stream`.
+ * Whether a file is a template (issues #128, #235) — by mime type, or by its
+ * `.dotx`/`.xltx`/`.potx` name when the upload arrived as
+ * `application/octet-stream`.
  *
- * The editor asks this rather than checking the mime type alone, because it
- * decides what every save writes: a `.dotx` that `officeAppForFile` opened by
- * its extension, saved as a document, would be a file Word refuses to open.
+ * The editors ask this rather than checking the mime type alone, because it
+ * decides what every save writes: a template that `officeAppForFile` opened by
+ * its extension, saved as a document, would be a file Office refuses to open.
  */
 export function isTemplateFile(mimeType: string, name: string): boolean {
-  return isOoxmlTemplateMimeImpl(mimeType) || extensionOf(name) === 'dotx';
+  return isOoxmlTemplateMimeImpl(mimeType) || hasOoxmlTemplateExtension(name);
 }

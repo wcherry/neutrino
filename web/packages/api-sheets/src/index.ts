@@ -4,6 +4,8 @@ import {
   contentVersionQuery,
   ApiClientError,
   ooxmlMimeFor,
+  ooxmlTemplateMimeFor,
+  isOoxmlTemplateMime,
   withOoxmlExtension,
   stripOoxmlExtension,
   type ContentVersionCheck,
@@ -15,6 +17,14 @@ import {
  * every other office suite can open one and import/export are file copies.
  */
 export const XLSX_MIME_TYPE = ooxmlMimeFor('sheets');
+
+/**
+ * What a spreadsheet template is: a real Excel template (`.xltx`, issue #235). It
+ * is a Drive file like a spreadsheet, opens in the same editor, and is kept out of
+ * `listSheets` — the library lists spreadsheets, and the templates are offered
+ * where a spreadsheet is started instead.
+ */
+export const XLTX_MIME_TYPE = ooxmlTemplateMimeFor('sheets');
 
 /**
  * The mime types a file may be a native Neutrino spreadsheet in.
@@ -224,6 +234,11 @@ export const sheetsApi = {
     return { sheets: (await listEveryDriveFile<DriveFileDto>(SHEET_MIME_TYPES)).map(toSheetMeta) };
   },
 
+  /** The caller's spreadsheet templates — every `.xltx` in their Drive. */
+  async listTemplates(): Promise<ListSheetsResponse> {
+    return { sheets: (await listEveryDriveFile<DriveFileDto>([XLTX_MIME_TYPE])).map(toSheetMeta) };
+  },
+
   async createSheet(body: CreateSheetRequest): Promise<SheetResponse> {
     const title = body.title.trim();
     if (!title) throw new ApiClientError(400, 'BAD_REQUEST', 'Spreadsheet title cannot be empty');
@@ -257,7 +272,10 @@ export const sheetsApi = {
   async saveSheet(sheetId: string, body: SaveSheetRequest): Promise<SheetMetaResponse> {
     const current = await request<DriveFileDto>(`/api/v1/drive/files/${sheetId}/info`);
     if (body.title === undefined) return toSheetMeta(current);
-    const name = withOoxmlExtension(body.title, 'sheets');
+    // A template keeps its template extension (issue #235).
+    const name = withOoxmlExtension(body.title, 'sheets', {
+      template: isOoxmlTemplateMime(current.mimeType ?? ''),
+    });
     if (name === current.name) return toSheetMeta(current);
 
     const file = await request<DriveFileDto>(`/api/v1/drive/files/${sheetId}`, {

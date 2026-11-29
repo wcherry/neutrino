@@ -2,9 +2,9 @@
 
 /**
  * The team's template gallery (customization roadmap T3): every template in the team's library,
- * found by type — a template is published to the team by putting it in the team's Files. A Docs
- * template makes a new document from itself; a Sheets or Slides one opens, until those editors keep
- * the template type on save (`web/CLAUDE.md`, templates).
+ * found by type — a template is published to the team by putting it in the team's Files. Each one
+ * makes a new document, spreadsheet or presentation from itself in the member's own Drive
+ * (`web/CLAUDE.md`, templates; issue #235 for Sheets and Slides).
  */
 
 import React from 'react';
@@ -14,7 +14,7 @@ import { FileText, LayoutTemplate, Presentation, Table2 } from 'lucide-react';
 import { Button, EmptyState, Heading, Text, useToast } from '@neutrino/ui';
 import { useUser } from '@neutrino/auth';
 import { teamsApi, type Team, type TeamFile } from '@/lib/api';
-import { createDocFromTemplate, TemplateEncryptionUnavailableError } from '@/lib/docTemplates';
+import { createFromTemplate, TemplateEncryptionUnavailableError } from '@/lib/officeTemplates';
 import { templateApp } from '@/lib/teamResources';
 import styles from './space.module.css';
 
@@ -41,10 +41,10 @@ export function TemplatesView({ team }: { team: Team }) {
   const use = useMutation({
     mutationFn: async (file: TeamFile) => {
       const app = templateApp(file);
-      if (app !== 'docs') return `/open/file/${encodeURIComponent(file.id)}`;
+      if (!app) return `/open/file/${encodeURIComponent(file.id)}`;
       const title = file.name.replace(/\.[^.]+$/, '');
-      const id = await createDocFromTemplate({ userId: user?.id, templateId: file.id, title });
-      return `/docs/editor?id=${encodeURIComponent(id)}`;
+      const id = await createFromTemplate({ app, userId: user?.id, templateId: file.id, title });
+      return `/${app}/editor?id=${encodeURIComponent(id)}`;
     },
     onSuccess: (href) => router.push(href),
     onError: (err) =>
@@ -86,7 +86,7 @@ export function TemplatesView({ team }: { team: Team }) {
                   onClick={() => use.mutate(file)}
                   loading={use.isPending && use.variables?.id === file.id}
                 >
-                  {app === 'docs' ? 'Use template' : 'Open'}
+                  Use template
                 </Button>
               </li>
             );

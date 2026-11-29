@@ -31,13 +31,16 @@ export const OOXML_MIME = {
  * the whole marker; there is no template table, because the server-side one
  * that existed copied template bodies around in the clear (#132).
  *
- * Only Docs has one so far. `.xltx` and `.potx` follow the same shape and need
- * their editors taught to keep the template content type on save before they
- * can be added here — an entry with no such editor would turn a template into
- * a document on its first autosave.
+ * All three editors have one: `.dotx` (issue #128), and `.xltx` and `.potx`
+ * (issue #235). An entry here is only safe once its editor keeps the template
+ * content type on save — without that, a template would become a document on
+ * its first autosave, and Excel and PowerPoint refuse a package whose content
+ * type disagrees with its extension.
  */
 export const OOXML_TEMPLATE_MIME = {
   dotx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.template',
+  xltx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.template',
+  potx: 'application/vnd.openxmlformats-officedocument.presentationml.template',
 } as const;
 
 /** The three editors that store their documents as OOXML. */
@@ -55,12 +58,22 @@ const APP_MIME: Record<OoxmlApp, string> = {
   slides: OOXML_MIME.pptx,
 };
 
-const TEMPLATE_EXTENSION: Partial<Record<OoxmlApp, 'dotx'>> = {
+export const OOXML_TEMPLATE_EXTENSION: Record<OoxmlApp, 'dotx' | 'xltx' | 'potx'> = {
   docs: 'dotx',
+  sheets: 'xltx',
+  slides: 'potx',
+};
+
+const APP_TEMPLATE_MIME: Record<OoxmlApp, string> = {
+  docs: OOXML_TEMPLATE_MIME.dotx,
+  sheets: OOXML_TEMPLATE_MIME.xltx,
+  slides: OOXML_TEMPLATE_MIME.potx,
 };
 
 const TEMPLATE_MIME_TO_APP: Record<string, OoxmlApp> = {
   [OOXML_TEMPLATE_MIME.dotx]: 'docs',
+  [OOXML_TEMPLATE_MIME.xltx]: 'sheets',
+  [OOXML_TEMPLATE_MIME.potx]: 'slides',
 };
 
 // A template opens in the same editor as the document it is a template for.
@@ -76,6 +89,8 @@ const EXTENSION_TO_APP: Record<string, OoxmlApp> = {
   xlsx: 'sheets',
   pptx: 'slides',
   dotx: 'docs',
+  xltx: 'sheets',
+  potx: 'slides',
 };
 
 /** The mime type a new document of `app` is created with. */
@@ -88,14 +103,20 @@ export function ooxmlAppForMime(mimeType: string): OoxmlApp | null {
   return MIME_TO_APP[mimeType] ?? null;
 }
 
-/** True for a template type — today only `.dotx`. */
+/** True for a template type: `.dotx`, `.xltx` or `.potx`. */
 export function isOoxmlTemplateMime(mimeType: string): boolean {
   return mimeType in TEMPLATE_MIME_TO_APP;
 }
 
-/** The template mime type for `app`, or null when that editor has none yet. */
-export function ooxmlTemplateMimeFor(app: OoxmlApp): string | null {
-  return app === 'docs' ? OOXML_TEMPLATE_MIME.dotx : null;
+/** The template mime type for `app`. */
+export function ooxmlTemplateMimeFor(app: OoxmlApp): string {
+  return APP_TEMPLATE_MIME[app];
+}
+
+/** Whether a file's name ends in a template extension (`.dotx`, `.xltx`, `.potx`). */
+export function hasOoxmlTemplateExtension(name: string): boolean {
+  const ext = extensionOf(name);
+  return ext === 'dotx' || ext === 'xltx' || ext === 'potx';
 }
 
 /** True for the modern OOXML mime types and their templates — never for `.doc`/`.xls`/`.ppt`. */
@@ -116,21 +137,22 @@ function extensionOf(name: string): string | null {
  *
  * `template` asks for the template extension instead — a `.dotx` renamed
  * through the document path would land on disk as a `.docx` holding a package
- * that says it is a template, which Word refuses to open.
+ * that says it is a template, which Word refuses to open (likewise `.xltx` in
+ * Excel and `.potx` in PowerPoint).
  */
 export function withOoxmlExtension(
   name: string,
   app: OoxmlApp,
   opts: { template?: boolean } = {},
 ): string {
-  const ext = (opts.template && TEMPLATE_EXTENSION[app]) || OOXML_EXTENSION[app];
+  const ext = opts.template ? OOXML_TEMPLATE_EXTENSION[app] : OOXML_EXTENSION[app];
   return extensionOf(name) === ext ? name : `${name}.${ext}`;
 }
 
 /**
  * `name` without a trailing OOXML extension — the title to show for a file.
  *
- * Only the modern extensions (and `.dotx`) are stripped: a file genuinely called
+ * Only the modern extensions (and their templates) are stripped: a file genuinely called
  * "Q3.report" keeps its name, and so does a legacy `.doc`.
  */
 export function stripOoxmlExtension(name: string): string {

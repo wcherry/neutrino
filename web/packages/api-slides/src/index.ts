@@ -3,6 +3,8 @@ import {
   request,
   ApiClientError,
   ooxmlMimeFor,
+  ooxmlTemplateMimeFor,
+  isOoxmlTemplateMime,
   withOoxmlExtension,
   stripOoxmlExtension,
   listEveryDriveFile,
@@ -13,6 +15,14 @@ import {
  * so every other office suite can open one and import/export are file copies.
  */
 export const PPTX_MIME_TYPE = ooxmlMimeFor('slides');
+
+/**
+ * What a presentation template is: a real PowerPoint template (`.potx`, issue #235). It
+ * is a Drive file like a presentation, opens in the same editor, and is kept out of
+ * `listSlides` — the library lists presentations, and the templates are offered
+ * where a presentation is started instead.
+ */
+export const POTX_MIME_TYPE = ooxmlTemplateMimeFor('slides');
 
 /**
  * The mime types a file may be a native Neutrino presentation in.
@@ -212,6 +222,11 @@ export const slidesApi = {
     return { slides: (await listEveryDriveFile<DriveFileDto>(SLIDE_MIME_TYPES)).map(toSlideMeta) };
   },
 
+  /** The caller's presentation templates — every `.potx` in their Drive. */
+  async listTemplates(): Promise<ListSlidesResponse> {
+    return { slides: (await listEveryDriveFile<DriveFileDto>([POTX_MIME_TYPE])).map(toSlideMeta) };
+  },
+
   async createSlide(body: CreateSlideRequest): Promise<SlideResponse> {
     const title = body.title.trim();
     if (!title) throw new ApiClientError(400, 'BAD_REQUEST', 'Presentation title cannot be empty');
@@ -244,7 +259,10 @@ export const slidesApi = {
   async saveSlide(slideId: string, body: SaveSlideRequest): Promise<SlideMetaResponse> {
     const current = await request<DriveFileDto>(`/api/v1/drive/files/${slideId}/info`);
     if (body.title === undefined) return toSlideMeta(current);
-    const name = withOoxmlExtension(body.title, 'slides');
+    // A template keeps its template extension (issue #235).
+    const name = withOoxmlExtension(body.title, 'slides', {
+      template: isOoxmlTemplateMime(current.mimeType ?? ''),
+    });
     if (name === current.name) return toSlideMeta(current);
 
     const file = await request<DriveFileDto>(`/api/v1/drive/files/${slideId}`, {
