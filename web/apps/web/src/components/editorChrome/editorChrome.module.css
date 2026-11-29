@@ -278,3 +278,59 @@
   margin-left: var(--space-2);
 }
 
+
+/* ── Room running short (issue #57) ─────────────────────────────────────────────────────────── */
+
+/* The first step: drop-downs and fields narrow. Set on the items, which are `display: contents`,
+   so it reaches the controls inside them; a select's inline width gives way to its max-width. */
+.compact {
+  --toolbar-size-input-width: 46px;
+}
+
+.compact select {
+  max-width: 84px;
+  text-overflow: ellipsis;
+}
+
+/* A group folded into one button. */
+.collapsedButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 34px;
+  height: 28px;
+  padding: 0 3px 0 5px;
+  border: none;
+  background: none;
+  border-radius: var(--editor-tool-radius, 4px);
+  cursor: pointer;
+  color: var(--editor-tool-fg, var(--color-text-muted));
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.collapsedButton:hover,
+.collapsedButton[aria-expanded='true'] {
+  background: var(--editor-tool-hover-bg, var(--color-surface-hover));
+  color: var(--editor-tool-hover-fg, var(--color-text));
+}
+
+.collapsedRail {
+  height: 32px;
+}
+
+.collapsedChevron {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+/* The folded group, laid out as the bar drew it. */
+.collapsedPanel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px;
+  max-width: min(420px, calc(100vw - 8px));
+}
