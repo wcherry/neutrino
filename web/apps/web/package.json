@@ -26,7 +26,6 @@
     "@fontsource/playfair-display": "^5.3.0",
     "@fontsource/roboto": "^5.3.0",
     "@neutrino/api-admin": "workspace:*",
-    "@neutrino/atlas": "workspace:*",
     "@neutrino/api-calendar": "workspace:*",
     "@neutrino/api-core": "workspace:*",
     "@neutrino/api-diagrams": "workspace:*",
@@ -39,6 +38,7 @@
     "@neutrino/api-sheets": "workspace:*",
     "@neutrino/api-slides": "workspace:*",
     "@neutrino/api-themes": "workspace:*",
+    "@neutrino/atlas": "workspace:*",
     "@neutrino/auth": "workspace:*",
     "@neutrino/collab-core": "workspace:*",
     "@neutrino/commands": "workspace:*",
@@ -99,6 +99,7 @@
     "react-qr-code": "^2.2.0",
     "recharts": "^3.8.1",
     "xlsx": "^0.18.5",
+    "yaml": "^2.6.0",
     "yjs": "^13.6.31",
     "zod": "^3.23.0",
     "zustand": "^4.5.0"

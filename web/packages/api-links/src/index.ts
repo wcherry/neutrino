@@ -13,6 +13,22 @@ export interface UpdateLinksRequest {
    * normal, not an error.
    */
   linkedTitles?: string[];
+  /**
+   * This file's own aliases (a note's front-matter `aliases:`, issue #257).
+   * Present replaces the stored set — an empty list clears it — and a
+   * `[[link]]` naming one resolves to this file. Absent leaves them as they are.
+   * The server stores them in plaintext, as it does the file's name.
+   */
+  aliases?: string[];
+}
+
+export interface FileAliasItem {
+  fileId: string;
+  alias: string;
+}
+
+export interface AliasesResponse {
+  aliases: FileAliasItem[];
 }
 
 export interface FileLinkItem {
@@ -33,6 +49,11 @@ export interface BacklinksResponse {
 export const linksApi = {
   async getBacklinks(fileId: string): Promise<BacklinksResponse> {
     return request<BacklinksResponse>(`/api/v1/links/${fileId}/backlinks`);
+  },
+
+  /** Every alias of the caller's files, to resolve and suggest `[[Alias]]` by (issue #257). */
+  async listAliases(): Promise<AliasesResponse> {
+    return request<AliasesResponse>('/api/v1/links/aliases');
   },
 
   async updateLinks(fileId: string, body: UpdateLinksRequest): Promise<BacklinksResponse> {

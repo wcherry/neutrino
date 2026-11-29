@@ -1,5 +1,5 @@
 use crate::links::{
-    dto::{BacklinksResponse, FileLinkItem, UpdateLinksRequest},
+    dto::{AliasesResponse, BacklinksResponse, FileAliasItem, FileLinkItem, UpdateLinksRequest},
     repository::LinksRepository,
 };
 use crate::shared::drive_client::DriveClient;
@@ -64,6 +64,25 @@ impl LinksService {
         Ok(BacklinksResponse { backlinks })
     }
 
+    /// The aliases of every file the caller can see (issue #257), so a client can resolve and
+    /// suggest `[[Alias]]` the way it does titles. The same set of files title resolution uses.
+    pub async fn list_aliases(&self, user: &AuthenticatedUser) -> Result<AliasesResponse, ApiError> {
+        let ids: Vec<String> = self
+            .drive
+            .list_all_files(user)
+            .await?
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
+        let aliases = self
+            .repo
+            .list_aliases_for_files(&ids)?
+            .into_iter()
+            .map(|(file_id, alias)| FileAliasItem { file_id, alias })
+            .collect();
+        Ok(AliasesResponse { aliases })
+    }
+
     pub async fn update_links(
         &self,
         user: &AuthenticatedUser,
@@ -85,16 +104,30 @@ impl LinksService {
             return Err(ApiError::not_found("File not found"));
         }
 
+        // This file's own aliases first, so a link written in the same save resolves against them.
+        if let Some(aliases) = req.aliases.as_deref() {
+            self.repo.replace_aliases(file_id, aliases)?;
+        }
+
         let linked_titles = req.linked_titles.unwrap_or_default();
         let resolved_ids: HashSet<String> = if linked_titles.is_empty() {
             HashSet::new()
         } else {
             let all_files = self.drive.list_all_files(user).await?;
-            let title_to_id: HashMap<String, String> = all_files
+            let candidates: Vec<_> = all_files
                 .into_iter()
                 .filter(|f| f.id != file_id) // exclude self-links
-                .map(|f| (f.name.to_lowercase(), f.id))
                 .collect();
+            let candidate_ids: Vec<String> = candidates.iter().map(|f| f.id.clone()).collect();
+            // A title names a file before an alias does: a note called "Plans" is what
+            // [[Plans]] means, even when another note lists "Plans" among its aliases.
+            let mut title_to_id: HashMap<String, String> = HashMap::new();
+            for (alias_lower, id) in self.repo.aliases_for_files(&candidate_ids)? {
+                title_to_id.entry(alias_lower).or_insert(id);
+            }
+            for f in candidates {
+                title_to_id.insert(f.name.to_lowercase(), f.id);
+            }
             linked_titles
                 .iter()
                 .filter_map(|t| title_to_id.get(&t.to_lowercase()).cloned())
@@ -176,6 +209,7 @@ mod tests {
 
     struct Harness {
         links_service: LinksService,
+        links_repo: Arc<LinksRepository>,
         storage_repo: StorageRepository,
         permissions_repo: PermissionsRepository,
         fs_repo: FilesystemRepository,
@@ -225,10 +259,11 @@ mod tests {
         ));
 
         let links_repo = Arc::new(LinksRepository::new(pool));
-        let links_service = LinksService::new(links_repo, drive_client);
+        let links_service = LinksService::new(links_repo.clone(), drive_client);
 
         Harness {
             links_service,
+            links_repo,
             storage_repo: storage_repo_for_assertions,
             permissions_repo: permissions_repo_for_assertions,
             fs_repo: fs_repo_for_assertions,
@@ -299,6 +334,92 @@ mod tests {
         assert_eq!(backlinks_on_target.backlinks.len(), 1);
         assert_eq!(backlinks_on_target.backlinks[0].id, "src");
         assert_eq!(backlinks_on_target.backlinks[0].file_type, "note");
+
+        let _ = std::fs::remove_dir_all(h.base_dir);
+    }
+
+    /// Issue #257: a note's front-matter aliases make `[[Alias]]` resolve to it and count as a
+    /// backlink, case-insensitively, as a title does.
+    #[tokio::test]
+    async fn a_link_naming_an_alias_resolves_to_the_note_that_declares_it() {
+        let h = build_harness();
+        let owner = test_user("owner-1");
+        for (id, name) in [("src", "Source"), ("tgt", "Project Atlas")] {
+            insert_file(&h.storage_repo, id, &owner.user_id, name, NOTE_MIME);
+            grant_role(&h.permissions_repo, id, &owner.user_id, "owner");
+        }
+
+        // The target note saves its aliases (and no links of its own).
+        h.links_service
+            .update_links(
+                &owner,
+                "tgt",
+                UpdateLinksRequest {
+                    aliases: Some(vec!["Atlas".to_string(), "  ".to_string(), "atlas".to_string()]),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("save aliases");
+        assert_eq!(h.links_repo.aliases_for_files(&["tgt".to_string()]).unwrap().len(), 1);
+
+        h.links_service
+            .update_links(
+                &owner,
+                "src",
+                UpdateLinksRequest {
+                    linked_titles: Some(vec!["ATLAS".to_string()]),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("link by alias");
+        let backlinks = h.links_service.get_backlinks(&owner, "tgt").await.unwrap();
+        assert_eq!(backlinks.backlinks.len(), 1);
+        assert_eq!(backlinks.backlinks[0].id, "src");
+
+        let _ = std::fs::remove_dir_all(h.base_dir);
+    }
+
+    /// A title names a file before an alias does, and a request without `aliases` leaves the
+    /// stored ones alone (the iOS app does not send them yet).
+    #[tokio::test]
+    async fn titles_win_over_aliases_and_absent_aliases_are_kept() {
+        let h = build_harness();
+        let owner = test_user("owner-1");
+        for (id, name) in [("src", "Source"), ("plans", "Plans"), ("other", "Other")] {
+            insert_file(&h.storage_repo, id, &owner.user_id, name, NOTE_MIME);
+            grant_role(&h.permissions_repo, id, &owner.user_id, "owner");
+        }
+        h.links_service
+            .update_links(&owner, "other", UpdateLinksRequest { aliases: Some(vec!["Plans".into()]), ..Default::default() })
+            .await
+            .unwrap();
+        // Saved again without the field: the alias stays.
+        h.links_service
+            .update_links(&owner, "other", UpdateLinksRequest::default())
+            .await
+            .unwrap();
+        assert_eq!(h.links_repo.aliases_for_files(&["other".to_string()]).unwrap().len(), 1);
+
+        h.links_service
+            .update_links(&owner, "src", UpdateLinksRequest { linked_titles: Some(vec!["plans".into()]), ..Default::default() })
+            .await
+            .unwrap();
+        assert_eq!(h.links_service.get_backlinks(&owner, "plans").await.unwrap().backlinks.len(), 1);
+        assert!(h.links_service.get_backlinks(&owner, "other").await.unwrap().backlinks.is_empty());
+
+        // The caller's aliases are listed for the client to resolve and suggest.
+        let listed = h.links_service.list_aliases(&owner).await.unwrap().aliases;
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].file_id.as_str(), listed[0].alias.as_str()), ("other", "Plans"));
+
+        // An empty list clears them.
+        h.links_service
+            .update_links(&owner, "other", UpdateLinksRequest { aliases: Some(vec![]), ..Default::default() })
+            .await
+            .unwrap();
+        assert!(h.links_repo.aliases_for_files(&["other".to_string()]).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(h.base_dir);
     }

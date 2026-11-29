@@ -76,6 +76,7 @@ vi.mock('@/lib/noteFiles', () => ({
 
 vi.mock('@neutrino/api-links', () => ({
   linksApi: {
+    listAliases: vi.fn(() => Promise.resolve({ aliases: [] })),
     getBacklinks: vi.fn(() => Promise.resolve({ backlinks: [] })),
     updateLinks: vi.fn(() => Promise.resolve({ backlinks: [] })),
   },
@@ -126,15 +127,23 @@ const MockBlockEditor = React.forwardRef(function MockBlockEditor(
   return <div data-testid="block-editor" />;
 });
 
-vi.mock('../../app/(apps)/notes/editor/BlockEditor', () => ({
-  __esModule: true,
-  default: MockBlockEditor,
-  // The real thing: an empty body is one empty paragraph, which is what puts
-  // the "Start writing…" placeholder on screen.
-  parseBlocks: (raw: string) =>
-    raw.trim() ? [{ id: 'b1', type: 'paragraph', content: raw }] : [{ id: 'b1', type: 'paragraph', content: '' }],
-  serializeBlocks: () => '',
-}));
+vi.mock('../../app/(apps)/notes/editor/BlockEditor', () => {
+  const mocked = {
+    __esModule: true,
+    default: MockBlockEditor,
+    // The real thing: an empty body is one empty paragraph, which is what puts
+    // the "Start writing…" placeholder on screen.
+    parseBlocks: (raw: string) =>
+      raw.trim() ? [{ id: 'b1', type: 'paragraph', content: raw }] : [{ id: 'b1', type: 'paragraph', content: '' }],
+    serializeBlocks: () => '',
+  };
+  // The page reads a note's front matter (issue #257) through these; a note here has none.
+  return {
+    ...mocked,
+    parseNote: (s: string) => ({ frontMatter: null, blocks: (mocked.parseBlocks as (s: string) => unknown)(s) }),
+    serializeNote: (_fm: unknown, b: unknown) => (mocked.serializeBlocks as (b: unknown) => unknown)(b),
+  };
+});
 
 vi.mock('../../app/(apps)/notes/editor/MenuBar', () => ({ HamburgerMenu: () => null }));
 vi.mock('../../app/(apps)/notes/editor/page.module.css', () => ({

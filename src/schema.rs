@@ -294,6 +294,15 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    file_aliases (file_id, alias_lower) {
+        file_id -> Text,
+        alias -> Text,
+        alias_lower -> Text,
+        created_at -> Timestamp,
+    }
+}
+
 // ── Photos ───────────────────────────────────────────────────────────────────
 
 diesel::table! {
@@ -1438,6 +1447,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     notes,
     // Links
     file_links,
+    file_aliases,
     // Photos
     photos,
     photo_edits,

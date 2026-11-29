@@ -29,7 +29,7 @@ import {
   storageApi,
   type FileItem,
 } from '@/lib/api';
-import { extractNoteText, listAllNotes } from '@/lib/noteFiles';
+import { extractNoteSearchText, listAllNotes } from '@/lib/noteFiles';
 import { readDocumentText } from '@/lib/documentContent';
 import { OOXML_MIME, type OoxmlApp } from '@neutrino/api-core';
 import {
@@ -149,8 +149,12 @@ interface DocumentMeta {
 interface DocumentSource {
   type: SearchableDocType;
   list: () => Promise<DocumentMeta[]>;
-  /** Stored (decrypted) body -> searchable plain text. */
-  extract: (raw: string) => string;
+  /**
+   * Stored (decrypted) body -> searchable plain text, and the title the body
+   * gives the item when it overrides the listed one — a note's front-matter
+   * `title:` (issue #257); a null title keeps the listed one.
+   */
+  extract: (raw: string) => string | Promise<{ text: string; title: string | null }>;
   /**
    * Which OOXML package this app's documents may be stored in (issue #127).
    * Without it the read decodes a zip as UTF-8 and `extract` finds no text —
@@ -162,7 +166,7 @@ interface DocumentSource {
 }
 
 const DOCUMENT_SOURCES: DocumentSource[] = [
-  { type: 'note', list: listAllNotes, extract: extractNoteText },
+  { type: 'note', list: listAllNotes, extract: extractNoteSearchText },
   { type: 'document', list: async () => (await docsApi.listDocs()).docs, extract: extractDocText, ooxmlApp: 'docs' },
   { type: 'spreadsheet', list: async () => (await sheetsApi.listSheets()).sheets, extract: extractSheetText, ooxmlApp: 'sheets' },
   { type: 'slide', list: async () => (await slidesApi.listSlides()).slides, extract: extractSlideText, ooxmlApp: 'slides' },
@@ -196,13 +200,18 @@ export async function collectIndexJobs(userId: string): Promise<IndexJob[]> {
         type: source.type,
         title: item.title,
         updatedAt,
-        load: async () => ({
-          id: item.id,
-          type: source.type,
-          title: item.title,
-          content: source.extract(await readDocumentText(userId, item.id, source.ooxmlApp)),
-          updatedAt,
-        }),
+        load: async () => {
+          const raw = await readDocumentText(userId, item.id, source.ooxmlApp);
+          const extracted = await source.extract(raw);
+          const { text, title } = typeof extracted === 'string' ? { text: extracted, title: null } : extracted;
+          return {
+            id: item.id,
+            type: source.type,
+            title: title ?? item.title,
+            content: text,
+            updatedAt,
+          };
+        },
       });
     }
   });

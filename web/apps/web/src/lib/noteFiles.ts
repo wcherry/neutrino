@@ -11,6 +11,7 @@
 import { storageApi, type FileInfo } from '@neutrino/api-drive';
 import { NOTE_MIME } from '@/app/(apps)/drive/routeForFile';
 import { markdownToBlocks } from '@/app/(apps)/notes/editor/noteMarkdown';
+import { splitFrontMatter } from '@/lib/noteFrontMatterBlock';
 
 const LIST_PAGE_SIZE = 200;
 const LIST_MAX_PAGES = 5;
@@ -62,7 +63,7 @@ export async function listAllNotes(): Promise<NoteMeta[]> {
 
 /**
  * Flatten a stored note body into searchable plain text — every block's prose
- * plus any table cells.
+ * plus any table cells, and its front matter's title, aliases and tags.
  *
  * A note body is Markdown, so this parses it the way the editor does rather
  * than indexing the raw string: a table's metadata comment and its `|` row
@@ -74,11 +75,20 @@ export async function listAllNotes(): Promise<NoteMeta[]> {
  * E2EE, so only the caller holds the DEK needed to read it (see
  * `readDocumentText` in the web app).
  */
-export function extractNoteText(raw: string): string {
+export function extractNoteText(
+  raw: string,
+  meta?: { title: string | null; aliases: string[]; tags: string[] },
+): string {
   if (!raw.trim()) return '';
 
-  const parts: string[] = [];
-  for (const block of markdownToBlocks(raw)) {
+  // Front matter is not prose (issue #257): its YAML is left out, and what it
+  // means is indexed instead — the display title, the aliases a note is also
+  // known by, and its tags — so searching for any of them finds the note. The
+  // meaning is passed in (`noteMeta`), so this stays free of a YAML parser:
+  // it is on every route's path. `extractNoteSearchText` reads it for you.
+  const { body } = splitFrontMatter(raw);
+  const parts: string[] = meta ? [meta.title ?? '', ...meta.aliases, ...meta.tags].filter(Boolean) : [];
+  for (const block of markdownToBlocks(body)) {
     if (block.content) parts.push(block.content);
     for (const row of block.tableData?.rows ?? []) {
       for (const cell of row.cells) {
@@ -87,4 +97,17 @@ export function extractNoteText(raw: string): string {
     }
   }
   return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * A note's search text and display title, front matter read (issue #257). The
+ * YAML reader is loaded on first use: this runs in the background indexer,
+ * which every route carries.
+ */
+export async function extractNoteSearchText(raw: string): Promise<{ text: string; title: string | null }> {
+  const { frontMatter } = splitFrontMatter(raw);
+  if (!frontMatter) return { text: extractNoteText(raw), title: null };
+  const { noteMeta } = await import('@/lib/noteFrontMatter');
+  const meta = noteMeta(frontMatter);
+  return { text: extractNoteText(raw, meta), title: meta.title };
 }

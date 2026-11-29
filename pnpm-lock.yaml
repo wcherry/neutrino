@@ -344,6 +344,9 @@ importers:
       xlsx:
         specifier: ^0.18.5
         version: 0.18.5
+      yaml:
+        specifier: ^2.6.0
+        version: 2.9.1
       yjs:
         specifier: ^13.6.31
         version: 13.6.32
