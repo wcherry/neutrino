@@ -1,0 +1,69 @@
+.sectionTitle {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+section + section .sectionTitle {
+  margin-top: var(--space-5);
+}
+
+.note {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
+  gap: 12px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: calc(10px * var(--radius-scale));
+  cursor: pointer;
+  text-align: left;
+  transition: box-shadow 0.15s, border-color 0.15s;
+}
+
+.card:hover {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  border-color: var(--color-primary-light);
+}
+
+/* The 160×90 slide thumbnail, centred in the card. */
+.preview {
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: calc(6px * var(--radius-scale));
+  border: 1px solid var(--color-border);
+}
+
+.ownPreview {
+  align-items: center;
+  height: 90px;
+  background: var(--color-surface-hover, var(--color-bg));
+  color: var(--app-color-slides, var(--color-text-secondary));
+}
+
+.cardName {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.cardDesc {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}

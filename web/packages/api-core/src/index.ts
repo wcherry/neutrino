@@ -41,11 +41,13 @@ export {
   OOXML_MIME,
   OOXML_EXTENSION,
   OOXML_TEMPLATE_MIME,
+  OOXML_TEMPLATE_EXTENSION,
   ooxmlMimeFor,
   ooxmlTemplateMimeFor,
   ooxmlAppForMime,
   isOoxmlMime,
   isOoxmlTemplateMime,
+  hasOoxmlTemplateExtension,
   withOoxmlExtension,
   stripOoxmlExtension,
 } from './ooxml';

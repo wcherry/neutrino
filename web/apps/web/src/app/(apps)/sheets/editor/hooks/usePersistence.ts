@@ -16,7 +16,8 @@ import { useToast } from '@neutrino/ui';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 import type { SheetRef } from '../formula';
 import { buildRawSheetMap, evaluateSheetMap } from './sheetFileUtils';
-import { officeAppForFile, withOoxmlExtension, stripOoxmlExtension } from '@/lib/officeFormats';
+import { officeAppForFile, withOoxmlExtension, stripOoxmlExtension, isTemplateFile } from '@/lib/officeFormats';
+import { setPackageKind, type PackageKind } from '@/lib/ooxml/packageKind';
 import { readNeutrinoModel } from '@/lib/ooxmlContainer';
 import { useDocumentPreview } from '@/hooks/useDocumentPreview';
 import { renderSheetFirstPage, sheetFirstPageSignature } from '../sheetPreview';
@@ -196,6 +197,14 @@ export function usePersistence({
      * already had in hand.
      */
     const storedPackageRef = useRef<Uint8Array | null>(null);
+    /**
+     * Whether the open file is an Excel template (`.xltx`, issue #235). Read
+     * off the file at save time rather than held, so it can never disagree
+     * with the name the save writes under.
+     */
+    const isTemplateOpen = () => !!fileRef.current
+        && isTemplateFile(fileRef.current.mimeType ?? '', fileRef.current.name);
+    const [isTemplate, setIsTemplate] = useState(false);
     // loadCount increments every time load() completes successfully.
     // The autosave useEffect depends on it so it restarts (with cleanup) on each reload.
     const [loadCount, setLoadCount] = useState(0);
@@ -286,8 +295,17 @@ export function usePersistence({
      * understands — a pivot table, an image, a chart part from Excel — survive
      * the save rather than being dropped by it.
      */
-    const buildXlsxBytes = async (model: SheetFile = serializeModel()): Promise<Uint8Array> =>
-        writeXlsx(model, storedPackageRef.current ?? undefined);
+    const buildXlsxBytes = async (
+        model: SheetFile = serializeModel(),
+        kind: PackageKind = isTemplateOpen() ? 'template' : 'document',
+    ): Promise<Uint8Array> => {
+        const bytes = await writeXlsx(model, storedPackageRef.current ?? undefined);
+        // The writer always produces a workbook; a template (issue #235) is the
+        // same package with its main part declared as one. Following the file
+        // that is open keeps a template a template on every autosave, which is
+        // what Excel checks against the `.xltx` name.
+        return kind === 'template' ? setPackageKind(bytes, 'sheets', 'template') : bytes;
+    };
 
     const save = async ({ keepalive = false }: SaveOptions = {}) => {
         const transport = { signal: abortAfter(SAVE_DEADLINE_MS), keepalive };
@@ -538,6 +556,7 @@ export function usePersistence({
         const app = officeAppForFile(meta.mimeType, meta.name);
         if (app !== 'sheets') return; // not an .xlsx this editor can open
         fileRef.current = meta;
+        setIsTemplate(isTemplateOpen());
         setTitle(stripOoxmlExtension(meta.name));
         setYourRole('owner');
         // Seed the stale-write guard from the revision this load saw.
@@ -660,7 +679,7 @@ export function usePersistence({
         setTitle(newTitle);
         // The extension goes back on: the title is what the user typed, and the
         // file still has to land on disk as a workbook Excel opens.
-        const name = withOoxmlExtension(newTitle, 'sheets');
+        const name = withOoxmlExtension(newTitle, 'sheets', { template: isTemplateOpen() });
         if (fileRef.current && name !== fileRef.current.name) {
             fileRef.current = { ...fileRef.current, name };
             await filesystemApi.updateFile(sheetId, { name });
@@ -689,5 +708,9 @@ export function usePersistence({
         activeSheetIndexRef,
         /** True once the E2EE DEK resolution attempt has completed. */
         dekResolved,
+        /** Whether the open file is an Excel template (`.xltx`). */
+        isTemplate,
+        /** The workbook as stored bytes, as a document or as a template (Export as template). */
+        buildPackage: (kind: PackageKind) => buildXlsxBytes(serializeModel(), kind),
     };
 }

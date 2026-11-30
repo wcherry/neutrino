@@ -42,7 +42,10 @@ import {
 } from '@/lib/api';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
-import { officeAppForFile, withOoxmlExtension, stripOoxmlExtension } from '@/lib/officeFormats';
+import { officeAppForFile, withOoxmlExtension, stripOoxmlExtension, isTemplateFile } from '@/lib/officeFormats';
+import { setPackageKind, type PackageKind } from '@/lib/ooxml/packageKind';
+import { TemplateBadge, UseTemplateButton } from '@/components/editorChrome/TemplateControls';
+import dynamic from 'next/dynamic';
 import { looksLikeOoxml, packNeutrinoModel, readNeutrinoModel } from '@/lib/ooxmlContainer';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
 import { useSlidePresence } from '@/hooks/useSlidePresence';
@@ -202,6 +205,13 @@ function LineSpacingMenu({
 type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'error';
 
 // ── Line SVG preview (insert panel) ──────────────────────────────────────────
+
+// Template dialogs (issue #235) load on first use: the starter decks and the Save As
+// dialog are nothing an open deck needs, and this route has a bundle budget.
+const NewSlideFromTemplateModal = dynamic(
+  () => import('../NewSlideFromTemplateModal').then(m => m.NewSlideFromTemplateModal), { ssr: false });
+const SaveTemplateAsDialog = dynamic(
+  () => import('@/components/editorChrome/SaveTemplateAsDialog').then(m => m.SaveTemplateAsDialog), { ssr: false });
 
 /**
  * A Slides tool group draws the divider before itself, so the toolbar can leave a group out without
@@ -365,6 +375,8 @@ export function SlideEditor() {
   const [presenterMode, setPresenterMode] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [showNewFromTemplate, setShowNewFromTemplate] = useState(false);
+  const [showTemplateExport, setShowTemplateExport] = useState(false);
   const exportingPdfRef = useRef(false);
   const [masterMode, setMasterMode] = useState(false);
   // Layout, theme, insert and the slide master are tabs in a right rail (lib/panelLayouts.ts).
@@ -478,6 +490,10 @@ export function SlideEditor() {
   const officeApp = officeFileMeta ? officeAppForFile(officeFileMeta.mimeType, officeFileMeta.name) : null;
   const officeMode = officeApp === 'slides';
   const slideNotFound = officeFallbackIsError || (!!officeFileMeta && officeApp !== 'slides');
+  // A PowerPoint template (`.potx`, issue #235) is edited as itself: every save
+  // keeps its name and its main part's content type, which PowerPoint checks
+  // against the extension.
+  const isTemplate = !!officeFileMeta && isTemplateFile(officeFileMeta.mimeType ?? '', officeFileMeta.name);
 
   // Seed the stale-write guard from the revision this load saw.
   useEffect(() => {
@@ -674,6 +690,17 @@ export function SlideEditor() {
    * `keepalive` lets the request outlive the document, for the save fired as the
    * user navigates away — see `AutosaveTransport` in `@neutrino/api-drive`.
    */
+  /**
+   * The package a deck is stored as: the PowerPoint deck other tools read, plus
+   * this editor's own model (see `writeContentNow`), declared as a document or
+   * as a template.
+   */
+  async function buildDeckPackage(pres: SlidePresentation, content: string, kind: PackageKind): Promise<Uint8Array> {
+    const deck = await exportAsPptxBytes(pres);
+    const bytes = await packNeutrinoModel(deck, 'slides', content);
+    return kind === 'template' ? setPackageKind(bytes, 'slides', 'template') : bytes;
+  }
+
   async function writeContent(content: string, keepalive = false): Promise<FileItem> {
     // One write at a time. Two saves in flight both carried the version the deck had before
     // either, so the second was refused as a conflict (409) — and Back, which waits for its save,
@@ -696,8 +723,10 @@ export function SlideEditor() {
       // read, and this editor's own presentation model, which is what keeps
       // themes, transitions and gradient backgrounds — none of which survive
       // pptxgenjs — across a save. See `lib/ooxmlContainer.ts`.
-      const deck = await exportAsPptxBytes(presentationRef.current);
-      const bytes = await packNeutrinoModel(deck, 'slides', content);
+      const bytes = await buildDeckPackage(
+        presentationRef.current, content,
+        isTemplateFile(meta.mimeType ?? '', meta.name) ? 'template' : 'document',
+      );
       // Those bytes are encrypted like everything else. They used not to be,
       // on the grounds that "downloading the raw file must open in real
       // PowerPoint" (issue #43, criterion 3) — but Drive's download decrypts
@@ -749,7 +778,9 @@ export function SlideEditor() {
     // rename call (the same one FileContextMenu's rename action uses). The
     // extension goes back on: the title is what the user typed, and the file
     // still has to land on disk as a deck PowerPoint opens.
-    await filesystemApi.updateFile(slideId, { name: withOoxmlExtension(t, 'slides') });
+    const meta = officeFileMetaRef.current;
+    const template = !!meta && isTemplateFile(meta.mimeType ?? '', meta.name);
+    await filesystemApi.updateFile(slideId, { name: withOoxmlExtension(t, 'slides', { template }) });
   }
 
   const titleMutation = useMutation({
@@ -2535,9 +2566,11 @@ export function SlideEditor() {
           titleInputRef={titleInputRef}
           onSave={handleManualSave}
           onNewPresentation={handleNewPresentation}
+          onNewFromTemplate={() => setShowNewFromTemplate(true)}
           onDuplicate={handleDuplicate}
           onImport={() => importInputRef.current?.click()}
           onExportPptx={() => { void exportAsPptx(title || 'presentation', presentationRef.current); }}
+          onExportTemplate={() => setShowTemplateExport(true)}
           onExportPdf={() => { void handleExportPdf(); }}
           onShare={() => setShowShareDialog(true)}
           onNewSlide={addSlide}
@@ -2586,6 +2619,7 @@ export function SlideEditor() {
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
             placeholder="Untitled presentation"
           />
+          {isTemplate && <TemplateBadge app="slides" />}
         </div>
 
         <EditorSaveState
@@ -2595,6 +2629,15 @@ export function SlideEditor() {
         />
 
         <div className={styles.actions}>
+          {isTemplate && slideId && (
+            <UseTemplateButton
+              app="slides"
+              templateId={slideId}
+              title={title}
+              folderId={officeFileMeta?.folderId ?? null}
+              flush={() => contentMutation.mutateAsync({ content: JSON.stringify(presentationRef.current) })}
+            />
+          )}
           {/* Master toggle */}
           <Button
             variant={masterMode ? 'primary' : 'secondary'}
@@ -2653,6 +2696,24 @@ export function SlideEditor() {
           <EditorShellActions />
         </div>
       </div>
+
+      {showNewFromTemplate && (
+        <NewSlideFromTemplateModal
+          onClose={() => setShowNewFromTemplate(false)}
+          folderId={officeFileMeta?.folderId ?? null}
+        />
+      )}
+      {showTemplateExport && (
+        <SaveTemplateAsDialog
+          app="slides"
+          title={title}
+          build={() => {
+            const pres = presentationRef.current;
+            return buildDeckPackage(pres, JSON.stringify(pres), 'template');
+          }}
+          onClose={() => setShowTemplateExport(false)}
+        />
+      )}
 
       {/* Import error banner */}
       {importError && (

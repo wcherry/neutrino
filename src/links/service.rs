@@ -20,7 +20,10 @@ fn file_type_label(mime_type: Option<&str>) -> String {
         // A Word template opens in Docs like the document it is a template for.
         Some("application/vnd.openxmlformats-officedocument.wordprocessingml.template") => "doc",
         Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") => "sheet",
+        // Excel and PowerPoint templates open in Sheets and Slides (issue #235).
+        Some("application/vnd.openxmlformats-officedocument.spreadsheetml.template") => "sheet",
         Some("application/vnd.openxmlformats-officedocument.presentationml.presentation") => "slide",
+        Some("application/vnd.openxmlformats-officedocument.presentationml.template") => "slide",
         Some("application/x-neutrino-diagram") => "diagram",
         Some("application/x-neutrino-drawing") => "drawing",
         _ => "file",
@@ -152,6 +155,23 @@ mod tests {
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             )),
             "doc"
+        );
+    }
+
+    /// Likewise an Excel or PowerPoint template, which opens in Sheets or Slides.
+    #[test]
+    fn excel_and_powerpoint_templates_are_labelled_by_their_app() {
+        assert_eq!(
+            file_type_label(Some(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.template"
+            )),
+            "sheet"
+        );
+        assert_eq!(
+            file_type_label(Some(
+                "application/vnd.openxmlformats-officedocument.presentationml.template"
+            )),
+            "slide"
         );
     }
 

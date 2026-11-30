@@ -1,5 +1,7 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+
 import type { CellSet } from './cellSet';
 import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo, useDeferredValue } from 'react';
 import { flushSync } from 'react-dom';
@@ -19,7 +21,7 @@ import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessag
 import { useUser } from '@neutrino/auth';
 import { useSheetPresence, type CellSyncItem } from '@/hooks/useSheetPresence';
 import type { CellProps, ClipboardCFRule, CFRule, CFVariable, SheetFile, TableRegion } from './types';
-import type { SheetTemplate } from './templates/sheetTemplates';
+import { STARTER_TEMPLATE_KEY } from '../starterTemplateKey';
 import { sheetFileToSheetsData } from './hooks/sheetFileUtils';
 import { rangeAddress, numToAlpha, alphaToNum, navigateCell, parseCellId, getRangeCells, getCellBounds, type ArrowNavigationKey } from './utils';
 import { useHistory } from './hooks/useHistory';
@@ -68,6 +70,7 @@ import { useAccessRevocation } from '@/hooks/useAccessRevocation';
 import { preferences, readVaultOrLegacy } from '@neutrino/preferences';
 import { EditorDocIcon, EditorSaveState } from '@/components/editorChrome/EditorTitle';
 import { EditorShellActions } from '@/components/editorChrome/EditorShellActions';
+import { TemplateBadge, UseTemplateButton } from '@/components/editorChrome/TemplateControls';
 import { SelectionSummary } from './components/SelectionSummary';
 
 const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
@@ -158,6 +161,11 @@ const SHEET_PANEL_SPEC: RailSpec = {
         { id: 'chart', side: 'right' },
     ],
 };
+
+
+// Export as template (issue #235) loads on first use: this route has a bundle budget.
+const SaveTemplateAsDialog = dynamic(
+    () => import('@/components/editorChrome/SaveTemplateAsDialog').then(m => m.SaveTemplateAsDialog), { ssr: false });
 
 export function SheetEditor() {
     const searchParams = useSearchParams();
@@ -1402,24 +1410,6 @@ export function SheetEditor() {
         router.push(`/sheets/editor?id=${newSheet.id}`);
     }, [router]);
 
-    const handleNewFromTemplate = useCallback(async (template: SheetTemplate, newTitle: string) => {
-        const newSheet = await sheetsApi.createSheet({ title: newTitle });
-        try {
-            sessionStorage.setItem(`neutrino:sheet-template:${newSheet.id}`, JSON.stringify(template.build()));
-        } catch {
-            // sessionStorage unavailable — sheet still opens, just blank
-        }
-        // Hard navigation (not router.push): the hamburger menu's "New" action is
-        // invoked from within an already-mounted SheetEditor instance, and
-        // navigating to the same pathname (/sheets/editor) with only a different
-        // ?id= query param is a Next.js App Router "soft navigation" — this
-        // component instance would NOT remount, so the dekResolved-gated
-        // persist.load() effect (which is what applies the pending sessionStorage
-        // template) would never re-run for the new sheet id. A full navigation
-        // guarantees a fresh mount.
-        window.location.href = `/sheets/editor?id=${newSheet.id}`;
-    }, []);
-
     const handleDuplicate = useCallback(async (newTitle: string) => {
         // The copy is a new Drive row with no key of its own. This wrote the
         // copy in the clear unconditionally — every "Make a copy" produced a
@@ -1498,7 +1488,7 @@ export function SheetEditor() {
         (async () => {
             await persist.load();
             if (!sheetId) return;
-            const key = `neutrino:sheet-template:${sheetId}`;
+            const key = STARTER_TEMPLATE_KEY(sheetId);
             let raw: string | null = null;
             try { raw = sessionStorage.getItem(key); } catch { /* ignore */ }
             if (!raw) return;
@@ -1768,12 +1758,31 @@ export function SheetEditor() {
                         onBlur={isViewer ? undefined : persist.updateTitle}
                     />
                 </div>
+                {persist.isTemplate && <TemplateBadge app="sheets" />}
                 <div className={styles.actions} style={{ marginLeft: 'auto' }}>
                     <EditorSaveState store={persist.saveState} />
+                    {persist.isTemplate && sheetId && (
+                        <UseTemplateButton
+                            app="sheets"
+                            templateId={sheetId}
+                            title={persist.title}
+                            folderId={persist.fileRef.current?.folderId ?? null}
+                            flush={isViewer ? undefined : () => persist.save()}
+                        />
+                    )}
                     <ShareButton users={remoteUsers} onShare={() => setShowShareDialog(true)} data-tour="share" />
                     <EditorShellActions />
                 </div>
             </div>
+
+            {hamburgerDialog === 'export-xltx' && (
+                <SaveTemplateAsDialog
+                    app="sheets"
+                    title={persist.title}
+                    build={() => persist.buildPackage('template')}
+                    onClose={() => setHamburgerDialog(null)}
+                />
+            )}
 
             <ExportDialogs
                 hamburgerDialog={hamburgerDialog}
@@ -1796,7 +1805,6 @@ export function SheetEditor() {
                 setHtmlExportOptions={exports.setHtmlExportOptions}
                 doExportHtml={exports.doExportHtml}
                 onCreateNew={handleNew}
-                onCreateFromTemplate={handleNewFromTemplate}
                 onDuplicate={handleDuplicate}
                 onDelete={handleDelete}
                 onImportSheet={handleImportSheet}

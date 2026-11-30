@@ -52,3 +52,25 @@
 :global([data-theme="dark"]) .cardName {
     color: var(--color-text);
 }
+
+/* "Your templates" and "Starter templates" (issue #235). */
+.sectionTitle {
+    margin: 0 0 var(--space-3);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
+section + section .sectionTitle {
+    margin-top: var(--space-5);
+}
+
+/* A user's template has no hand-authored preview: a sized placeholder keeps the cards level. */
+.ownPreview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 84px;
+    background: var(--color-surface-hover, var(--color-bg));
+    color: var(--app-color-sheets, var(--color-text-secondary));
+}

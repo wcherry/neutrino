@@ -55,6 +55,8 @@ const OTHER_MIME_BY_EXTENSION: Record<string, string> = {
   xlsx: OOXML_MIME.xlsx,
   pptx: OOXML_MIME.pptx,
   dotx: OOXML_TEMPLATE_MIME.dotx,
+  xltx: OOXML_TEMPLATE_MIME.xltx,
+  potx: OOXML_TEMPLATE_MIME.potx,
   md: MARKDOWN_MIME,
   markdown: MARKDOWN_MIME,
   txt: 'text/plain',

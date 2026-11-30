@@ -111,26 +111,51 @@ describe('Word templates', () => {
     expect(ooxmlTemplateMimeFor('docs')).toBe(OOXML_TEMPLATE_MIME.dotx);
   });
 
-  it('has no template type for the editors that cannot keep one yet', () => {
-    // An entry here before the editor preserves the template content type on
-    // save would turn every template into a document on its first autosave.
-    expect(ooxmlTemplateMimeFor('sheets')).toBeNull();
-    expect(ooxmlTemplateMimeFor('slides')).toBeNull();
-  });
-
   it('is named with .dotx, and only when asked', () => {
     expect(withOoxmlExtension('Letterhead', 'docs', { template: true })).toBe('Letterhead.dotx');
     expect(withOoxmlExtension('Letterhead.dotx', 'docs', { template: true })).toBe('Letterhead.dotx');
     expect(withOoxmlExtension('Letterhead', 'docs')).toBe('Letterhead.docx');
   });
 
-  it('falls back to the document extension for an app with no template type', () => {
-    expect(withOoxmlExtension('Budget', 'sheets', { template: true })).toBe('Budget.xlsx');
-  });
 
   it('has its extension taken off for the title', () => {
     expect(stripOoxmlExtension('Letterhead.dotx')).toBe('Letterhead');
     expect(stripOoxmlExtension(withOoxmlExtension('Memo', 'docs', { template: true }))).toBe('Memo');
+  });
+});
+
+/**
+ * Excel and PowerPoint templates (issue #235), on the same terms as Word's:
+ * each opens in its own editor and keeps its own extension.
+ */
+describe('Excel and PowerPoint templates', () => {
+  it('open in Sheets and Slides', () => {
+    expect(ooxmlAppForMime(OOXML_TEMPLATE_MIME.xltx)).toBe('sheets');
+    expect(ooxmlAppForMime(OOXML_TEMPLATE_MIME.potx)).toBe('slides');
+    expect(isOoxmlMime(OOXML_TEMPLATE_MIME.xltx)).toBe(true);
+    expect(isOoxmlMime(OOXML_TEMPLATE_MIME.potx)).toBe(true);
+  });
+
+  it('are told apart from documents', () => {
+    expect(isOoxmlTemplateMime(OOXML_TEMPLATE_MIME.xltx)).toBe(true);
+    expect(isOoxmlTemplateMime(OOXML_TEMPLATE_MIME.potx)).toBe(true);
+    expect(isOoxmlTemplateMime(OOXML_MIME.xlsx)).toBe(false);
+    expect(isOoxmlTemplateMime(OOXML_MIME.pptx)).toBe(false);
+    expect(ooxmlTemplateMimeFor('sheets')).toBe(OOXML_TEMPLATE_MIME.xltx);
+    expect(ooxmlTemplateMimeFor('slides')).toBe(OOXML_TEMPLATE_MIME.potx);
+  });
+
+  it('are named with .xltx and .potx, and only when asked', () => {
+    expect(withOoxmlExtension('Budget', 'sheets', { template: true })).toBe('Budget.xltx');
+    expect(withOoxmlExtension('Budget.xltx', 'sheets', { template: true })).toBe('Budget.xltx');
+    expect(withOoxmlExtension('Budget', 'sheets')).toBe('Budget.xlsx');
+    expect(withOoxmlExtension('Pitch', 'slides', { template: true })).toBe('Pitch.potx');
+    expect(withOoxmlExtension('Pitch', 'slides')).toBe('Pitch.pptx');
+  });
+
+  it('have their extension taken off for the title', () => {
+    expect(stripOoxmlExtension('Budget.xltx')).toBe('Budget');
+    expect(stripOoxmlExtension('Pitch.potx')).toBe('Pitch');
   });
 });
 
@@ -141,5 +166,9 @@ describe('isTemplateFile', () => {
     // What a browser that does not know the extension reports for an upload.
     expect(isTemplateFile('application/octet-stream', 'Letterhead.dotx')).toBe(true);
     expect(isTemplateFile(OOXML_MIME.docx, 'Report.docx')).toBe(false);
+    expect(isTemplateFile(OOXML_TEMPLATE_MIME.xltx, 'Budget.xltx')).toBe(true);
+    expect(isTemplateFile('application/octet-stream', 'Budget.xltx')).toBe(true);
+    expect(isTemplateFile('application/octet-stream', 'Pitch.potx')).toBe(true);
+    expect(isTemplateFile(OOXML_MIME.pptx, 'Pitch.pptx')).toBe(false);
   });
 });
