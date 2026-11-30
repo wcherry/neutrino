@@ -1,13 +1,13 @@
 # Chunked File Encryption Format (NEB1)
 
 **Date:** 2026-08-13 (accepted 2026-11-13, #318)
-**Status:** Accepted — readers shipping (round 2a); no client writes NEB1 until they have; see §10
+**Status:** Accepted and live — every client reads NEB1, and every Drive and Photos upload writes it (rounds 1–3, last 2026-11-29); see §10
 **Owner:** William Cherry
-**Affects:** `neutrino` (web, vectors), `neutrino_shared_ios` (every iOS app and the Mac Drive client), `neutrino_drive_ios_mobile` (its own encrypt and decrypt paths), `neutrino_photos_ios_mobile` (`MediaCrypto`), `neutrino_docs_ios_mobile`, `neutrino_notes_ios_mobile`, `neutrino_sheets_ios_mobile`, `neutrino_slides_ios_mobile` (their content services), `neutrino_drive_windows_desktop`, `neutrino_shared_android`, `neutrino_drive_android_mobile` (its streaming downloader). The server is unaffected.
+**Affects:** `neutrino` (web, vectors), `neutrino_shared_ios` (every iOS app and the Mac Drive client), `neutrino_drive_ios_mobile` (its own encrypt and decrypt paths), `neutrino_photos_ios_mobile` (`MediaCrypto`), `neutrino_docs_ios_mobile`, `neutrino_notes_ios_mobile`, `neutrino_sheets_ios_mobile`, `neutrino_slides_ios_mobile` (their content services), `neutrino_drive_windows_desktop`, `neutrino_drive_mac_desktop` (its uploads), `neutrino_shared_android` (every Android app: Drive, Docs, Notes, Sheets, Photos, Calendar), `neutrino_drive_android_mobile` (its streaming downloader). The server is unaffected.
 
 > **Decision (#318):** NEB1 is the format for new chunked writes. The **Photos-chunked** shape that
 > Neutrino Photos iOS already writes (§3.6) is a second, permanent legacy shape every reader also
-> opens — files in it exist, and Photos keeps writing it until it adopts NEB1.
+> opens — files in it exist. Photos wrote it until round 3 (2026-11-29), when it adopted NEB1.
 
 ---
 
@@ -247,7 +247,8 @@ Readers MUST open it: take `C` from the metadata when they have it; enforce `1 �
 require every chunk before the last to be exactly `C` and the last to carry `TAG_FINAL` with no bytes
 after it. A reader that decrypts without the metadata (the web's file paths, most of them) MAY retry
 a body that fails as v0 at `C = 1 MiB` (§3.5). New writers MUST NOT produce this shape; it is read
-forever and written by Photos only until Photos adopts NEB1.
+forever. **Nothing writes it any more:** Photos adopted NEB1 in round 3 (2026-11-29); its
+`MediaCrypto.encryptStream` survives only so its tests can make bodies in this shape.
 
 ---
 
@@ -408,6 +409,15 @@ means pulling chunks `0..k`. Practical consequences:
   of a stream, so a resumed download still decrypts from chunk 0. Constant memory throughout,
   but the CPU is spent again.
 
+**What Drive iOS does for a large video (round 3, 2026-11-29).** It plays a NEB1 or Photos-chunked
+body **progressively**: the ciphertext downloads front to back in ranged requests, each chunk is
+authenticated before its plaintext reaches a temp file, and the player's range requests are answered
+as soon as the download has reached them (`ProgressiveDecryptBuffer`, over
+`DriveFileCrypto.ChunkedStreamDecryptor` in `neutrino_shared_ios`). A faststart MP4 starts after its
+first chunks; one with its index at the end waits for the download to get there; seeking ahead of
+the download waits for it. Unlike v0 streaming, which hands the player unauthenticated bytes, every
+byte served this way is verified. A v0 body still streams by random access as before.
+
 If scrubbing becomes a requirement, `alg = 0x02` is a per-chunk-independent AEAD (§6.1) with the
 same 44-byte header. Chunk `k` is then addressable directly by HTTP Range at
 `44 + k·(C+17)`, which is what makes a `MediaSource`-backed player possible. Everything in this
@@ -507,26 +517,34 @@ downloads) need the streaming variant.
 
 ### Native
 
-Updated 2026-11-13; the table above this date listed codebases that have since moved their crypto
-into the shared packages.
+Updated 2026-11-29, after round 3. Every body reader below goes through its platform's shared reader.
 
 | Codebase | File | Reads | Writes |
 |---|---|---|---|
-| `neutrino_shared_ios` | `Sources/NeutrinoCrypto/DriveFileCrypto.swift` — every iOS app and, since #35, the Mac Drive client | Photos-chunked already; NEB1 to add | — |
-| `neutrino_drive_ios_mobile` | `Services/E2EEUploader.swift` (its own encrypt), `Services/DownloadService.swift` (its own decrypt) | NEB1 and Photos-chunked to add, streaming to disk | NEB1, gated (§10) |
-| `neutrino_photos_ios_mobile` | `Services/MediaCrypto.swift` | Photos-chunked; NEB1 to add | Photos-chunked (§3.6) |
-| `neutrino_drive_windows_desktop` | `crates/neutrino-core/src/crypto.rs` | NEB1 and Photos-chunked to add, streaming | — |
-| `neutrino_shared_android` | `neutrino-core/.../core/crypto/FileCrypto.kt`, `SecretStream.kt` | Photos-chunked already; NEB1 to add, after AD support | — |
-| `neutrino_docs_ios_mobile`, `neutrino_notes_ios_mobile`, `neutrino_sheets_ios_mobile`, `neutrino_slides_ios_mobile` | `Services/*ContentService.swift` `decrypt` | v0 only until round 2a, which routes it through `DriveFileCrypto.decrypt` | v0 (editor saves) |
-| `neutrino_drive_android_mobile` | `core/.../drive/Transfers.kt` `Downloader` | v0 only (its own streaming `SecretStream.decrypt`) until round 2a, which streams through the shared `FileCrypto.decryptFile(input, output, …)` | v0 |
+| `neutrino_shared_ios` | `Sources/NeutrinoCrypto/DriveFileCrypto.swift`, `ChunkedStreamDecryptor.swift` — every iOS app and the Mac Drive client | v0, NEB1, Photos-chunked: in memory, file to file, and incrementally as a download arrives | NEB1: in memory, from a file, chunk by chunk to a closure |
+| `neutrino_drive_ios_mobile` | `Services/E2EEUploader.swift`; `DownloadService.swift`, `E2EEDownloader.swift` (Files app), `EncryptedMediaStream.swift` + `ProgressiveDecryptBuffer.swift` (streaming playback) | every shape, through `DriveFileCrypto`; streaming playback is progressive for chunked bodies (§7) | NEB1 from disk — videos and, since round 3, pictures |
+| `neutrino_photos_ios_mobile` | `Services/MediaContentService.swift`, `MediaCrypto.swift` | every shape, through `DriveFileCrypto` | NEB1 for every body, in memory and from disk (round 3) |
+| `neutrino_drive_mac_desktop` | `NeutrinoDriveCore/Services/SyncEngine.swift`, `DriveAPIService.swift` | every shape, through `DriveFileCrypto` | NEB1, encrypted from the file into a request body file and streamed (round 3) |
+| `neutrino_drive_windows_desktop` | `crates/neutrino-core/src/crypto.rs`, `api.rs` (`EncryptedBody`) | every shape, downloads streamed file to file | NEB1, encrypted from the file into a body file and streamed (round 3; v0 before) |
+| `neutrino_shared_android` | `neutrino-core/.../core/crypto/FileCrypto.kt`, `SecretStream.kt` | every shape, in memory and streamed | NEB1 (`SecretStream.encryptNeb1`) and v0 (`FileCrypto.encryptFile`) |
+| `neutrino_drive_android_mobile`, `neutrino_photos_android_mobile` | uploaders | every shape, through `FileCrypto` | NEB1, a chunk at a time |
+| `neutrino_docs_ios_mobile`, `neutrino_notes_ios_mobile`, `neutrino_sheets_ios_mobile`, `neutrino_slides_ios_mobile`; `neutrino_docs_android_mobile`, `neutrino_notes_android_mobile`, `neutrino_sheets_android_mobile`; `neutrino_calendar_android_mobile` (attachments) | content services | every shape, through the shared reader | **v0** (editor saves and attachments, in memory) — readable everywhere; moving them to NEB1 is a follow-up, not a reader dependency |
 
-**Missed by round 1, found 2026-11-15.** The five rows above decrypted file bodies with their own
-v0-only secretstream calls rather than through the shared readers, so "readers everywhere" was not
-true when round 1 merged: a NEB1 body would have failed to download on Android Drive and failed to
-open in the four iOS editors. When adding a client, grep it for `initPull`/`SecretStream.decrypt`
-before counting it as a reader. Two v0-only readers are deliberately left alone: the **search-index
-snapshot** (`SearchSnapshotCrypto.swift` in Drive iOS; the web writes it with `encryptFile`, which
-stays v0), and the device-local stores in §8.3.
+**Missed by round 1, found 2026-11-15.** Five clients decrypted file bodies with their own v0-only
+secretstream calls rather than through the shared readers: the Android Drive downloader and the
+Docs, Notes, Sheets and Slides iOS content services. Round 2a fixed them.
+
+**Missed by round 2, found 2026-11-29.** Drive iOS kept two v0-only body readers after its writer
+switched to NEB1: the Files app (`E2EEDownloader`, over Drive's own `SecretStreamCrypto`), which
+then could not open any newly uploaded file, and large-video streaming (`EncryptedMediaStream`),
+which could not play one. Round 3 fixed both, and Drive iOS's `BodyDecryptGuardTests` now fails on
+any v0-only decrypt outside the places it is meant to be. **When adding or changing a client, grep it
+for `initPull`, `SecretStream.decrypt` and `SecretStreamCrypto.decrypt` before counting it as a
+reader** — twice now a client had a second decrypt path nobody listed.
+
+Two v0-only readers are deliberately left alone: the **search-index snapshot**
+(`SearchSnapshotCrypto.swift` in Drive iOS; the web writes it with `encryptFile`, which stays v0),
+and the device-local stores in §8.3.
 
 ### Server
 
@@ -573,6 +591,23 @@ off. Enable for internal accounts, then broadly.
   account whose Mac client predates Phase 1 is exactly the bug this ordering prevents.
 - A client that cannot yet read v1 must never be able to enable writing it. Gate the flag's
   *effect* on the reading code being present in that build, not only on the flag.
+
+- **Update (2026-11-29): round 3 — the gaps after the writers went on.** Branch
+  `feature/neb1-round-3` in `neutrino_shared_ios`, `neutrino_drive_ios_mobile`,
+  `neutrino_photos_ios_mobile`, `neutrino_drive_mac_desktop`, `neutrino_drive_windows_desktop` and
+  this repo (spec only). Merge `neutrino_shared_ios` first; the rest in any order.
+  - **Readers.** Drive iOS's Files app and large-video streaming decrypted v0 only (§9, "Missed by
+    round 2"); both now read every shape, large chunked videos playing progressively (§7). The
+    shared package gains `ChunkedStreamDecryptor`, and its in-memory NEB1 reader and writers no
+    longer trap on a `Data` that is a slice of a larger buffer.
+  - **Writers.** Neutrino Photos iOS writes NEB1 for every body instead of v0 and Photos-chunked.
+    The Mac and Windows clients encrypt uploads from the file into a request body file and stream it
+    — Windows switching from v0 to NEB1 as it does. Drive iOS exports pictures to disk and encrypts
+    them from there, as it already did videos.
+  - **Still open:** the editor apps and Android Calendar attachments save v0 (§9); the Photos
+    extension's 32 MB limit; the Mac's sync *downloads* still decrypt in memory, whatever the
+    shape; Windows downloads stream, but a v0 body is still decrypted whole (a single message can
+    only be authenticated whole).
 
 **Phase 4 — default on.** Flip the default once telemetry shows no v1-decrypt failures. Keep the
 flag for one release cycle as a kill switch.
