@@ -44,6 +44,7 @@ function parseFormulaRefs(raw: string): FormulaRefHighlight[] {
     return Array.from(seen.values());
 }
 import { computeCell, propagateDeps, functionsList, type SheetRef } from '../formula';
+import { columnCompletion } from '../autocomplete';
 import { insertCellRef, isFormulaPickActive } from '../formulaBarCellPick';
 import { applyPatch, buildReversePatch } from '../cellPatch';
 import type { UndoPatch } from '../cellPatch';
@@ -212,7 +213,7 @@ export function useCellEditing({
                 // Also compute value so subsequent formula evaluations in the same
                 // turn (e.g. =SUM(B2:B6) entered after plain values) see the correct
                 // .value field via dataRef.current rather than empty strings.
-                const { value: eagerValue } = computeCell(rawToCommit, eagerMap, getAllSheets?.());
+                const { value: eagerValue } = computeCell(rawToCommit, eagerMap, getAllSheets?.(), currentCell.id);
                 eagerMap.set(currentCell.id, { ...prevCell, raw: rawToCommit, value: eagerValue, edit: false });
             }
             // Eagerly mark the newly activated cell as editing so the next activateCell's
@@ -247,7 +248,7 @@ export function useCellEditing({
                 const rawToCommit = (latestCell.edit && hadTypedInput)
                     ? (formulaInputRef.current?.value ?? currentCell.raw ?? latestCell.raw ?? '')
                     : (latestCell.raw ?? '');
-                const { value, deps: newDeps } = computeCell(rawToCommit, next, allSheets);
+                const { value, deps: newDeps } = computeCell(rawToCommit, next, allSheets, currentCell.id);
                 const oldDeps = latestCell.deps ?? [];
 
                 // Collect IDs that will be mutated so we can build an undo patch.
@@ -319,7 +320,7 @@ export function useCellEditing({
                 if (currentCell) {
                     const committedCell = result.get(currentCell.id);
                     if (committedCell?.raw?.startsWith('=')) {
-                        const { value: correctValue } = computeCell(committedCell.raw, result, allSheets);
+                        const { value: correctValue } = computeCell(committedCell.raw, result, allSheets, currentCell.id);
                         result.set(currentCell.id, { ...committedCell, value: correctValue });
                         propagateDeps(currentCell.id, result, new Set([currentCell.id]), allSheets);
                     }
@@ -346,10 +347,13 @@ export function useCellEditing({
     const stableOnCellActivate = useCallback((id: string) => activateCellRef.current(id), []);
     const stableOnSelectionExtend = useCallback((id: string) => { setSelectionActive(id); }, [setSelectionActive]);
 
-    const beginTypingInFormulaBar = useCallback((text: string) => {
+    const beginTypingInFormulaBar = useCallback((typed: string) => {
         const id = selectionAnchorLatestRef.current ?? selectionAnchor;
         if (!id) return;
 
+        // The first key typed can already decide a completion (see autocomplete.ts);
+        // the rest of it is selected, so the next key replaces it.
+        const text = columnCompletion(dataRef.current, id, typed) ?? typed;
         const existing = dataRef.current.get(id) ?? { id, value: '', raw: '', edit: true };
         const nextCell = { ...existing, raw: text, edit: true };
 
@@ -375,7 +379,7 @@ export function useCellEditing({
             const input = formulaInputRef.current;
             if (!input) return;
             input.focus();
-            input.setSelectionRange(text.length, text.length);
+            input.setSelectionRange(typed.length, text.length);
         }, 0);
     }, [dataRef, dirtyRef, formulaInputRef, selectionAnchor, setCurrentCell, setData, setSelectionAnchor, setSelectionActive, snapshotBeforeEditRef, startTransition]);
 
@@ -384,7 +388,26 @@ export function useCellEditing({
         event.stopPropagation();
         dirtyRef.current = true;
         typedSinceActivationRef.current = true;
-        const newRaw = event.target.value;
+        const typed = event.target.value;
+        // AutoComplete: typing at the end of the text offers the one value in this
+        // column it can only be, with the added part selected. Enter or Tab accepts
+        // it, another letter types over it, Backspace or Delete removes it (a
+        // deletion never completes, so the suggestion does not come straight back).
+        const input = event.target;
+        const insertedAtEnd = (event.nativeEvent as InputEvent | undefined)?.inputType === 'insertText'
+            && input.selectionStart === typed.length;
+        const completion = insertedAtEnd && currentCell ? columnCompletion(dataRef.current, currentCell.id, typed) : null;
+        const newRaw = completion ?? typed;
+        if (completion) {
+            input.value = completion;
+            input.setSelectionRange(typed.length, completion.length);
+            // React writes the controlled value back on render, which moves the caret.
+            setTimeout(() => {
+                if (formulaInputRef.current === input && input.value === completion) {
+                    input.setSelectionRange(typed.length, completion.length);
+                }
+            }, 0);
+        }
         setCurrentCell(prev => ({ ...prev, raw: newRaw } as CellProps));
         const query = newRaw.startsWith('=') ? newRaw.slice(1).toUpperCase() : '';
         setShowFunctions(query.length > 0 && functionsList(query).length > 0);
@@ -440,6 +463,22 @@ export function useCellEditing({
             pickAnchorRef.current = null;
         }
     };
+
+    // A paste (or any other write that bypasses the formula bar) replaced the
+    // selected cell's content. Whatever was typed before it is superseded: left
+    // armed, the next Enter or arrow key wrote the typed text back over the
+    // first pasted cell. The formula bar is then refreshed from the map once the
+    // write has landed.
+    const acceptExternalWrite = useCallback(() => {
+        typedSinceActivationRef.current = false;
+        setTimeout(() => {
+            setCurrentCell(prev => {
+                if (!prev) return prev;
+                const raw = dataRef.current.get(prev.id)?.raw ?? '';
+                return raw === (prev.raw ?? '') ? prev : { ...prev, raw };
+            });
+        }, 0);
+    }, [dataRef, setCurrentCell]);
 
     const handleFormulaBarFocus = useCallback(() => {
         setFormulaPickMode(isFormulaPickActive(currentCell?.raw));
@@ -699,6 +738,7 @@ export function useCellEditing({
         handleFormulaBarKeyDown,
         handleFormulaBarFocus,
         handleFormulaBarBlur,
+        acceptExternalWrite,
         toggleAllFunctions,
         handleFunctionSelect,
         applyStyle,

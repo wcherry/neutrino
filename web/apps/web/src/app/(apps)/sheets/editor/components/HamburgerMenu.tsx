@@ -101,6 +101,8 @@ type Props = {
     onPaste: () => void;
     onSelectAll: () => void;
     onOpenFindReplace: () => void;
+    /** Opens the sort dialog on the selection (only rendered when provided). */
+    onOpenSortRange?: () => void;
 
     // Format
     cellStyle?: CellStyle;
@@ -133,6 +135,7 @@ export function HamburgerMenu({
     onPaste,
     onSelectAll,
     onOpenFindReplace,
+    onOpenSortRange,
 
     cellStyle,
     onStyleChange,
@@ -196,6 +199,7 @@ export function HamburgerMenu({
         { kind: 'action', label: 'Select all', shortcut: 'Ctrl+A', action: () => onSelectAll() },
         { kind: 'separator' },
         { kind: 'action', label: 'Find and replace…', shortcut: 'Ctrl+H', action: () => onOpenFindReplace() },
+        ...(onOpenSortRange && !isViewer ? [{ kind: 'action' as const, label: 'Sort range…', action: () => onOpenSortRange() }] : []),
     ];
 
     const formatItems: HamburgerMenuItem[] = [

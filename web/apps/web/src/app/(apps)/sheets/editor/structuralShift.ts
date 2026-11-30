@@ -222,7 +222,7 @@ export function boundsToRange(bounds: RectBounds): string {
 // A string literal, which is skipped, or a reference: an optional sheet prefix,
 // then a cell or range. The lookarounds keep identifiers and function names that
 // merely contain a reference (`LOG10(`, `Q1_total`) from matching.
-const FORMULA_REFERENCE =
+export const FORMULA_REFERENCE =
     /"[^"]*"|(?<![A-Za-z0-9_$.'])(?:('[^']+'|[A-Za-z_][A-Za-z0-9_]*)!)?(\$?)([A-Za-z]+)(\$?)(\d+)(?::(\$?)([A-Za-z]+)(\$?)(\d+))?(?![A-Za-z0-9_(!])/g;
 
 // `target` is the sheet being edited. References with no sheet prefix resolve to
@@ -311,7 +311,7 @@ export function rebuildFormulaGraph(cells: Map<string, CellProps>, allSheets?: S
     }
     for (const id of formulaIds) {
         const cell = cells.get(id)!;
-        const { value } = computeCell(cell.raw ?? '', cells, allSheets);
+        const { value } = computeCell(cell.raw ?? '', cells, allSheets, id);
         if (value === cell.value) continue;
         cells.set(id, { ...cell, value });
         propagateDeps(id, cells, new Set([id]), allSheets);

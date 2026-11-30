@@ -6,7 +6,8 @@ import { Filter } from 'lucide-react';
 import type { CellProps } from './types';
 import { CELL_W, CELL_H, ROW_HDR_W, COL_HDR_H, MAX_ROWS, MAX_COLS, V_BUF, H_BUF } from './constants';
 import { numToAlpha, alphaToNum, parseCellId } from './utils';
-import type { HeaderAxis, HeaderClickModifiers, HeaderRun } from './headerSelection';
+import { headerClickModifiers, isContextClick, type HeaderAxis, type HeaderClickModifiers, type HeaderRun } from './headerSelection';
+import { detectPlatform } from '@neutrino/commands';
 import { Cell } from './Cell';
 import { evaluateConditionalFormats } from './conditionalFormatting';
 import type { CFRule, CFVariable } from './types';
@@ -401,6 +402,7 @@ export const SheetGrid = React.memo(function SheetGrid({
     // can extend it; the resize handles stopPropagation on their own mousedown,
     // so grabbing one never starts a selection drag.
     const headerDragRef = useRef<HeaderAxis | null>(null);
+    const platform = useMemo(() => detectPlatform(), []);
 
     useEffect(() => {
         const stop = () => { headerDragRef.current = null; };
@@ -416,13 +418,13 @@ export const SheetGrid = React.memo(function SheetGrid({
     }, []);
 
     const handleColHeaderMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-        if (e.button !== 0) return;
+        if (isContextClick(e, platform)) return;
         const c = headerIndexFromEvent(e, 'data-col-header');
         if (c === null) return;
         e.preventDefault(); // no text selection while dragging across headers
         headerDragRef.current = 'col';
-        onColHeaderSelect?.(c, { toggle: e.metaKey || e.ctrlKey, extend: e.shiftKey });
-    }, [headerIndexFromEvent, onColHeaderSelect]);
+        onColHeaderSelect?.(c, headerClickModifiers(e, platform));
+    }, [headerIndexFromEvent, onColHeaderSelect, platform]);
 
     const handleColHeaderMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
         if (headerDragRef.current !== 'col' || e.buttons === 0) return;
@@ -431,13 +433,13 @@ export const SheetGrid = React.memo(function SheetGrid({
     }, [headerIndexFromEvent, onColHeaderExtendTo]);
 
     const handleRowHeaderMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-        if (e.button !== 0) return;
+        if (isContextClick(e, platform)) return;
         const r = headerIndexFromEvent(e, 'data-row-header');
         if (r === null) return;
         e.preventDefault();
         headerDragRef.current = 'row';
-        onRowHeaderSelect?.(r, { toggle: e.metaKey || e.ctrlKey, extend: e.shiftKey });
-    }, [headerIndexFromEvent, onRowHeaderSelect]);
+        onRowHeaderSelect?.(r, headerClickModifiers(e, platform));
+    }, [headerIndexFromEvent, onRowHeaderSelect, platform]);
 
     const handleRowHeaderMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
         if (headerDragRef.current !== 'row' || e.buttons === 0) return;
@@ -451,6 +453,9 @@ export const SheetGrid = React.memo(function SheetGrid({
     }, []);
 
     const handleMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+        // A right-click keeps the selection for the context menu to act on; the
+        // menu selects the cell itself when it lies outside the selection.
+        if (isContextClick(e, platform)) return;
         const id = cellFromEvent(e);
         if (!id) return;
 
@@ -469,7 +474,7 @@ export const SheetGrid = React.memo(function SheetGrid({
             isDraggingRef.current = true;
             onCellActivate(id);
         }
-    }, [cellFromEvent, onCellActivate, onSelectionExtend, formulaPickMode, onFormulaPickMouseDown]);
+    }, [cellFromEvent, onCellActivate, onSelectionExtend, formulaPickMode, onFormulaPickMouseDown, platform]);
 
     const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
         if (!isDraggingRef.current || e.buttons === 0) return;

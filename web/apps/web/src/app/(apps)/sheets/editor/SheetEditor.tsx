@@ -24,7 +24,7 @@ import type { CellProps, ClipboardCFRule, CFRule, CFVariable, SheetFile, TableRe
 import { STARTER_TEMPLATE_KEY } from '../starterTemplateKey';
 import { sheetFileToSheetsData } from './hooks/sheetFileUtils';
 import { rangeAddress, numToAlpha, alphaToNum, navigateCell, parseCellId, getRangeCells, getCellBounds, type ArrowNavigationKey } from './utils';
-import { useHistory } from './hooks/useHistory';
+import { useHistory, type HistorySideEffect } from './hooks/useHistory';
 import { useClipboard } from './hooks/useClipboard';
 import { useSheets } from './hooks/useSheets';
 import { usePersistence } from './hooks/usePersistence';
@@ -50,6 +50,9 @@ import { SheetGrid } from './SheetGrid';
 import { SheetContextMenu } from './SheetContextMenu';
 import { HeaderContextMenu } from './HeaderContextMenu';
 import { FilterDialog } from './FilterDialog';
+import { SortRangeDialog } from './SortRangeDialog';
+import { looksLikeHeader, sortRange, usedBounds, type SortKey } from './sortRange';
+import type { RectBounds } from './structuralShift';
 import { FindReplaceDialog } from './FindReplaceDialog';
 import { FormulaBar } from './components/FormulaBar';
 import { HamburgerMenu } from './components/HamburgerMenu';
@@ -429,7 +432,7 @@ export function SheetEditor() {
                     next.delete(item.id);
                 } else {
                     const existing = next.get(item.id) ?? { id: item.id, edit: false };
-                    const { value, deps } = computeCell(item.raw, next, allSheets);
+                    const { value, deps } = computeCell(item.raw, next, allSheets, item.id);
                     next.set(item.id, {
                         ...existing,
                         raw: item.raw,
@@ -702,6 +705,22 @@ export function SheetEditor() {
         beginTypingInFormulaBarNavRef.current(e.key);
     });
 
+    // A cut pasted onto another tab leaves the tab it was cut from. That tab's map
+    // is replaced by identity, as structural edits do, so undo can swap it back.
+    const moveCellsOffSheet = useCallback((sheetIndex: number, ids: string[]): HistorySideEffect | undefined => {
+        const before = sheets.sheetsDataRef.current[sheetIndex];
+        if (!before) return undefined;
+        const after = new Map(before);
+        for (const id of ids) after.delete(id);
+        rebuildFormulaGraph(after, getAllSheets());
+        const swap = (from: Map<string, CellProps>, to: Map<string, CellProps>) => {
+            const i = sheets.sheetsDataRef.current.indexOf(from);
+            if (i !== -1) sheets.sheetsDataRef.current[i] = to;
+        };
+        swap(before, after);
+        return { undo: () => swap(after, before), redo: () => swap(before, after) };
+    }, [sheets.sheetsDataRef, getAllSheets]);
+
     const clipboard = useClipboard({
         dataRef,
         selectionAnchorRef,
@@ -715,6 +734,9 @@ export function SheetEditor() {
         getAllSheets,
         conditionalFormatsRef: cf.conditionalFormatsRef,
         updateConditionalFormats: cf.updateConditionalFormats,
+        onCellsPasted: editing.acceptExternalWrite,
+        sheetNamesRef: sheets.sheetNamesRef,
+        moveCellsOffSheet,
     });
 
     const exports = useExport({
@@ -807,7 +829,7 @@ export function SheetEditor() {
             const existing = next.get(cellId) ?? { id: cellId, value: '', raw: '', edit: false };
             // Replace only the misspelled word within the cell, preserving surrounding text.
             const newRaw = (existing.raw ?? '').replace(spellWord, word);
-            const { value, deps } = computeCell(newRaw, next, allSheets);
+            const { value, deps } = computeCell(newRaw, next, allSheets, cellId);
             next.set(cellId, { ...existing, raw: newRaw, value, deps, edit: false });
             propagateDeps(cellId, next, new Set([cellId]), allSheets);
             return next;
@@ -821,11 +843,61 @@ export function SheetEditor() {
         setSpellSuggestions(undefined);
     }, []);
 
-    // ── Sort helpers ─────────────────────────────────────────────────────────
+    // ── Sort ─────────────────────────────────────────────────────────────────
+    // Sorting is sortRange.ts: whole rows of a block move, a header row stays,
+    // formulas move with their row. A header menu's quick sort orders the used
+    // area and keeps the first row in place when it looks like a header; the
+    // Sort range dialog says exactly which block, which columns and whether there
+    // is a header.
+    const [sortDialog, setSortDialog] = useState<{ bounds: RectBounds; column?: number } | null>(null);
+
+    const applySort = useCallback((bounds: RectBounds, keys: SortKey[], hasHeader: boolean): string | null => {
+        const prev = dataRef.current;
+        const result = sortRange({ cells: prev, bounds, keys, hasHeader, allSheets: getAllSheets() });
+        if (!result.ok) {
+            return result.reason === 'merged'
+                ? 'Unmerge the cells in this range before sorting it.'
+                : 'There is nothing to sort below the header row.';
+        }
+        history.pushToUndo(new Map(prev));
+        setData(result.cells);
+        dirtyRef.current = true;
+        return null;
+    }, [dataRef, getAllSheets, history, setData, dirtyRef]);
+
+    // The block a sort acts on: the selection when it covers more than one cell,
+    // otherwise everything in use.
+    const sortBoundsForSelection = useCallback((): RectBounds | null => {
+        const anchor = selectionAnchorRef.current ? parseCellId(selectionAnchorRef.current) : null;
+        const active = selectionActiveRef.current ? parseCellId(selectionActiveRef.current) : anchor;
+        if (anchor && active && !headerSelectionRef.current && (anchor.row !== active.row || anchor.col !== active.col)) {
+            return {
+                minR: Math.min(anchor.row, active.row), maxR: Math.max(anchor.row, active.row),
+                minC: Math.min(anchor.col, active.col), maxC: Math.max(anchor.col, active.col),
+            };
+        }
+        return usedBounds(dataRef.current);
+    }, [dataRef]);
+
+    const openSortDialog = useCallback((column?: number) => {
+        const bounds = column === undefined ? sortBoundsForSelection() : usedBounds(dataRef.current);
+        if (!bounds) return;
+        const own = column ?? (selectionAnchorRef.current ? parseCellId(selectionAnchorRef.current)?.col : undefined);
+        setSortDialog({ bounds, column: own });
+    }, [sortBoundsForSelection, dataRef]);
+
+    const handleSortByCol = useCallback((colIndex: number, asc: boolean) => {
+        const bounds = usedBounds(dataRef.current);
+        if (!bounds) return;
+        const col = colIndex + 1;
+        const wide = { ...bounds, maxC: Math.max(bounds.maxC, col) };
+        const error = applySort(wide, [{ col, ascending: asc }], looksLikeHeader(dataRef.current, wide));
+        // A merged cell is the one thing a quick sort cannot get past; the dialog says so.
+        if (error) setSortDialog({ bounds: wide, column: col });
+    }, [dataRef, applySort]);
+
+    // Kept for the row header's sort, which orders columns rather than rows.
     function compareValues(a: string, b: string, asc: boolean): number {
-        // Blank cells always sort to the end, regardless of sort direction — this
-        // matters because activateCell adds a phantom blank entry for the cursor's
-        // next row/column, which must never be reordered ahead of real data.
         if (a === '' && b !== '') return 1;
         if (b === '' && a !== '') return -1;
         const an = parseFloat(a);
@@ -833,47 +905,6 @@ export function SheetEditor() {
         const cmp = (!isNaN(an) && !isNaN(bn)) ? an - bn : a.localeCompare(b, undefined, { sensitivity: 'base' });
         return asc ? cmp : -cmp;
     }
-
-    const handleSortByCol = useCallback((colIndex: number, asc: boolean) => {
-        setData(prev => {
-            history.pushToUndo(new Map(prev));
-            let maxRow = 0;
-            for (const id of prev.keys()) {
-                const m = id.match(/^[A-Z]+(\d+)$/);
-                if (m) maxRow = Math.max(maxRow, parseInt(m[1]));
-            }
-            if (maxRow === 0) return prev;
-
-            const rowCells: Array<Map<string, CellProps>> = Array.from({ length: maxRow }, () => new Map());
-            for (const [id, cell] of prev) {
-                const m = id.match(/^([A-Z]+)(\d+)$/);
-                if (!m) continue;
-                const rowNum = parseInt(m[2]);
-                if (rowNum >= 1 && rowNum <= maxRow) rowCells[rowNum - 1].set(m[1], cell);
-            }
-
-            const colLetter = numToAlpha(colIndex + 1);
-            rowCells.sort((a, b) => {
-                const ac = a.get(colLetter);
-                const bc = b.get(colLetter);
-                return compareValues(String(ac?.value ?? ac?.raw ?? ''), String(bc?.value ?? bc?.raw ?? ''), asc);
-            });
-
-            const next = new Map<string, CellProps>();
-            for (const [id, cell] of prev) {
-                if (!id.match(/^[A-Z]+\d+$/)) next.set(id, cell);
-            }
-            rowCells.forEach((rowData, newIdx) => {
-                const newRow = newIdx + 1;
-                for (const [col, cell] of rowData) {
-                    const newId = `${col}${newRow}`;
-                    next.set(newId, { ...cell, id: newId });
-                }
-            });
-            dirtyRef.current = true;
-            return next;
-        });
-    }, [history, setData, dirtyRef]);
 
     const handleSortByRow = useCallback((rowIndex: number, asc: boolean) => {
         setData(prev => {
@@ -1010,51 +1041,68 @@ export function SheetEditor() {
         dirtyRef.current = true;
     }, [dataRef, setData, history, cf, tableRegions, setColWidths, setRowHeights, dirtyRef, sheets]);
 
-    const runStructuralShift = useCallback((axis: 'row' | 'col', op: 'insert' | 'delete', index: number) => {
-        runStructuralShifts(axis, op, [index]);
-    }, [runStructuralShifts]);
+    // The rows or columns the cell menu's insert and delete act on, 1-based and
+    // ascending: every one the selection spans when the right-clicked cell is in
+    // it, as in Excel and Google Sheets, or just the right-clicked cell's. A
+    // header selection on the other axis spans the whole sheet, so it is not used.
+    const contextMenuTargets = useCallback((axis: HeaderAxis, cellId: string): number[] => {
+        const pos = parseContextCellId(cellId);
+        if (!pos) return [];
+        const own = axis === 'row' ? pos.row : pos.col;
+        const header = headerSelectionRef.current;
+        if (header) {
+            return header.axis === axis && header.indices.includes(own - 1)
+                ? header.indices.map(i => i + 1)
+                : [own];
+        }
+        const anchor = selectionAnchorRef.current ? parseCellId(selectionAnchorRef.current) : null;
+        const active = selectionActiveRef.current ? parseCellId(selectionActiveRef.current) : anchor;
+        if (!anchor || !active) return [own];
+        const lo = axis === 'row' ? Math.min(anchor.row, active.row) : Math.min(anchor.col, active.col);
+        const hi = axis === 'row' ? Math.max(anchor.row, active.row) : Math.max(anchor.col, active.col);
+        const otherLo = axis === 'row' ? Math.min(anchor.col, active.col) : Math.min(anchor.row, active.row);
+        const otherHi = axis === 'row' ? Math.max(anchor.col, active.col) : Math.max(anchor.row, active.row);
+        const other = axis === 'row' ? pos.col : pos.row;
+        if (own < lo || own > hi || other < otherLo || other > otherHi) return [own];
+        return Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+    }, [parseContextCellId]);
 
-    const handleInsertRowAbove = useCallback(() => {
-        if (!contextMenu) return;
-        const pos = parseContextCellId(contextMenu.cellId);
-        if (!pos) return;
-        runStructuralShift('row', 'insert', pos.row);
-    }, [contextMenu, parseContextCellId, runStructuralShift]);
+    // Inserts beside, or deletes, the rows or columns `contextMenuTargets` picks
+    // for `cellId`, then offers the same edit to Redo, which repeats it on
+    // whatever is selected by then (see useHistory's repeat).
+    const structuralEdit = useCallback((axis: HeaderAxis, edit: 'before' | 'after' | 'delete', cellId: string) => {
+        const targets = contextMenuTargets(axis, cellId);
+        if (targets.length === 0) return;
+        if (edit === 'delete') {
+            // Descending, so removing one never renumbers those still to go.
+            runStructuralShifts(axis, 'delete', [...targets].reverse());
+        } else {
+            // Repeating one index inserts the whole block beside the selection.
+            const at = edit === 'before' ? targets[0] : targets[targets.length - 1] + 1;
+            runStructuralShifts(axis, 'insert', targets.map(() => at));
+        }
+        history.setRepeatable(() => {
+            const anchor = selectionAnchorRef.current;
+            if (anchor) structuralEditRef.current(axis, edit, anchor);
+        });
+    }, [contextMenuTargets, runStructuralShifts, history]);
+    const structuralEditRef = useRef(structuralEdit);
+    structuralEditRef.current = structuralEdit;
 
-    const handleInsertRowBelow = useCallback(() => {
-        if (!contextMenu) return;
-        const pos = parseContextCellId(contextMenu.cellId);
-        if (!pos) return;
-        runStructuralShift('row', 'insert', pos.row + 1);
-    }, [contextMenu, parseContextCellId, runStructuralShift]);
+    const contextInsert = useCallback((axis: HeaderAxis, side: 'before' | 'after') => {
+        if (contextMenu) structuralEdit(axis, side, contextMenu.cellId);
+    }, [contextMenu, structuralEdit]);
 
-    const handleInsertColLeft = useCallback(() => {
-        if (!contextMenu) return;
-        const pos = parseContextCellId(contextMenu.cellId);
-        if (!pos) return;
-        runStructuralShift('col', 'insert', pos.col);
-    }, [contextMenu, parseContextCellId, runStructuralShift]);
+    const contextDelete = useCallback((axis: HeaderAxis) => {
+        if (contextMenu) structuralEdit(axis, 'delete', contextMenu.cellId);
+    }, [contextMenu, structuralEdit]);
 
-    const handleInsertColRight = useCallback(() => {
-        if (!contextMenu) return;
-        const pos = parseContextCellId(contextMenu.cellId);
-        if (!pos) return;
-        runStructuralShift('col', 'insert', pos.col + 1);
-    }, [contextMenu, parseContextCellId, runStructuralShift]);
-
-    const handleDeleteRow = useCallback(() => {
-        if (!contextMenu) return;
-        const pos = parseContextCellId(contextMenu.cellId);
-        if (!pos) return;
-        runStructuralShift('row', 'delete', pos.row);
-    }, [contextMenu, parseContextCellId, runStructuralShift]);
-
-    const handleDeleteCol = useCallback(() => {
-        if (!contextMenu) return;
-        const pos = parseContextCellId(contextMenu.cellId);
-        if (!pos) return;
-        runStructuralShift('col', 'delete', pos.col);
-    }, [contextMenu, parseContextCellId, runStructuralShift]);
+    const handleInsertRowAbove = useCallback(() => contextInsert('row', 'before'), [contextInsert]);
+    const handleInsertRowBelow = useCallback(() => contextInsert('row', 'after'), [contextInsert]);
+    const handleInsertColLeft = useCallback(() => contextInsert('col', 'before'), [contextInsert]);
+    const handleInsertColRight = useCallback(() => contextInsert('col', 'after'), [contextInsert]);
+    const handleDeleteRow = useCallback(() => contextDelete('row'), [contextDelete]);
+    const handleDeleteCol = useCallback(() => contextDelete('col'), [contextDelete]);
 
     const handleClearCells = useCallback(() => {
         const cells = getSelectedCells();
@@ -1244,6 +1292,15 @@ export function SheetEditor() {
         return { axis, indices };
     }, [headerContextMenu]);
 
+    // Repeating a header edit from Redo acts on the selection at that time, the
+    // same way a cell-menu edit does.
+    const repeatOnSelection = useCallback((axis: HeaderAxis, edit: 'before' | 'after' | 'delete') => {
+        history.setRepeatable(() => {
+            const anchor = selectionAnchorRef.current;
+            if (anchor) structuralEditRef.current(axis, edit, anchor);
+        });
+    }, [history]);
+
     const handleHeaderInsertBefore = useCallback(() => {
         const target = headerContextTarget();
         if (!target) return;
@@ -1251,14 +1308,16 @@ export function SheetEditor() {
         // the first selected header, matching "Insert N columns left".
         const at = target.indices[0] + 1;
         runStructuralShifts(target.axis, 'insert', target.indices.map(() => at));
-    }, [headerContextTarget, runStructuralShifts]);
+        repeatOnSelection(target.axis, 'before');
+    }, [headerContextTarget, runStructuralShifts, repeatOnSelection]);
 
     const handleHeaderInsertAfter = useCallback(() => {
         const target = headerContextTarget();
         if (!target) return;
         const at = target.indices[target.indices.length - 1] + 2;
         runStructuralShifts(target.axis, 'insert', target.indices.map(() => at));
-    }, [headerContextTarget, runStructuralShifts]);
+        repeatOnSelection(target.axis, 'after');
+    }, [headerContextTarget, runStructuralShifts, repeatOnSelection]);
 
     const handleHeaderDelete = useCallback(() => {
         const target = headerContextTarget();
@@ -1266,7 +1325,8 @@ export function SheetEditor() {
         // Descending, so removing one header never renumbers those still to go.
         const indices = [...target.indices].sort((a, b) => b - a).map(i => i + 1);
         runStructuralShifts(target.axis, 'delete', indices);
-    }, [headerContextTarget, runStructuralShifts]);
+        repeatOnSelection(target.axis, 'delete');
+    }, [headerContextTarget, runStructuralShifts, repeatOnSelection]);
 
     const handleHeaderClear = useCallback(() => {
         const target = headerContextTarget();
@@ -1315,7 +1375,7 @@ export function SheetEditor() {
             history.pushToUndo(new Map(prev));
             const next = new Map(prev);
             const existing = next.get(cellId) ?? { id: cellId, edit: false };
-            const { value, deps } = computeCell(newRaw, next, allSheets);
+            const { value, deps } = computeCell(newRaw, next, allSheets, cellId);
             next.set(cellId, { ...existing, raw: newRaw, value, deps, edit: false });
             propagateDeps(cellId, next, new Set([cellId]), allSheets);
             return next;
@@ -1331,7 +1391,7 @@ export function SheetEditor() {
             const next = new Map(prev);
             for (const [cellId, newRaw] of replacements) {
                 const existing = next.get(cellId) ?? { id: cellId, edit: false };
-                const { value, deps } = computeCell(newRaw, next, allSheets);
+                const { value, deps } = computeCell(newRaw, next, allSheets, cellId);
                 next.set(cellId, { ...existing, raw: newRaw, value, deps, edit: false });
             }
             for (const cellId of replacements.keys()) {
@@ -1734,12 +1794,13 @@ export function SheetEditor() {
                     onUndo={history.undo}
                     onRedo={history.redo}
                     canUndo={history.historyLen.undo > 0}
-                    canRedo={history.historyLen.redo > 0}
+                    canRedo={history.historyLen.redo > 0 || history.canRepeat}
                     onCut={handleContextMenuCut}
                     onCopy={handleContextMenuCopy}
                     onPaste={handleContextMenuPaste}
                     onSelectAll={history.selectAll}
                     onOpenFindReplace={() => setFindReplaceMode('replace')}
+                    onOpenSortRange={editLocked ? undefined : () => openSortDialog()}
                     cellStyle={editing.selectedCellStyle}
                     onStyleChange={applyStyleToSelection}
                     formatDisabled={!selectionAnchor || editLocked}
@@ -1841,7 +1902,7 @@ export function SheetEditor() {
                 onUndo={history.undo}
                 onRedo={history.redo}
                 canUndo={history.historyLen.undo > 0}
-                canRedo={history.historyLen.redo > 0}
+                canRedo={history.historyLen.redo > 0 || history.canRepeat}
                 onMergeCells={editing.mergeCells}
                 isMerged={editing.isMerged}
                 onInsertChart={() => setShowChartDialog(true)}
@@ -2004,6 +2065,9 @@ export function SheetEditor() {
                     cellId={contextMenu.cellId}
                     selectedCells={selectedCells}
                     cellValue={dataRef.current.get(contextMenu.cellId)?.raw ?? ''}
+                    onSortRange={() => openSortDialog()}
+                    rowCount={contextMenuTargets('row', contextMenu.cellId).length}
+                    colCount={contextMenuTargets('col', contextMenu.cellId).length}
                     spellWord={spellWord}
                     spellSuggestions={spellSuggestions}
                     onApplySuggestion={handleApplySuggestion}
@@ -2040,6 +2104,7 @@ export function SheetEditor() {
                         else handleSortByRow(headerContextMenu.index, false);
                     }}
                     onFilter={headerContextMenu.type === 'col' ? () => setFilterDialogCol(headerContextMenu.index) : undefined}
+                    onSortRange={headerContextMenu.type === 'col' ? () => openSortDialog(headerContextMenu.index + 1) : undefined}
                     onClearFilter={headerContextMenu.type === 'col' ? () => handleApplyFilter(headerContextMenu.index, null) : undefined}
                     onInsertBefore={handleHeaderInsertBefore}
                     onInsertAfter={handleHeaderInsertAfter}
@@ -2050,6 +2115,15 @@ export function SheetEditor() {
                 />
             )}
 
+            {sortDialog && (
+                <SortRangeDialog
+                    data={data}
+                    bounds={sortDialog.bounds}
+                    initialColumn={sortDialog.column}
+                    onApply={applySort}
+                    onClose={() => setSortDialog(null)}
+                />
+            )}
             {filterDialogCol !== null && (
                 <FilterDialog
                     colIndex={filterDialogCol}

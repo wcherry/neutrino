@@ -1325,10 +1325,18 @@ export function computeCell(
     raw: string,
     data: Map<string, CellProps>,
     allSheets?: SheetRef[],
+    selfId?: string,
 ): { value: string; deps: string[] } {
     if(raw==undefined) return {value: "", deps: []};
     const deps = parseDeps(raw);
     if (!raw.startsWith('=')) return { value: groupedNumberValue(raw) ?? raw, deps };
+    // A formula that reaches its own cell has no value. Without this it read
+    // whatever the cell held before (G4 = G3+G2+G4 added G4's old total to
+    // itself on every recalculation). Every cell downstream of it inherits the
+    // error through ordinary arithmetic, so only the cell being written checks.
+    if (selfId && formulaReachesCell(selfId, deps, data)) {
+        return { value: CIRCULAR_REFERENCE, deps };
+    }
     try {
         const tokens = tokenize(raw.slice(1).trim());
         const result = new FormulaParser(tokens, data, allSheets).parseExpr();
@@ -1336,6 +1344,43 @@ export function computeCell(
     } catch {
         return { value: raw, deps };
     }
+}
+
+/** The value of a formula that depends on itself, directly or through other cells. */
+export const CIRCULAR_REFERENCE = '#REF!';
+
+// Dependency lists of formulas met while walking precedents, keyed by formula
+// text: a chain of a thousand cells is walked once per edit, and re-parsing every
+// formula along it each time would cost more than evaluating them.
+const precedentCache = new Map<string, string[]>();
+function precedentsOf(raw: string): string[] {
+    let deps = precedentCache.get(raw);
+    if (!deps) {
+        if (precedentCache.size > 5000) precedentCache.clear();
+        deps = parseDeps(raw);
+        precedentCache.set(raw, deps);
+    }
+    return deps;
+}
+
+/**
+ * True when `deps` (the references of a formula about to be written into
+ * `cellId`) lead back to `cellId`, directly or through other formulas on the
+ * same sheet. Reads each formula's text rather than its stored `deps`, which
+ * lag behind during a load or a structural shift.
+ */
+export function formulaReachesCell(cellId: string, deps: string[], data: Map<string, CellProps>): boolean {
+    const visited = new Set<string>();
+    const stack = [...deps];
+    while (stack.length) {
+        const id = stack.pop()!;
+        if (id === cellId) return true;
+        if (visited.has(id)) continue;
+        visited.add(id);
+        const raw = data.get(id)?.raw;
+        if (raw?.startsWith('=')) stack.push(...precedentsOf(raw));
+    }
+    return false;
 }
 
 export function propagateDeps(
