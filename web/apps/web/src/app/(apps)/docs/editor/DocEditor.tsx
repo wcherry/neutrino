@@ -33,6 +33,7 @@ import { ListStyleExtension } from '@/lib/extensions/ListStyleExtension';
 import { AdvancedTableCell } from '@/lib/extensions/AdvancedTableCellExtension';
 import { AdvancedImage } from '@/lib/extensions/AdvancedImageExtension';
 import { DriveImageExtension } from '@/lib/extensions/DriveImageExtension';
+import { LoadGateExtension } from '@/lib/extensions/LoadGateExtension';
 import { PaginationExtension, setPageMetrics } from '@/lib/extensions/PaginationExtension';
 import { DocFieldExtension, setDocFieldContext } from '@/lib/extensions/DocFieldExtension';
 import {
@@ -552,6 +553,8 @@ const LineParagraph = Paragraph.extend({
 // ── Main editor ──────────────────────────────────────────────────────────────
 
 const AUTO_SAVE_DELAY_MS = 2000;
+/** What a save answers when it was asked for before the document's body was in (issue #265). */
+const SKIPPED_SAVE = Symbol('skipped-save');
 
 /**
  * How long typing has to pause before the editor's React tree re-renders to pick up what an edit
@@ -739,6 +742,16 @@ export function DocEditor() {
   const titleInputRef = useRef<HTMLInputElement>(null);
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingContent = useRef<string | null>(null);
+  /**
+   * Whether the document's own body is in the editor yet (issue #265). Until it
+   * is, the editor is the empty placeholder paragraph it mounts with: it is not
+   * editable, and nothing is saved, because a save then writes that placeholder
+   * — or whatever was typed into it — over the stored file. Set once, by the
+   * effect that applies the stored content (or finds the collab room already
+   * holding it).
+   */
+  const [bodyReady, setBodyReady] = useState(false);
+  const bodyReadyRef = useRef(false);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const pageResizeObsRef = useRef<ResizeObserver | null>(null);
   // Drive's picture of this document: page one, redrawn when page one changes.
@@ -898,6 +911,10 @@ export function DocEditor() {
     mutationFn: async () => {
       const ed = editorRef.current;
       if (!ed) throw new Error('editor-not-ready');
+      // Before the stored body is in, the editor holds only its placeholder:
+      // writing that would replace the document (issue #265). Every caller —
+      // the timer, leaving the page, Back, Use template — comes through here.
+      if (!bodyReadyRef.current) return SKIPPED_SAVE;
       const dek = await awaitDek();
       if (!dek) throw new Error('no-dek');
       const body = JSON.stringify(ed.getJSON());
@@ -922,6 +939,7 @@ export function DocEditor() {
     onMutate: () => setSaveStatus('saving'),
     onSuccess: (saved) => {
       setSaveStatus('saved');
+      if (saved === SKIPPED_SAVE) return;
       // Chain the guard: the next save asserts the revision this one produced.
       versionGuard.observe(saved?.contentVersion);
       queryClient.invalidateQueries({ queryKey: ['folder-contents'] });
@@ -947,6 +965,8 @@ export function DocEditor() {
     mutationFn: async (label?: string) => {
       const ed = editorRef.current;
       if (!ed) throw new Error('editor-not-ready');
+      // A version of the placeholder would be a version of nothing (issue #265).
+      if (!bodyReadyRef.current) return SKIPPED_SAVE;
       const dek = await awaitDek();
       if (!dek) throw new Error('no-dek');
       const bytes = await buildDocxPackage();
@@ -1046,6 +1066,10 @@ export function DocEditor() {
   const editor = useEditor({
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
+    // Read-only until the stored body is applied (issue #265): what is typed
+    // into the placeholder paragraph would otherwise stop the load and be saved
+    // over the document. The effect after the load makes it editable.
+    editable: false,
     extensions: [
       // Collaboration uses Y.Doc for undo/redo, so StarterKit's History must be off
       StarterKit.configure({ paragraph: false, history: false }),
@@ -1079,7 +1103,13 @@ export function DocEditor() {
       // because `{{page}}` is measured against the pages pagination decides.
       DocFieldExtension,
       Link.configure({ openOnClick: false }),
-      Placeholder.configure({ placeholder: 'Start typing…' }),
+      // Nothing but the load itself changes the document before it is loaded (issue #265).
+      LoadGateExtension.configure({ isReady: () => bodyReadyRef.current }),
+      // Shown while read-only too, so the empty page says it is loading rather than looking blank.
+      Placeholder.configure({
+        placeholder: () => (bodyReadyRef.current ? 'Start typing…' : 'Loading document…'),
+        showOnlyWhenEditable: false,
+      }),
       CharacterCount,
       SheetEmbedExtension,
       DiagramEmbedExtension,
@@ -1131,6 +1161,12 @@ export function DocEditor() {
       scheduleRerender(transaction.docChanged);
     },
     onUpdate: ({ editor }) => {
+      // Before the stored body is in, nothing that changes the editor is the
+      // user's edit of this document (issue #265). Read-only stops typing, but
+      // a toolbar command still dispatches — and marking that dirty would make
+      // the load below skip the stored body as "unsaved changes". What the
+      // collab room syncs in lands in the Y.Doc, which the load checks itself.
+      if (!bodyReadyRef.current) return;
       // Only marked dirty here; the document is serialised when the save runs, not per keystroke.
       pendingContent.current = '';
       // A transition: the first edit flipping the status would otherwise re-render the whole editor
@@ -1403,6 +1439,12 @@ export function DocEditor() {
     // document.
     if (!syncReady) return;
     officeContentAppliedRef.current = true;
+    // Whichever way this ends — the stored body written in, the collab room
+    // already holding it, or a new empty document — the editor now holds the
+    // document, so it may be edited and saved. Set before the empty case's
+    // save below, which would otherwise be refused.
+    bodyReadyRef.current = true;
+    setBodyReady(true);
 
     // Layout metadata rides on the stored file, never in the Y.Doc, so it is
     // applied whether or not the body load below happens.
@@ -1435,6 +1477,13 @@ export function DocEditor() {
   // applyLayoutMeta is stable; officeAutosaveRef and pendingContent are refs.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [officeMode, editor, officeContent, syncReady, ydoc]);
+
+  // The editor mounts read-only (issue #265); this opens it once the body is in.
+  // `setEditable` redraws, which also swaps the placeholder's loading text.
+  useEffect(() => {
+    if (!editor || !bodyReady || editor.isEditable) return;
+    editor.setEditable(true, false);
+  }, [editor, bodyReady]);
 
   // `_meta` is applied once per document — the first stored content we see for
   // it wins. A later refetch must not reapply it, or a stale response would put
