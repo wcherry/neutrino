@@ -99,7 +99,7 @@ test.describe('Issue #305 — Sheets', () => {
     await expect(dialog.getByLabel('Data has a header row')).toBeChecked();
     await dialog.getByLabel('Sort by column').selectOption({ label: 'Amount (column B)' });
     await dialog.getByLabel('Sort order').selectOption('desc');
-    await dialog.getByRole('button', { name: 'Sort' }).click();
+    await dialog.getByRole('button', { name: 'Sort', exact: true }).click();
 
     await expectCell(page, 'A1', 'Name');
     await expectCell(page, 'A2', 'Bea');

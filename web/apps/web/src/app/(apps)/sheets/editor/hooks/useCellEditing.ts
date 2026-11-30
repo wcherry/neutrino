@@ -375,11 +375,21 @@ export function useCellEditing({
             }));
         });
 
-        setTimeout(() => {
-            const input = formulaInputRef.current;
-            if (!input) return;
+        // Focus now, not on the next tick: keys typed before the formula bar had
+        // focus each started the cell over ("Gr" typed quickly became "r"), and a
+        // paste in that gap went to the grid instead of the text being typed.
+        const input = formulaInputRef.current;
+        if (input) {
+            input.value = text;
             input.focus();
             input.setSelectionRange(typed.length, text.length);
+        }
+        // React writes the controlled value back on render, which moves the caret.
+        setTimeout(() => {
+            const current = formulaInputRef.current;
+            if (!current || current.value !== text) return;
+            if (document.activeElement !== current) current.focus();
+            current.setSelectionRange(typed.length, text.length);
         }, 0);
     }, [dataRef, dirtyRef, formulaInputRef, selectionAnchor, setCurrentCell, setData, setSelectionAnchor, setSelectionActive, snapshotBeforeEditRef, startTransition]);
 
