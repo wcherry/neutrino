@@ -123,7 +123,7 @@ export function SortRangeDialog({ data, bounds, initialColumn, onApply, onClose 
                     </button>
                 )}
 
-                {error && <div role="alert" style={{ fontSize: 12, color: 'var(--color-danger, #c62828)' }}>{error}</div>}
+                {error && <div role="alert" style={{ fontSize: 12, color: 'var(--color-error)' }}>{error}</div>}
 
                 <div className={styles.dialogActions}>
                     <button type="button" className={styles.dialogBtnSecondary} onClick={onClose}>
