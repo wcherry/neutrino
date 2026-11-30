@@ -5,6 +5,9 @@ import type { CellProps, CellStyle, ClipboardCell, ClipboardCFRule, ClipboardDat
 import { getRangeCells, encodeFormula, decodeFormula } from '../utils';
 import { alphaToNum, numToAlpha } from '../utils';
 import { computeCell, propagateDeps, type SheetRef } from '../formula';
+import { moveBlock } from '../moveCells';
+import { rebuildFormulaGraph } from '../structuralShift';
+import type { HistorySideEffect } from './useHistory';
 import { parseGoogleSpreadsheetCompactTableJson, parseGoogleSheetsHtml, fixRealtiveFormulas, mergeCellStyles, preferUnderlyingValue } from '../google.transfomer';
 import { NEUTRINO_SHEET_SELECTION_MIME, buildSheetSelectionPayload } from '@neutrino/sheet-embed';
 import { clipboardSource, NEUTRINO_SHEET_MIME } from './clipboardSource';
@@ -23,12 +26,15 @@ export function useClipboard({
     getAllSheets,
     conditionalFormatsRef,
     updateConditionalFormats,
+    onCellsPasted,
+    sheetNamesRef,
+    moveCellsOffSheet,
 }: {
     dataRef: React.MutableRefObject<Map<string, CellProps>>;
     selectionAnchorRef: React.MutableRefObject<string | undefined>;
     selectionActiveRef: React.MutableRefObject<string | undefined>;
     formulaInputRef: React.RefObject<HTMLInputElement>;
-    pushToUndo: (snapshot: Map<string, CellProps>) => void;
+    pushToUndo: (snapshot: Map<string, CellProps>, sideEffect?: HistorySideEffect) => void;
     dirtyRef: React.MutableRefObject<boolean>;
     setData: React.Dispatch<React.SetStateAction<Map<string, CellProps>>>;
     /** The drive file ID of the parent spreadsheet. Used for the live-embed clipboard payload. */
@@ -39,6 +45,15 @@ export function useClipboard({
     getAllSheets?: () => SheetRef[];
     conditionalFormatsRef?: React.MutableRefObject<CFRule[]>;
     updateConditionalFormats?: (rules: CFRule[]) => void;
+    /** Called after a paste has written cells, so the editor drops any half-typed input. */
+    onCellsPasted?: () => void;
+    /** Tab names by index, so a move also rewrites references that name the sheet. */
+    sheetNamesRef?: React.MutableRefObject<string[]>;
+    /**
+     * Clears cut cells on another tab when they are pasted here, returning how to
+     * undo and redo that. Without it a cut pasted onto another tab is a copy.
+     */
+    moveCellsOffSheet?: (sheetIndex: number, ids: string[]) => HistorySideEffect | undefined;
 }) {
     const clipboardRef = useRef<ClipboardData | null>(null);
     const cutSourceRef = useRef<Set<string>>(new Set<string>());
@@ -104,7 +119,8 @@ export function useClipboard({
             }
         }
 
-        clipboardRef.current = { isCut, cells: entries, cfRules };
+        const origin = { spreadsheetId, sheetIndex: activeSheetIndexRef.current, row: minR, col: minC };
+        clipboardRef.current = { isCut, cells: entries, cfRules, origin };
         cutSourceRef.current = isCut ? new Set(cells) : new Set();
         setCutCells(isCut ? new Set(cells) : new Set());
 
@@ -122,7 +138,7 @@ export function useClipboard({
         }
         transfer.setData('text/plain', grid.map(row => row.join('\t')).join('\n'));
         // Custom format carries the full rich payload (relative formula encoding + styles).
-        transfer.setData(NEUTRINO_SHEET_MIME, JSON.stringify({ isCut, cells: entries, cfRules }));
+        transfer.setData(NEUTRINO_SHEET_MIME, JSON.stringify({ isCut, cells: entries, cfRules, origin }));
 
         // When the live-embed feature is enabled, also write the selection payload
         // so that pasting into Docs or Slides offers a "Paste as live view" option.
@@ -294,7 +310,7 @@ export function useClipboard({
                             const existing = next.get(targetId) ?? { id: targetId, value: '', raw, edit: false };
                             const oldDeps = existing.deps ?? [];
                             raw = fixRealtiveFormulas(raw, currentRow, currentCol);
-                            const { value, deps: newDeps } = computeCell(raw, next, allSheets);
+                            const { value, deps: newDeps } = computeCell(raw, next, allSheets, targetId);
                             const rowSpan = (cell.rowSpan ?? 1) > 1 ? cell.rowSpan : undefined;
                             const colSpan = (cell.colSpan ?? 1) > 1 ? cell.colSpan : undefined;
                             console.log('[paste] writing', targetId, '← raw:', raw, 'rowSpan:', rowSpan, 'colSpan:', colSpan, 'bg:', cell.cellStyle?.backgroundColor, 'color:', cell.cellStyle?.color, 'fmt:', cell.cellStyle?.customFormat ?? cell.cellStyle?.numberFormat);
@@ -330,6 +346,7 @@ export function useClipboard({
                     return next;
                 });
                 dirtyRef.current = true;
+                onCellsPasted?.();
                 return;
             }
         }
@@ -353,7 +370,7 @@ export function useClipboard({
                         const targetId = `${numToAlpha(pasteCol + dc)}${pasteRow + dr}`;
                         const existing = next.get(targetId) ?? { id: targetId, value: '', raw: '', edit: false };
                         const oldDeps = existing.deps ?? [];
-                        const { value, deps: newDeps } = computeCell(raw, next, allSheets);
+                        const { value, deps: newDeps } = computeCell(raw, next, allSheets, targetId);
                         next.set(targetId, { ...existing, id: targetId, raw, value, deps: newDeps, edit: false });
                         for (const depId of oldDeps.filter(d => !newDeps.includes(d))) {
                             const depCell = next.get(depId);
@@ -369,6 +386,7 @@ export function useClipboard({
                 return next;
             });
             dirtyRef.current = true;
+            onCellsPasted?.();
             return;
         }
 
@@ -386,7 +404,42 @@ export function useClipboard({
         const clipByPos = new Map<string, typeof clipboard.cells[0]>();
         for (const entry of clipboard.cells) clipByPos.set(`${entry.relRow},${entry.relCol}`, entry);
 
-        setData(prev => {
+        // A cut pasted into the spreadsheet it came from is a move: see moveCells.ts.
+        // It lands at its own size, never tiled across a larger selection.
+        const origin = clipboard.origin;
+        const isMove = clipboard.isCut && cutSourceRef.current.size > 0 && origin?.spreadsheetId === spreadsheetId;
+        if (isMove && origin) {
+            const prev = dataRef.current;
+            const activeIndex = activeSheetIndexRef.current;
+            if (origin.sheetIndex === activeIndex) {
+                const next = moveBlock({
+                    cells: prev,
+                    source: cutSourceRef.current,
+                    toRow: pasteRow,
+                    toCol: pasteCol,
+                    sheetName: sheetNamesRef?.current[activeIndex],
+                    allSheets,
+                });
+                pushToUndo(new Map(prev));
+                setData(next);
+            } else {
+                // Onto another tab: the formulas keep the references they had, and the
+                // cells leave the tab they were cut from.
+                const next = new Map(prev);
+                for (const entry of clipboard.cells) {
+                    const targetRow = pasteRow + entry.relRow;
+                    const targetCol = pasteCol + entry.relCol;
+                    const targetId = `${numToAlpha(targetCol)}${targetRow}`;
+                    const raw = decodeFormula(entry.raw, origin.row + entry.relRow, origin.col + entry.relCol);
+                    const existing = next.get(targetId) ?? { id: targetId, value: '', raw: '', edit: false };
+                    next.set(targetId, { ...existing, id: targetId, raw, cellStyle: entry.cellStyle, edit: false });
+                }
+                rebuildFormulaGraph(next, allSheets);
+                const sideEffect = moveCellsOffSheet?.(origin.sheetIndex, [...cutSourceRef.current]);
+                pushToUndo(new Map(prev), sideEffect);
+                setData(next);
+            }
+        } else setData(prev => {
             pushToUndo(new Map(prev));
             const next = new Map(prev);
 
@@ -428,7 +481,7 @@ export function useClipboard({
                     const targetId = `${numToAlpha(targetCol)}${targetRow}`;
                     const cell = next.get(targetId)!;
                     const oldDeps = cell.deps ?? [];
-                    const { value, deps: newDeps } = computeCell(cell.raw ?? '', next, allSheets);
+                    const { value, deps: newDeps } = computeCell(cell.raw ?? '', next, allSheets, targetId);
                     next.set(targetId, { ...cell, value, deps: newDeps });
                     for (const depId of oldDeps.filter(d => !newDeps.includes(d))) {
                         const depCell = next.get(depId);
@@ -445,6 +498,7 @@ export function useClipboard({
             return next;
         });
         dirtyRef.current = true;
+        onCellsPasted?.();
 
         // Apply copied CF rules to the pasted destination range.
         if (clipboard.cfRules && clipboard.cfRules.length > 0 && updateConditionalFormats && conditionalFormatsRef) {
@@ -486,7 +540,7 @@ export function useClipboard({
             cutSourceRef.current = new Set();
             setCutCells(new Set());
         }
-    }, [selectionAnchorRef, selectionActiveRef, pushToUndo, dirtyRef, setData, getAllSheets, conditionalFormatsRef, updateConditionalFormats]);
+    }, [dataRef, selectionAnchorRef, selectionActiveRef, pushToUndo, dirtyRef, setData, getAllSheets, conditionalFormatsRef, updateConditionalFormats, onCellsPasted, spreadsheetId, activeSheetIndexRef, sheetNamesRef, moveCellsOffSheet]);
 
     // Native copy/cut/paste events — fire before the browser writes the clipboard,
     // so setData() reliably reaches the OS regardless of which element has focus.
@@ -508,6 +562,10 @@ export function useClipboard({
 
         // Declines (so the browser's own copy runs) when the formula bar has text selected or no
         // cell is selected.
+        // While a cell is being typed into, a paste belongs to the text being typed,
+        // as it does in Excel and Google Sheets. Pasting into the grid instead left
+        // the typed text armed, and the next Enter wrote it over the pasted cell.
+        const formulaInputOwnsPaste = () => document.activeElement === formulaInputRef.current;
         const forCells = (run: () => void) => () => {
             if (shouldLetFormulaInputHandleShortcut()) return false;
             if (!selectionAnchorRef.current) return false;
@@ -517,7 +575,7 @@ export function useClipboard({
         const offCommands = [
             registerCommand('sheets.copy', forCells(() => handleCopy(false, createMemoryTransfer())), { preventDefault: false }),
             registerCommand('sheets.cut', forCells(() => handleCopy(true, createMemoryTransfer())), { preventDefault: false }),
-            registerCommand('sheets.paste', forCells(() => {
+            registerCommand('sheets.paste', () => (formulaInputOwnsPaste() ? false : forCells(() => {
                 // Never preventDefault here: that cancels the native `paste` event,
                 // which is the only place the system clipboard can be read, and is
                 // what made every external paste replay the last in-app copy.
@@ -534,7 +592,7 @@ export function useClipboard({
                     if (!clipboardRef.current) return;
                     handlePaste();
                 }, 0);
-            }), { preventDefault: false }),
+            })()), { preventDefault: false }),
         ];
 
         const onCopy = (e: ClipboardEvent) => {
@@ -555,7 +613,7 @@ export function useClipboard({
             // whenever a real paste event arrived, including one this handler declines
             // to act on (the formula bar handles its own).
             pasteEventSeenRef.current = true;
-            if (shouldLetFormulaInputHandleShortcut()) return;
+            if (shouldLetFormulaInputHandleShortcut() || formulaInputOwnsPaste()) return;
             if (!selectionAnchorRef.current) return;
             e.preventDefault();
             handlePaste(e.clipboardData ?? undefined);

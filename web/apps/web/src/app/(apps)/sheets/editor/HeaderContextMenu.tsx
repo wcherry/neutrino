@@ -13,6 +13,8 @@ export interface HeaderContextMenuProps {
     hasFilter?: boolean;
     onSortAsc: () => void;
     onSortDesc: () => void;
+    /** Opens the sort dialog (columns only). */
+    onSortRange?: () => void;
     onFilter?: () => void;
     onClearFilter?: () => void;
     onInsertBefore: () => void;
@@ -25,7 +27,7 @@ export interface HeaderContextMenuProps {
 
 export function HeaderContextMenu({
     x, y, type, count = 1, hasFilter,
-    onSortAsc, onSortDesc,
+    onSortAsc, onSortDesc, onSortRange,
     onFilter, onClearFilter,
     onInsertBefore, onInsertAfter,
     onDelete, onClear, onHide,
@@ -95,6 +97,18 @@ export function HeaderContextMenu({
                     {type === 'col' ? 'Sort Z → A' : 'Sort descending'}
                 </span>
             </button>
+
+            {type === 'col' && onSortRange && (
+                <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.item}
+                    onClick={() => run(onSortRange)}
+                >
+                    <span className={styles.itemIcon}><ArrowDownAZ size={14} /></span>
+                    <span className={styles.itemLabel}>Sort range…</span>
+                </button>
+            )}
 
             {type === 'col' && (
                 <>

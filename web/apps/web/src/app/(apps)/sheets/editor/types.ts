@@ -18,6 +18,8 @@ export type ClipboardData = {
     isCut: boolean;
     cells: ClipboardCell[];
     cfRules?: ClipboardCFRule[];
+    /** Where the selection was copied from: a cut pasted back into the same spreadsheet moves it. */
+    origin?: { spreadsheetId: string; sheetIndex: number; row: number; col: number };
 };
 
 export type CellStyle = {

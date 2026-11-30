@@ -37,6 +37,23 @@ export type HeaderClickModifiers = {
     extend?: boolean;
 };
 
+type ClickEvent = { button: number; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
+
+/**
+ * A press that opens the context menu rather than selecting: any button but the
+ * primary one, and on a Mac a Ctrl+click, which the system turns into a
+ * right-click. Selecting on one of these changed the selection the menu then
+ * acted on, so a menu opened over five selected rows deleted one.
+ */
+export function isContextClick(e: ClickEvent, platform: 'mac' | 'other'): boolean {
+    return e.button !== 0 || (platform === 'mac' && e.ctrlKey);
+}
+
+/** The modifiers a header click carries: toggle is ⌘ on a Mac and Ctrl elsewhere. */
+export function headerClickModifiers(e: ClickEvent, platform: 'mac' | 'other'): HeaderClickModifiers {
+    return { toggle: platform === 'mac' ? e.metaKey : e.ctrlKey || e.metaKey, extend: e.shiftKey };
+}
+
 function sortedUnique(indices: Iterable<number>): number[] {
     return Array.from(new Set(indices)).sort((a, b) => a - b);
 }

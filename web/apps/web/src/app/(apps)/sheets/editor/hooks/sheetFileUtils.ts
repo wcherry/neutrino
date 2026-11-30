@@ -28,7 +28,7 @@ export function buildRawSheetMap(sheetData: SheetFile['sheets'][0]): Map<string,
 export function evaluateSheetMap(map: Map<string, CellProps>, allSheets: SheetRef[]): Map<string, CellProps> {
     // Pass 1: evaluate formulas and collect deps for every cell.
     for (const [id, cell] of map) {
-        const { value, deps } = computeCell(cell.raw || '', map, allSheets);
+        const { value, deps } = computeCell(cell.raw || '', map, allSheets, id);
         map.set(id, { ...cell, value, deps });
     }
     // Pass 2: build the reverse dependency graph (dependents).
