@@ -92,12 +92,17 @@ export function DrawingToolbar({ tool, onToolChange, onAddImage }: DrawingToolba
     </button>
   );
 
-  // The four groups and the insert pair, each one entry the user can reorder or hide (U10).
+  // The four groups and the insert pair, each one entry the user can reorder or hide (U10). On a
+  // short window a group folds into one button showing its tool in use, or its first (issue #57).
   const tools: ToolDef[] = [
-    ...GROUPS.map((group, index) => ({
-      id: GROUP_IDS[index],
-      render: () => <>{group.map(({ id, icon, label }) => button(id, icon, label))}</>,
-    })),
+    ...GROUPS.map((group, index) => {
+      const Face = (group.find(entry => entry.id === tool) ?? group[0]).icon;
+      return {
+        id: GROUP_IDS[index],
+        render: () => <>{group.map(({ id, icon, label }) => button(id, icon, label))}</>,
+        collapse: { icon: <Face size={16} /> },
+      };
+    }),
     {
       id: 'insert',
       render: () => (

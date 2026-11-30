@@ -14,6 +14,7 @@ import { useEditorExit } from '@/lib/editorReturn';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft, Download, Plus, Trash2, Type, Square, Circle, ChevronDown, Play, Presentation, Copy, AlignLeft, AlignCenter, AlignRight, AlignJustify, Minus, ChevronUp, LayoutTemplate, Zap, Upload, ArrowRight, ArrowUp, ArrowDown, ArrowUpToLine, ArrowDownToLine, ZoomIn, Layers, Sun, RotateCcw, Box, Images, Grid, ChevronsRight, Eraser, Video, Table2, ImageIcon, List, ListOrdered, ArrowUpDown, Network, Pencil, Eye, Palette, PlusSquare, Stamp,
+  Bold, Baseline,
 } from 'lucide-react';
 import {
   Button,
@@ -211,6 +212,17 @@ const NewSlideFromTemplateModal = dynamic(
   () => import('../NewSlideFromTemplateModal').then(m => m.NewSlideFromTemplateModal), { ssr: false });
 const SaveTemplateAsDialog = dynamic(
   () => import('@/components/editorChrome/SaveTemplateAsDialog').then(m => m.SaveTemplateAsDialog), { ssr: false });
+
+/**
+ * A Slides tool group draws the divider before itself, so the toolbar can leave a group out without
+ * leaving a stray rule. Folded into one button (issue #57), the group's panel goes without it.
+ */
+function withoutLeadingDivider(node: React.ReactNode): React.ReactNode {
+  if (!React.isValidElement(node) || node.type !== React.Fragment) return node;
+  const children = React.Children.toArray((node.props as { children?: React.ReactNode }).children);
+  const [first, ...rest] = children;
+  return React.isValidElement(first) && first.type === ToolbarDivider ? rest : children;
+}
 
 function LineSvgPreview({ lineType }: { lineType: string }) {
   const color = 'currentColor';
@@ -1559,7 +1571,7 @@ export function SlideEditor() {
 
   // The toolbar as tool groups (U10, lib/editorToolbars.ts), each drawing the dividers it always
   // drew — most only appear for the kind of element selected.
-  const toolbarTools: ToolDef[] = [
+  const toolbarGroups: ToolDef[] = [
     {
       id: 'lines',
       joined: true,
@@ -2248,6 +2260,27 @@ export function SlideEditor() {
       ),
     },
   ];
+
+  // The one button each group folds into when the window is narrow (issue #57). The alignment
+  // button shows the alignment the selected text has.
+  const textAlign = selectedElement?.type === 'text' ? (selectedElement as TextElement).style.align : undefined;
+  const AlignIcon = textAlign === 'center' ? AlignCenter : textAlign === 'right' ? AlignRight : textAlign === 'justify' ? AlignJustify : AlignLeft;
+  const foldIcons: Record<string, React.ReactNode> = {
+    video: <Video size={15} />,
+    textFont: <Type size={15} />,
+    textMarks: <Bold size={15} />,
+    textColors: <Baseline size={15} />,
+    textAlign: <AlignIcon size={15} />,
+    textLists: <List size={15} />,
+    image: <ImageIcon size={15} />,
+    shape: <Square size={15} />,
+    line: <Minus size={15} />,
+    arrange: <Layers size={15} />,
+    animation: <Zap size={15} />,
+  };
+  const toolbarTools: ToolDef[] = toolbarGroups.map(tool => foldIcons[tool.id]
+    ? { ...tool, collapse: { icon: foldIcons[tool.id], panel: () => withoutLeadingDivider(tool.render()) } }
+    : tool);
 
   if (isLoading) return <div style={{ padding: '2rem' }}>Loading presentation…</div>;
 

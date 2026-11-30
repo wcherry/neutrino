@@ -2,7 +2,7 @@
   display: inline-flex;
   align-items: center;
   box-sizing: border-box;
-  width: 62px;
+  width: var(--toolbar-size-input-width, 62px);
   height: 28px;
   border: 1px solid var(--editor-field-border, var(--color-border));
   border-radius: var(--editor-field-radius, 4px);

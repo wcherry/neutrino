@@ -75,8 +75,13 @@ const TOOL_GROUPS: { id: string; tools: PhotoTool[] }[] = [
  * Mac) anywhere on the rail opens "Customize toolbar…".
  */
 export function PhotoToolbar({ activeTool, onToolChange, onKeyPhoto }: PhotoToolbarProps) {
+  // On a short window a group of several tools folds into one button showing its tool in use, or
+  // its first (issue #57).
   const groups: ToolbarToolDef[] = TOOL_GROUPS.map(group => ({
     id: group.id,
+    collapse: group.tools.length > 1
+      ? { icon: (group.tools.find(item => item.tool === activeTool) ?? group.tools[0]).icon }
+      : undefined,
     render: () => group.tools.map(item => {
       const isActive = activeTool === item.tool;
       return (
