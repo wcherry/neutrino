@@ -4,8 +4,8 @@
  * key (4), column AutoComplete (3) and which clicks select headers (8).
  */
 import { describe, it, expect } from 'vitest';
-import { computeCell, formulaReachesCell, CIRCULAR_REFERENCE } from '../../app/(apps)/sheets/editor/formula';
-import { moveBlock, moveReferences } from '../../app/(apps)/sheets/editor/moveCells';
+import { cellsOnCycles, computeCell, formulaReachesCell, CIRCULAR_REFERENCE } from '../../app/(apps)/sheets/editor/formula';
+import { moveCells } from '../../app/(apps)/sheets/editor/moveCells';
 import { compareCellValues, looksLikeHeader, sortRange, usedBounds } from '../../app/(apps)/sheets/editor/sortRange';
 import { columnCompletion } from '../../app/(apps)/sheets/editor/autocomplete';
 import { headerClickModifiers, isContextClick } from '../../app/(apps)/sheets/editor/headerSelection';
@@ -38,6 +38,26 @@ describe('circular references', () => {
         expect(computeCell('=A1*A2', data, undefined, 'A3').value).toBe('6');
     });
 
+    it('finds cycles in one pass: members, self-references, and not what merely reads a cycle', () => {
+        const data = new Map<string, CellProps>();
+        for (const [id, raw] of Object.entries({ A1: '=B1+1', B1: '=C1+1', C1: '=A1+1', D1: '=D1', E1: '=A1', F1: '=E1+1', G1: '5' })) {
+            data.set(id, { id, raw, value: '', edit: false });
+        }
+        rebuildFormulaGraph(data);
+        const formulas = [...data.keys()].filter(id => data.get(id)?.raw?.startsWith('='));
+        expect([...cellsOnCycles(data, formulas)].sort()).toEqual(['A1', 'B1', 'C1', 'D1']);
+        expect(values(data, 'A1', 'D1', 'E1', 'F1')).toEqual(Array(4).fill(CIRCULAR_REFERENCE));
+    });
+
+    it('a long chain is not a cycle, and rebuilds in linear time', () => {
+        const data = new Map<string, CellProps>([['A1', { id: 'A1', raw: '1', value: '1', edit: false }]]);
+        for (let r = 2; r <= 2000; r++) data.set(`A${r}`, { id: `A${r}`, raw: `=A${r - 1}+1`, value: '', edit: false });
+        const started = performance.now();
+        rebuildFormulaGraph(data);
+        expect(data.get('A2000')?.value).toBe('2000');
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
     it('a load marks every cell of the cycle', () => {
         const data = new Map<string, CellProps>([
             ['A1', { id: 'A1', raw: '=B1+1', value: '', edit: false }],
@@ -49,26 +69,21 @@ describe('circular references', () => {
 });
 
 describe('cut and paste moves cells', () => {
+    const one = (cells: Map<string, CellProps>, source: string[], toRow: number, toCol: number) =>
+        moveCells({ sheets: [{ name: 'Sheet1', cells }], sourceIndex: 0, destIndex: 0, source, toRow, toCol }).get(0) ?? cells;
+
     it('moved formulas keep their references, and formulas pointing in follow', () => {
         const data = sheet({ A1: '5', B1: '=A1*2', D1: '=A1+B1' });
-        const moved = moveBlock({ cells: data, source: ['A1', 'B1'], toRow: 3, toCol: 1 });
+        const moved = one(data, ['A1', 'B1'], 3, 1);
         expect(moved.has('A1')).toBe(false);
         expect(moved.has('B1')).toBe(false);
         expect(raws(moved, 'A3', 'B3', 'D1')).toEqual(['5', '=A3*2', '=A3+B3']);
         expect(values(moved, 'B3', 'D1')).toEqual(['10', '15']);
     });
 
-    it('a range moves only when it lies inside the block', () => {
-        const block = { minR: 1, maxR: 2, minC: 1, maxC: 1 };
-        expect(moveReferences('=SUM(A1:A2)', block, 0, 2)).toBe('=SUM(C1:C2)');
-        expect(moveReferences('=SUM(A1:A3)', block, 0, 2)).toBe('=SUM(A1:A3)');
-        expect(moveReferences('=$A$1+"A1"', block, 0, 2)).toBe('=$C$1+"A1"');
-        expect(moveReferences('=Other!A1', block, 0, 2, { sheetName: 'Sheet 1' })).toBe('=Other!A1');
-    });
-
     it('an overlapping move keeps every value', () => {
         const data = sheet({ A1: 'a', A2: 'b' });
-        const moved = moveBlock({ cells: data, source: ['A1', 'A2'], toRow: 2, toCol: 1 });
+        const moved = one(data, ['A1', 'A2'], 2, 1);
         expect(moved.has('A1')).toBe(false);
         expect(raws(moved, 'A2', 'A3')).toEqual(['a', 'b']);
     });

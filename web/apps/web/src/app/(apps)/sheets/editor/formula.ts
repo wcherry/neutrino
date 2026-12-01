@@ -1383,6 +1383,61 @@ export function formulaReachesCell(cellId: string, deps: string[], data: Map<str
     return false;
 }
 
+/**
+ * Every formula cell that sits on a cycle (including one that names itself),
+ * found in one pass over the graph (Tarjan's strongly connected components),
+ * from each cell's `deps`. Rebuilding a whole sheet uses this instead of
+ * `formulaReachesCell` per cell, which walks a formula's whole chain of
+ * precedents and so costs n² on a long chain.
+ */
+export function cellsOnCycles(cells: Map<string, CellProps>, formulaIds: Iterable<string>): Set<string> {
+    const onCycle = new Set<string>();
+    const index = new Map<string, number>();
+    const low = new Map<string, number>();
+    const onStack = new Set<string>();
+    const stack: string[] = [];
+    let next = 0;
+    const edges = (id: string) => (cells.get(id)?.deps ?? []).filter(d => cells.get(d)?.raw?.startsWith('='));
+
+    for (const root of formulaIds) {
+        if (index.has(root)) continue;
+        // Iterative DFS: each frame is a node and how far through its edges it is.
+        const frames: { id: string; out: string[]; i: number }[] = [];
+        const open = (id: string) => {
+            index.set(id, next); low.set(id, next); next++;
+            stack.push(id); onStack.add(id);
+            frames.push({ id, out: edges(id), i: 0 });
+        };
+        open(root);
+        while (frames.length) {
+            const frame = frames[frames.length - 1];
+            if (frame.i < frame.out.length) {
+                const to = frame.out[frame.i++];
+                if (!index.has(to)) open(to);
+                else if (onStack.has(to)) low.set(frame.id, Math.min(low.get(frame.id)!, index.get(to)!));
+                continue;
+            }
+            frames.pop();
+            if (frames.length) {
+                const parent = frames[frames.length - 1].id;
+                low.set(parent, Math.min(low.get(parent)!, low.get(frame.id)!));
+            }
+            if (low.get(frame.id) !== index.get(frame.id)) continue;
+            const component: string[] = [];
+            let member: string;
+            do {
+                member = stack.pop()!;
+                onStack.delete(member);
+                component.push(member);
+            } while (member !== frame.id);
+            if (component.length > 1 || frame.out.includes(frame.id)) {
+                for (const id of component) onCycle.add(id);
+            }
+        }
+    }
+    return onCycle;
+}
+
 export function propagateDeps(
     changedId: string,
     data: Map<string, CellProps>,

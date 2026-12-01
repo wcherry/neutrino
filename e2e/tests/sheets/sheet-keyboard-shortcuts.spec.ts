@@ -35,6 +35,10 @@ async function openNewSheet(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'Sheets' })).toBeVisible({ timeout: 10_000 });
   // Wait for the grid to be ready
   await expect(page.locator('[data-type="cell"]').first()).toBeVisible({ timeout: 10_000 });
+  // The toolbar, and the shortcuts with it, stay disabled until the content loads
+  // (#347) and a cell is selected.
+  await page.locator('#A1').click();
+  await expect(page.getByTitle('Bold (Ctrl+B)')).toBeEnabled({ timeout: 15_000 });
 }
 
 test.describe('Sheets keyboard shortcuts', () => {
