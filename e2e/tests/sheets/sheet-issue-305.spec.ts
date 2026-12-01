@@ -157,11 +157,12 @@ test.describe('Issue #305 — Sheets', () => {
     await cell(page, 'A5').click();
     await page.keyboard.press('ControlOrMeta+v');
 
+    // Values first: selecting a cell shows its formula in place of its value.
     await expectCell(page, 'A1', '');
     await expectCell(page, 'A5', '5');
-    expect(await rawOf(page, 'B1')).toBe('=A5*2');
     await expectCell(page, 'B1', '10');
     await expectCell(page, 'C1', '6');
+    expect(await rawOf(page, 'B1')).toBe('=A5*2');
   });
 
   test('the cell menu deletes every selected row', async ({ page, request }) => {

@@ -156,7 +156,10 @@ export function moveCells({ sheets, sourceIndex, destIndex, source, toRow, toCol
             const raw = moveReferences(cell.raw, move, tab.name);
             if (raw === cell.raw) continue;
             if (!next) { next = new Map(cells); changed.set(index, next); }
-            next.set(id, { ...cell, raw });
+            // A paste can land before the editor commits the cell it is leaving, so a
+            // rewritten cell may still carry that cell's edit flag, which would show
+            // its formula in place of its value until it was edited again.
+            next.set(id, { ...cell, raw, edit: false });
         }
     });
 

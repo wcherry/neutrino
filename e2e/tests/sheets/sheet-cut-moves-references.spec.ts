@@ -73,11 +73,12 @@ test.describe('Issue #338 — cut and paste moves references', () => {
 
     await cutPaste(page, 'A2', 'B2');
 
+    // Values first: selecting a cell shows its formula in place of its value.
     await expectCell(page, 'B2', '2');
     await expectCell(page, 'A5', '8');
+    await expectCell(page, 'C1', '20');
     expect(await rawOf(page, 'A5')).toBe('=SUM(A1:A4)');
     expect(await rawOf(page, 'C1')).toBe('=B2*10');
-    await expectCell(page, 'C1', '20');
   });
 
   test('formulas on another tab follow the moved cell, including onto that tab', async ({ page, request }) => {
@@ -100,8 +101,8 @@ test.describe('Issue #338 — cut and paste moves references', () => {
     await showTab(page, 'Sheet 1');
     await cutPaste(page, 'A2', 'A6');
     await showTab(page, 'Beta');
-    expect(await rawOf(page, 'A1')).toBe("='Sheet 1'!A6*3");
     await expectCell(page, 'A1', '6');
+    expect(await rawOf(page, 'A1')).toBe("='Sheet 1'!A6*3");
 
     // Moved onto Beta: the reference names Beta, and Sheet 1 no longer has it.
     await showTab(page, 'Sheet 1');
@@ -111,8 +112,8 @@ test.describe('Issue #338 — cut and paste moves references', () => {
     await cell(page, 'B2').click();
     await page.keyboard.press('ControlOrMeta+v');
     await expectCell(page, 'B2', '2');
-    expect(await rawOf(page, 'A1')).toBe('=Beta!B2*3');
     await expectCell(page, 'A1', '6');
+    expect(await rawOf(page, 'A1')).toBe('=Beta!B2*3');
     await showTab(page, 'Sheet 1');
     await expectCell(page, 'A6', '');
   });

@@ -92,4 +92,16 @@ describe('moveCells', () => {
         expect(second.get(0)!.get('B1')?.value).toBe('8');
         expect(second.get(1)!.get('B2')?.raw).toBe('4');
     });
+
+    it('a formula that names its own tab, and a stale edit flag, both end up showing a value', () => {
+        const sheet1 = tab({ A6: '2' });
+        const beta = tab({ A1: "='Sheet 1'!A6*3" });
+        beta.set('A1', { ...beta.get('A1')!, edit: true });
+        const sheets = [{ name: 'Sheet 1', cells: sheet1 }, { name: 'Beta', cells: beta }];
+        const changed = moveCells({ sheets, sourceIndex: 0, destIndex: 1, source: ['A6'], toRow: 2, toCol: 2 });
+        const a1 = changed.get(1)!.get('A1');
+        expect(a1?.raw).toBe('=Beta!B2*3');
+        expect(a1?.value).toBe('6');
+        expect(a1?.edit).toBe(false);
+    });
 });
