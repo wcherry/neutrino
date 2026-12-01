@@ -22,7 +22,7 @@
 
 import type { CellProps, CFRule, TableRegion } from './types';
 import { parseCellId, numToAlpha, alphaToNum, parseDeps } from './utils';
-import { computeCell, propagateDeps, type SheetRef } from './formula';
+import { CIRCULAR_REFERENCE, cellsOnCycles, computeCell, propagateDeps, type SheetRef } from './formula';
 import { TABLE_STYLES } from './styles/tableStyles';
 import { computeTableStylePatches } from './styles/applyTableStyle';
 
@@ -309,11 +309,23 @@ export function rebuildFormulaGraph(cells: Map<string, CellProps>, allSheets?: S
             cells.set(depId, { ...referenced, dependents: [...(referenced.dependents ?? []), id] });
         }
     }
+    // Cycles are found once for the whole sheet; asking computeCell to check
+    // each formula would walk every chain from every cell on it.
+    const onCycle = cellsOnCycles(cells, formulaIds);
     for (const id of formulaIds) {
+        if (onCycle.has(id)) continue;
         const cell = cells.get(id)!;
-        const { value } = computeCell(cell.raw ?? '', cells, allSheets, id);
+        const { value } = computeCell(cell.raw ?? '', cells, allSheets);
         if (value === cell.value) continue;
         cells.set(id, { ...cell, value });
+        propagateDeps(id, cells, new Set([id]), allSheets);
+    }
+    // Last, so no recalculation above can overwrite them; their dependents
+    // inherit the error through propagation.
+    for (const id of onCycle) {
+        const cell = cells.get(id)!;
+        if (cell.value === CIRCULAR_REFERENCE) continue;
+        cells.set(id, { ...cell, value: CIRCULAR_REFERENCE });
         propagateDeps(id, cells, new Set([id]), allSheets);
     }
 }
