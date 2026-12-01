@@ -517,7 +517,7 @@ downloads) need the streaming variant.
 
 ### Native
 
-Updated 2026-11-29, after round 3. Every body reader below goes through its platform's shared reader.
+Updated 2026-12-01, after the editor writers (#350). Every body reader below goes through its platform's shared reader.
 
 | Codebase | File | Reads | Writes |
 |---|---|---|---|
@@ -528,7 +528,9 @@ Updated 2026-11-29, after round 3. Every body reader below goes through its plat
 | `neutrino_drive_windows_desktop` | `crates/neutrino-core/src/crypto.rs`, `api.rs` (`EncryptedBody`) | every shape, downloads streamed file to file | NEB1, encrypted from the file into a body file and streamed (round 3; v0 before) |
 | `neutrino_shared_android` | `neutrino-core/.../core/crypto/FileCrypto.kt`, `SecretStream.kt` | every shape, in memory and streamed | NEB1 (`SecretStream.encryptNeb1`) and v0 (`FileCrypto.encryptFile`) |
 | `neutrino_drive_android_mobile`, `neutrino_photos_android_mobile` | uploaders | every shape, through `FileCrypto` | NEB1, a chunk at a time |
-| `neutrino_docs_ios_mobile`, `neutrino_notes_ios_mobile`, `neutrino_sheets_ios_mobile`, `neutrino_slides_ios_mobile`; `neutrino_docs_android_mobile`, `neutrino_notes_android_mobile`, `neutrino_sheets_android_mobile`; `neutrino_calendar_android_mobile` (attachments) | content services | every shape, through the shared reader | **v0** (editor saves and attachments, in memory) — readable everywhere; moving them to NEB1 is a follow-up, not a reader dependency |
+| `neutrino_docs_ios_mobile`, `neutrino_notes_ios_mobile`, `neutrino_sheets_ios_mobile`, `neutrino_slides_ios_mobile`; `neutrino_docs_android_mobile`, `neutrino_notes_android_mobile`, `neutrino_sheets_android_mobile` | content services (editor saves, offline edits, Notes version restores, Docs pictures) | every shape, through the shared reader | NEB1, in memory (#350; v0 before) |
+| `neutrino_calendar_ios_mobile`, `neutrino_calendar_android_mobile` | `AttachmentFiles` | every shape, through the shared reader | NEB1, in memory (#350; v0 before) |
+| `neutrino_atlaskit` | `Sources/AtlasDrive/DriveVaultRemote.swift` (Atlas pages) | every shape, through `DriveFileCrypto` | NEB1, in memory (#350; v0 before). `DeviceSealer` stays v0: it seals a device-local secret, not a Drive body |
 
 **Missed by round 1, found 2026-11-15.** Five clients decrypted file bodies with their own v0-only
 secretstream calls rather than through the shared readers: the Android Drive downloader and the
@@ -544,7 +546,8 @@ reader** — twice now a client had a second decrypt path nobody listed.
 
 Two v0-only readers are deliberately left alone: the **search-index snapshot**
 (`SearchSnapshotCrypto.swift` in Drive iOS; the web writes it with `encryptFile`, which stays v0),
-and the device-local stores in §8.3.
+and the device-local stores in §8.3. The Docs search-index snapshots (`SearchIndexStore.swift` on iOS,
+`SearchService.kt` on Android) are device-local too and stay v0, written and read by the same app.
 
 ### Server
 
@@ -604,10 +607,18 @@ off. Enable for internal accounts, then broadly.
     The Mac and Windows clients encrypt uploads from the file into a request body file and stream it
     — Windows switching from v0 to NEB1 as it does. Drive iOS exports pictures to disk and encrypts
     them from there, as it already did videos.
-  - **Still open:** the editor apps and Android Calendar attachments save v0 (§9); the Photos
-    extension's 32 MB limit; the Mac's sync *downloads* still decrypt in memory, whatever the
+  - **Still open:** the editor apps and Android Calendar attachments save v0 (§9; done in #350,
+    below); the Photos extension's 32 MB limit; the Mac's sync *downloads* still decrypt in memory, whatever the
     shape; Windows downloads stream, but a v0 body is still decrypted whole (a single message can
     only be authenticated whole).
+
+**Editor writers (#350, 2026-12-01).** Branch `feature/neb1-editor-writes` in each repo. Every
+remaining v0 body writer moves to NEB1, in memory: the Docs, Notes, Sheets and Slides content
+services on iOS and the Docs, Notes and Sheets ones on Android (saves, offline edits, Notes version
+restores, Docs pictures), Calendar attachments on iOS and Android, and Atlas pages. The iOS Calendar
+and Atlas writers were not in §9's list; the audit for #350 found them. No reader changes: every
+reader of these bodies already went through the shared reader. After this, only the deliberate v0
+writers remain: encrypted metadata, the search-index snapshots and the device-local stores.
 
 **Phase 4 — default on.** Flip the default once telemetry shows no v1-decrypt failures. Keep the
 flag for one release cycle as a kill switch.
