@@ -5,7 +5,7 @@ import type { CellProps, CellStyle, ClipboardCell, ClipboardCFRule, ClipboardDat
 import { getRangeCells, encodeFormula, decodeFormula } from '../utils';
 import { alphaToNum, numToAlpha } from '../utils';
 import { computeCell, propagateDeps, type SheetRef } from '../formula';
-import { moveBlock } from '../moveCells';
+import { moveCells } from '../moveCells';
 import { rebuildFormulaGraph } from '../structuralShift';
 import type { HistorySideEffect } from './useHistory';
 import { parseGoogleSpreadsheetCompactTableJson, parseGoogleSheetsHtml, fixRealtiveFormulas, mergeCellStyles, preferUnderlyingValue } from '../google.transfomer';
@@ -28,7 +28,7 @@ export function useClipboard({
     updateConditionalFormats,
     onCellsPasted,
     sheetNamesRef,
-    moveCellsOffSheet,
+    replaceSheets,
 }: {
     dataRef: React.MutableRefObject<Map<string, CellProps>>;
     selectionAnchorRef: React.MutableRefObject<string | undefined>;
@@ -50,10 +50,10 @@ export function useClipboard({
     /** Tab names by index, so a move also rewrites references that name the sheet. */
     sheetNamesRef?: React.MutableRefObject<string[]>;
     /**
-     * Clears cut cells on another tab when they are pasted here, returning how to
-     * undo and redo that. Without it a cut pasted onto another tab is a copy.
+     * Replaces other tabs' cells (by index) for a move, returning how to undo and
+     * redo that. Without it a move only changes the active tab.
      */
-    moveCellsOffSheet?: (sheetIndex: number, ids: string[]) => HistorySideEffect | undefined;
+    replaceSheets?: (changes: Map<number, Map<string, CellProps>>) => HistorySideEffect | undefined;
 }) {
     const clipboardRef = useRef<ClipboardData | null>(null);
     const cutSourceRef = useRef<Set<string>>(new Set<string>());
@@ -411,34 +411,24 @@ export function useClipboard({
         if (isMove && origin) {
             const prev = dataRef.current;
             const activeIndex = activeSheetIndexRef.current;
-            if (origin.sheetIndex === activeIndex) {
-                const next = moveBlock({
-                    cells: prev,
-                    source: cutSourceRef.current,
-                    toRow: pasteRow,
-                    toCol: pasteCol,
-                    sheetName: sheetNamesRef?.current[activeIndex],
-                    allSheets,
-                });
-                pushToUndo(new Map(prev));
-                setData(next);
-            } else {
-                // Onto another tab: the formulas keep the references they had, and the
-                // cells leave the tab they were cut from.
-                const next = new Map(prev);
-                for (const entry of clipboard.cells) {
-                    const targetRow = pasteRow + entry.relRow;
-                    const targetCol = pasteCol + entry.relCol;
-                    const targetId = `${numToAlpha(targetCol)}${targetRow}`;
-                    const raw = decodeFormula(entry.raw, origin.row + entry.relRow, origin.col + entry.relCol);
-                    const existing = next.get(targetId) ?? { id: targetId, value: '', raw: '', edit: false };
-                    next.set(targetId, { ...existing, id: targetId, raw, cellStyle: entry.cellStyle, edit: false });
-                }
-                rebuildFormulaGraph(next, allSheets);
-                const sideEffect = moveCellsOffSheet?.(origin.sheetIndex, [...cutSourceRef.current]);
-                pushToUndo(new Map(prev), sideEffect);
-                setData(next);
-            }
+            const names = sheetNamesRef?.current ?? [];
+            const tabCount = Math.max(names.length, activeIndex + 1, origin.sheetIndex + 1);
+            const sheets = Array.from({ length: tabCount }, (_, i) => ({
+                name: names[i] ?? `Sheet${i + 1}`,
+                cells: i === activeIndex ? prev : allSheets?.[i]?.data ?? new Map<string, CellProps>(),
+            }));
+            const changed = moveCells({
+                sheets,
+                sourceIndex: origin.sheetIndex,
+                destIndex: activeIndex,
+                source: cutSourceRef.current,
+                toRow: pasteRow,
+                toCol: pasteCol,
+            });
+            const others = new Map([...changed].filter(([i]) => i !== activeIndex));
+            const sideEffect = others.size > 0 ? replaceSheets?.(others) : undefined;
+            pushToUndo(new Map(prev), sideEffect);
+            setData(changed.get(activeIndex) ?? prev);
         } else setData(prev => {
             pushToUndo(new Map(prev));
             const next = new Map(prev);
@@ -540,7 +530,7 @@ export function useClipboard({
             cutSourceRef.current = new Set();
             setCutCells(new Set());
         }
-    }, [dataRef, selectionAnchorRef, selectionActiveRef, pushToUndo, dirtyRef, setData, getAllSheets, conditionalFormatsRef, updateConditionalFormats, onCellsPasted, spreadsheetId, activeSheetIndexRef, sheetNamesRef, moveCellsOffSheet]);
+    }, [dataRef, selectionAnchorRef, selectionActiveRef, pushToUndo, dirtyRef, setData, getAllSheets, conditionalFormatsRef, updateConditionalFormats, onCellsPasted, spreadsheetId, activeSheetIndexRef, sheetNamesRef, replaceSheets]);
 
     // Native copy/cut/paste events — fire before the browser writes the clipboard,
     // so setData() reliably reaches the OS regardless of which element has focus.

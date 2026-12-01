@@ -705,21 +705,26 @@ export function SheetEditor() {
         beginTypingInFormulaBarNavRef.current(e.key);
     });
 
-    // A cut pasted onto another tab leaves the tab it was cut from. That tab's map
-    // is replaced by identity, as structural edits do, so undo can swap it back.
-    const moveCellsOffSheet = useCallback((sheetIndex: number, ids: string[]): HistorySideEffect | undefined => {
-        const before = sheets.sheetsDataRef.current[sheetIndex];
-        if (!before) return undefined;
-        const after = new Map(before);
-        for (const id of ids) after.delete(id);
-        rebuildFormulaGraph(after, getAllSheets());
+    // A move (a cut pasted) changes other tabs too: the tab it was cut from, and
+    // any tab whose formulas pointed at the moved cells. Their maps are replaced
+    // by identity, as structural edits do, so undo can swap them back.
+    const replaceSheets = useCallback((changes: Map<number, Map<string, CellProps>>): HistorySideEffect | undefined => {
+        const swaps: { before: Map<string, CellProps>; after: Map<string, CellProps> }[] = [];
+        for (const [index, after] of changes) {
+            const before = sheets.sheetsDataRef.current[index];
+            if (before && before !== after) swaps.push({ before, after });
+        }
+        if (swaps.length === 0) return undefined;
         const swap = (from: Map<string, CellProps>, to: Map<string, CellProps>) => {
             const i = sheets.sheetsDataRef.current.indexOf(from);
             if (i !== -1) sheets.sheetsDataRef.current[i] = to;
         };
-        swap(before, after);
-        return { undo: () => swap(after, before), redo: () => swap(before, after) };
-    }, [sheets.sheetsDataRef, getAllSheets]);
+        for (const { before, after } of swaps) swap(before, after);
+        return {
+            undo: () => { for (const { before, after } of swaps) swap(after, before); },
+            redo: () => { for (const { before, after } of swaps) swap(before, after); },
+        };
+    }, [sheets.sheetsDataRef]);
 
     const clipboard = useClipboard({
         dataRef,
@@ -736,7 +741,7 @@ export function SheetEditor() {
         updateConditionalFormats: cf.updateConditionalFormats,
         onCellsPasted: editing.acceptExternalWrite,
         sheetNamesRef: sheets.sheetNamesRef,
-        moveCellsOffSheet,
+        replaceSheets,
     });
 
     const exports = useExport({
