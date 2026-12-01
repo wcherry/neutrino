@@ -27,8 +27,13 @@ import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { looksLikeJsonBody } from '@/lib/storedBody';
 import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
 import { useFileSync } from '@/hooks/useFileSync';
-import BlockEditor, { Block, type BlockEditorHandle, parseBlocks, serializeBlocks } from './BlockEditor';
-import { extractWikiLinkTitles, blocksToMarkdown, blocksToHtml, type NoteLinkTarget } from './blockEditorHelpers';
+import BlockEditor, { Block, type BlockEditorHandle, serializeBlocks, parseNote, serializeNote } from './BlockEditor';
+import { extractWikiLinkTitles, blocksToHtml, type NoteLinkTarget } from './blockEditorHelpers';
+import dynamic from 'next/dynamic';
+import { Plus } from 'lucide-react';
+import { splitFrontMatter, type FrontMatter } from '@/lib/noteFrontMatterBlock';
+import { syncFrontMatterTags, sameTags } from '@/lib/noteTagSync';
+import propertyStyles from './NoteProperties.module.css';
 import { HamburgerMenu } from './MenuBar';
 import { copyNoteLink } from '../copyNoteLink';
 import { useCommands } from '@neutrino/commands';
@@ -66,6 +71,28 @@ function downloadBlob(blob: Blob, filename: string) {
 function looksLikeNoteText(raw: string): boolean {
   // eslint-disable-next-line no-control-regex
   return !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD]/.test(raw);
+}
+
+/**
+ * Reading front matter takes a YAML parser, and most notes have none: the parser
+ * and the Properties panel load only for a note that has front matter, or when
+ * the user adds properties (issue #257). This route has a bundle budget.
+ */
+type FrontMatterLib = typeof import('@/lib/noteFrontMatter');
+let loadedFrontMatterLib: FrontMatterLib | null = null;
+function loadFrontMatterLib(): Promise<FrontMatterLib> {
+  return import('@/lib/noteFrontMatter').then(lib => (loadedFrontMatterLib = lib));
+}
+const NoteProperties = dynamic(() => import('./NoteProperties').then(m => m.NoteProperties), { ssr: false });
+const NO_FRONT_MATTER = { title: null, tags: [] as string[], aliases: [] as string[] };
+
+/**
+ * The note's front-matter `title:` as text, when it has that key — even empty, so
+ * clearing the field does not fall back to editing the file name mid-keystroke.
+ */
+function frontMatterTitleKey(lib: FrontMatterLib, fm: FrontMatter): string | null {
+  const p = lib.readProperties(fm.yaml).find(prop => prop.key === 'title');
+  return p && p.kind === 'text' ? String(p.value ?? '') : null;
 }
 
 function printNote(title: string, blocks: Block[]) {
@@ -134,7 +161,30 @@ function NoteEditor({ noteId }: { noteId: string }) {
 
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [title, setTitle] = useState('');
+  /**
+   * The note's front matter (issue #257), held beside its blocks and shown as
+   * Properties. Kept as the block's own text so a save writes back exactly what
+   * was read unless a property was edited.
+   */
+  const [frontMatter, setFrontMatter] = useState<FrontMatter | null>(null);
+  const frontMatterRef = useRef<FrontMatter | null>(null);
+  const frontMatterTouchedRef = useRef(false);
+  /**
+   * The front-matter tags last put on the note's Drive file, so a tag taken out
+   * of the front matter is taken off the file and a Drive tag added by hand is
+   * left alone. Seeded from the tags the note opened with; the first save syncs
+   * whatever the note says, in case it was written somewhere that does not sync.
+   */
+  const syncedTagsRef = useRef<string[]>([]);
+  const tagSyncPendingRef = useRef(true);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+  // What the note is called on screen: its front-matter `title:` when it has one,
+  // else its file name (issue #257).
+  const [fmLib, setFmLib] = useState<FrontMatterLib | null>(loadedFrontMatterLib);
+  /** Add properties was pressed: the panel opens on its add row. */
+  const [startAdding, setStartAdding] = useState(false);
+  const frontMatterTitle = frontMatter && fmLib ? frontMatterTitleKey(fmLib, frontMatter) : null;
+  const displayTitle = frontMatterTitle ?? title;
   const [showBacklinks, setShowBacklinks] = useState(true);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -336,7 +386,21 @@ function NoteEditor({ noteId }: { noteId: string }) {
     enabled: !!noteId,
   });
 
-  const allNotes: NoteLinkTarget[] = allNotesData ?? [];
+  // Other notes' front-matter aliases (issue #257), so [[Alias]] resolves and is
+  // suggested like a title. An alias that is also some note's title is left out:
+  // the title is what the link means.
+  const { data: aliasData } = useQuery({
+    queryKey: ['note-aliases'],
+    queryFn: () => linksApi.listAliases(),
+  });
+  const allNotes: NoteLinkTarget[] = React.useMemo(() => {
+    const notes = allNotesData ?? [];
+    const titles = new Set(notes.map(n => n.title.toLowerCase()));
+    const aliases = (aliasData?.aliases ?? [])
+      .filter(a => !titles.has(a.alias.toLowerCase()))
+      .map(a => ({ id: a.fileId, title: a.alias }));
+    return [...notes, ...aliases];
+  }, [allNotesData, aliasData]);
   const backlinks = backlinksData?.backlinks ?? [];
 
   // Switching notes starts from a clean slate.
@@ -344,6 +408,8 @@ function NoteEditor({ noteId }: { noteId: string }) {
     seededRef.current = false;
     titleTouchedRef.current = false;
     blocksTouchedRef.current = false;
+    frontMatterTouchedRef.current = false;
+    tagSyncPendingRef.current = true;
     dirtyRef.current = false;
     savingRef.current = false;
     appliedUpdatedAtRef.current = null;
@@ -370,6 +436,12 @@ function NoteEditor({ noteId }: { noteId: string }) {
 
   useEffect(() => {
     if (!note || noteContent === undefined) return;
+    // A note with front matter waits for the reader, so its title and tags are
+    // read before it is shown rather than a moment after.
+    if (!fmLib && splitFrontMatter(noteContent).frontMatter) {
+      void loadFrontMatterLib().then(setFmLib);
+      return;
+    }
 
     /**
      * `preserveEdits` applies only what the user has not already changed. The
@@ -378,10 +450,15 @@ function NoteEditor({ noteId }: { noteId: string }) {
      * takes the note as a whole.
      */
     const apply = (preserveEdits = false) => {
-      const parsed = parseBlocks(noteContent);
+      const { frontMatter: fm, blocks: parsed } = parseNote(noteContent);
       if (!preserveEdits || !blocksTouchedRef.current) {
         blocksRef.current = parsed;
         setBlocks(parsed);
+      }
+      if (!preserveEdits || !frontMatterTouchedRef.current) {
+        frontMatterRef.current = fm;
+        setFrontMatter(fm);
+        syncedTagsRef.current = fm && fmLib ? fmLib.noteMeta(fm).tags : [];
       }
       if (!preserveEdits || !titleTouchedRef.current) {
         titleRef.current = note.name;
@@ -419,7 +496,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
     }
 
     apply();
-  }, [note, noteContent, preview]);
+  }, [note, noteContent, preview, fmLib]);
 
   // Seal a note the server is holding in the clear. The read above is what
   // establishes that — plaintext bytes with a key in hand — and this writes
@@ -492,26 +569,53 @@ function NoteEditor({ noteId }: { noteId: string }) {
         // roll back a content save that already succeeded.
         // Wiki links must be extracted from the plaintext here — once
         // encrypted, the server can no longer read `[[links]]` out of `content`.
-        // `parseBlocks`, not `JSON.parse`: `serialized` is the Markdown body
+        // `parseNote`, not `JSON.parse`: `serialized` is the Markdown body
         // that was just written, and parsing it as JSON throws — which happened
         // *after* the content write and so skipped the rename and the link
         // update below, leaving every note called "Untitled note" and every
         // wiki link unresolved.
-        const linkedTitles = extractWikiLinkTitles(parseBlocks(serialized));
+        const saved = parseNote(serialized);
+        const props = saved.frontMatter
+          ? (await loadFrontMatterLib()).noteMeta(saved.frontMatter)
+          : NO_FRONT_MATTER;
+        const linkedTitles = extractWikiLinkTitles(saved.blocks);
         Promise.all([
           titleChanged ? filesystemApi.updateFile(noteId, { name: nextTitle }) : Promise.resolve(),
-          linksApi.updateLinks(noteId, { linkedTitles }),
+          // The note's own aliases ride with its links (issue #257), so [[Alias]]
+          // elsewhere resolves to it. Always sent: a note with none clears them.
+          linksApi.updateLinks(noteId, { linkedTitles, aliases: props.aliases })
+            .then(() => queryClient.invalidateQueries({ queryKey: ['note-aliases'] })),
         ]).catch(() => {
           toast.error('Note saved, but the title or linked notes failed to update.');
         });
+        // Front-matter tags are also Drive tags (issue #257). Only when they changed,
+        // or on the first save, which brings a note written elsewhere into line.
+        if (tagSyncPendingRef.current || !sameTags(props.tags, syncedTagsRef.current)) {
+          const previous = syncedTagsRef.current;
+          tagSyncPendingRef.current = false;
+          syncedTagsRef.current = props.tags;
+          syncFrontMatterTags(noteId, props.tags, previous)
+            .then(() => {
+              // What Drive's own tag picker refreshes after a change.
+              queryClient.invalidateQueries({ queryKey: ['tags'] });
+              queryClient.invalidateQueries({ queryKey: ['file-tags', noteId] });
+              queryClient.invalidateQueries({ queryKey: ['tag-files'] });
+            })
+            .catch(() => {
+              // Tried again on the next save.
+              tagSyncPendingRef.current = true;
+              syncedTagsRef.current = previous;
+              toast.error('Note saved, but its tags failed to update in Drive.');
+            });
+        }
 
         queryClient.invalidateQueries({ queryKey: ['notes'] });
         queryClient.invalidateQueries({ queryKey: ['note-backlinks', noteId] });
         indexOnSave(currentUser?.id, {
           id: noteId,
           type: 'note',
-          title: nextTitle,
-          content: extractNoteText(serialized),
+          title: props.title ?? nextTitle,
+          content: extractNoteText(serialized, props),
           updatedAt: new Date(meta.updatedAt).getTime(),
         });
         // Tell anyone else viewing this note to re-read it.
@@ -551,7 +655,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
     editSeqRef.current += 1;
     setSaveStatus('idle');
     debounceRef.current = setTimeout(
-      () => save(serializeBlocks(blocksRef.current), titleRef.current),
+      () => save(serializeNote(frontMatterRef.current, blocksRef.current), titleRef.current),
       AUTOSAVE_DELAY_MS,
     );
   }
@@ -563,8 +667,25 @@ function NoteEditor({ noteId }: { noteId: string }) {
     scheduleAutosave();
   }
 
+  function handleFrontMatterChange(next: FrontMatter | null) {
+    frontMatterTouchedRef.current = true;
+    frontMatterRef.current = next;
+    setFrontMatter(next);
+    scheduleAutosave();
+  }
+
   function handleTitleChange(e: React.ChangeEvent<HTMLInputElement>) {
     const val = e.target.value;
+    // A note whose front matter has a `title:` is shown by it, and editing the
+    // title edits that, not the file name (issue #257).
+    const fm = frontMatterRef.current;
+    if (fm && fmLib && frontMatterTitleKey(fmLib, fm) !== null) {
+      const next = fmLib.setProperty(fm.yaml, 'title', { kind: 'text', value: val });
+      if (next !== null) {
+        handleFrontMatterChange({ ...fm, yaml: next });
+        return;
+      }
+    }
     titleTouchedRef.current = true;
     titleRef.current = val;
     setTitle(val);
@@ -577,12 +698,12 @@ function NoteEditor({ noteId }: { noteId: string }) {
 
   const handleManualSave = useCallback(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    save(serializeBlocks(blocksRef.current), titleRef.current);
+    save(serializeNote(frontMatterRef.current, blocksRef.current), titleRef.current);
   }, [save]);
 
   const handleBack = useCallback(async () => {
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
-    await save(serializeBlocks(blocksRef.current), titleRef.current);
+    await save(serializeNote(frontMatterRef.current, blocksRef.current), titleRef.current);
     exitEditor();
   }, [save, exitEditor]);
 
@@ -592,7 +713,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
   }, [router]);
 
   const handleDuplicate = useCallback(async () => {
-    const serialized = serializeBlocks(blocks);
+    const serialized = serializeNote(frontMatterRef.current, blocks);
     // The copy is a new Drive row with no key of its own. This used to fall
     // back to a plaintext write when the vault was locked, producing a note
     // that could never be encrypted (issue #95); now it declines up front,
@@ -629,14 +750,15 @@ function NoteEditor({ noteId }: { noteId: string }) {
 
   const handleExport = useCallback((format: 'md' | 'txt') => {
     const name = title || 'Untitled note';
-    const text = format === 'md' ? blocksToMarkdown(blocks) : extractNoteText(serializeBlocks(blocks));
+    // Markdown keeps the front matter, so a note exported and imported elsewhere keeps its properties.
+    const text = format === 'md' ? serializeNote(frontMatterRef.current, blocks) : extractNoteText(serializeBlocks(blocks));
     const blob = new Blob([text], { type: format === 'md' ? 'text/markdown' : 'text/plain' });
     downloadBlob(blob, `${name}.${format}`);
   }, [blocks, title]);
 
   const handlePrint = useCallback(() => {
-    printNote(title, blocks);
-  }, [title, blocks]);
+    printNote(displayTitle, blocks);
+  }, [displayTitle, blocks]);
 
   // Select-all needs to span every block, not just whichever one is being
   // edited — see BlockEditor's `selectAll` for why that has to go through an
@@ -686,7 +808,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
           ref={titleInputRef}
           className={styles.titleInput}
           data-tour="notes-title"
-          value={title}
+          value={displayTitle}
           onChange={handleTitleChange}
           placeholder="Untitled note"
           aria-label="Note title"
@@ -703,6 +825,23 @@ function NoteEditor({ noteId }: { noteId: string }) {
       {/* ── Main area ── */}
       <div className={styles.body}>
         <div className={styles.editorArea} data-tour="notes-editor" ref={editorAreaRef}>
+          {frontMatter ? (
+            <NoteProperties frontMatter={frontMatter} onChange={handleFrontMatterChange} initiallyAdding={startAdding} />
+          ) : (
+            <button
+              type="button"
+              className={propertyStyles.addProperties}
+              onClick={() => {
+                void loadFrontMatterLib().then(lib => {
+                  setFmLib(lib);
+                  setStartAdding(true);
+                  handleFrontMatterChange({ yaml: '', close: '---' });
+                });
+              }}
+            >
+              <Plus size={13} aria-hidden="true" /> Add properties
+            </button>
+          )}
           <BlockEditor
             ref={blockEditorRef}
             blocks={blocks}

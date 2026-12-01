@@ -1,5 +1,5 @@
-use crate::links::model::NewFileLinkRecord;
-use crate::schema::file_links;
+use crate::links::model::{NewFileAliasRecord, NewFileLinkRecord};
+use crate::schema::{file_aliases, file_links};
 use crate::shared::ApiError;
 use diesel::prelude::*;
 use diesel::r2d2::{ConnectionManager, Pool};
@@ -86,6 +86,73 @@ impl LinksRepository {
             tracing::error!("DB batch_update_links error: {:?}", e);
             ApiError::internal("Database error")
         })
+    }
+
+    /// Replace `file_id`'s aliases (issue #257) with `aliases`, in one transaction. Aliases that
+    /// differ only by case are one alias; the first spelling given is the one kept.
+    pub fn replace_aliases(&self, file_id: &str, aliases: &[String]) -> Result<(), ApiError> {
+        let mut conn = self.get_conn()?;
+        let mut seen = std::collections::HashSet::new();
+        let rows: Vec<(String, String)> = aliases
+            .iter()
+            .map(|a| a.trim())
+            .filter(|a| !a.is_empty())
+            .filter_map(|a| {
+                let lower = a.to_lowercase();
+                seen.insert(lower.clone()).then(|| (a.to_string(), lower))
+            })
+            .collect();
+        conn.transaction::<(), diesel::result::Error, _>(|conn| {
+            diesel::delete(file_aliases::table.filter(file_aliases::file_id.eq(file_id)))
+                .execute(conn)?;
+            for (alias, alias_lower) in &rows {
+                diesel::insert_or_ignore_into(file_aliases::table)
+                    .values(&NewFileAliasRecord {
+                        file_id,
+                        alias: alias.as_str(),
+                        alias_lower: alias_lower.as_str(),
+                    })
+                    .execute(conn)?;
+            }
+            Ok(())
+        })
+        .map_err(|e| {
+            tracing::error!("DB replace_aliases error: {:?}", e);
+            ApiError::internal("Database error")
+        })
+    }
+
+    /// `(alias_lower, file_id)` for every alias of the given files.
+    pub fn aliases_for_files(&self, file_ids: &[String]) -> Result<Vec<(String, String)>, ApiError> {
+        if file_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.get_conn()?;
+        file_aliases::table
+            .filter(file_aliases::file_id.eq_any(file_ids))
+            .select((file_aliases::alias_lower, file_aliases::file_id))
+            .load::<(String, String)>(&mut conn)
+            .map_err(|e| {
+                tracing::error!("DB aliases_for_files error: {:?}", e);
+                ApiError::internal("Database error")
+            })
+    }
+
+    /// `(file_id, alias)` for every alias of the given files, as each was written.
+    pub fn list_aliases_for_files(&self, file_ids: &[String]) -> Result<Vec<(String, String)>, ApiError> {
+        if file_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.get_conn()?;
+        file_aliases::table
+            .filter(file_aliases::file_id.eq_any(file_ids))
+            .order((file_aliases::file_id, file_aliases::alias_lower))
+            .select((file_aliases::file_id, file_aliases::alias))
+            .load::<(String, String)>(&mut conn)
+            .map_err(|e| {
+                tracing::error!("DB list_aliases_for_files error: {:?}", e);
+                ApiError::internal("Database error")
+            })
     }
 
     /// Delete all links where `file_id` is either source or target (called on file deletion).

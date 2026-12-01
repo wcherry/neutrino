@@ -24,6 +24,7 @@
 
 import type { Block, BlockType, TableData, TableStyle } from './blockEditorTypes';
 import { DIVIDER_PATTERN } from './blockEditorConstants';
+import { splitFrontMatter, joinFrontMatter, type FrontMatter } from '@/lib/noteFrontMatterBlock';
 
 /** Width a column gets when the metadata comment carries none. */
 export const DEFAULT_COLUMN_WIDTH = 160;
@@ -347,14 +348,32 @@ export function markdownToBlocks(markdown: string): Block[] {
 
 // ── The stored body ─────────────────────────────────────────────────────────
 
-/** Read a note body into the editor's blocks. */
+/**
+ * Read a stored note into the editor's blocks. Its front matter (issue #257),
+ * if it has any, is not part of the body: it is held beside the blocks and
+ * shown as properties, never as a divider and a paragraph of YAML.
+ */
 export function parseBlocks(content: string): Block[] {
-  const blocks = content.trim() ? markdownToBlocks(content) : [];
-  // The editor always needs somewhere to put the cursor.
-  return blocks.length > 0 ? blocks : [{ id: genId(), type: 'paragraph', content: '' }];
+  return parseNote(content).blocks;
 }
 
-/** Write the editor's blocks out as a note body. */
+/** A stored note, read: its front matter and its blocks. */
+export function parseNote(content: string): { frontMatter: FrontMatter | null; blocks: Block[] } {
+  const { frontMatter, body } = splitFrontMatter(content);
+  const blocks = body.trim() ? markdownToBlocks(body) : [];
+  // The editor always needs somewhere to put the cursor.
+  return {
+    frontMatter,
+    blocks: blocks.length > 0 ? blocks : [{ id: genId(), type: 'paragraph', content: '' }],
+  };
+}
+
+/** Write the editor's blocks out as a note body, with no front matter. */
 export function serializeBlocks(blocks: Block[]): string {
   return blocksToMarkdown(blocks);
+}
+
+/** Write a note out whole: its front matter, untouched unless edited, then its blocks. */
+export function serializeNote(frontMatter: FrontMatter | null, blocks: Block[]): string {
+  return joinFrontMatter(frontMatter, blocksToMarkdown(blocks));
 }

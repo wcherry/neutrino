@@ -56,6 +56,7 @@ vi.mock('@/lib/noteFiles', () => ({
 
 vi.mock('@neutrino/api-links', () => ({
   linksApi: {
+    listAliases: vi.fn(() => Promise.resolve({ aliases: [] })),
     getBacklinks: vi.fn(() => Promise.resolve({ backlinks: [] })),
     updateLinks: vi.fn(() => Promise.resolve({ backlinks: [] })),
   },
@@ -111,12 +112,20 @@ const MockBlockEditor = React.forwardRef(function MockBlockEditor(
   return <div data-testid="block-editor" />;
 });
 
-vi.mock('../../app/(apps)/notes/editor/BlockEditor', () => ({
-  __esModule: true,
-  default: MockBlockEditor,
-  parseBlocks: (s: string) => { try { return JSON.parse(s); } catch { return []; } },
-  serializeBlocks: (b: unknown) => JSON.stringify(b),
-}));
+vi.mock('../../app/(apps)/notes/editor/BlockEditor', () => {
+  const mocked = {
+    __esModule: true,
+    default: MockBlockEditor,
+    parseBlocks: (s: string) => { try { return JSON.parse(s); } catch { return []; } },
+    serializeBlocks: (b: unknown) => JSON.stringify(b),
+  };
+  // The page reads a note's front matter (issue #257) through these; a note here has none.
+  return {
+    ...mocked,
+    parseNote: (s: string) => ({ frontMatter: null, blocks: (mocked.parseBlocks as (s: string) => unknown)(s) }),
+    serializeNote: (_fm: unknown, b: unknown) => (mocked.serializeBlocks as (b: unknown) => unknown)(b),
+  };
+});
 
 vi.mock('../../app/(apps)/notes/editor/blockEditorHelpers', () => ({
   extractWikiLinkTitles: () => [],

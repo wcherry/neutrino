@@ -10,7 +10,7 @@ import styles from './BlockEditor.module.css';
 
 // ── Re-exports for consumers that import from BlockEditor.tsx ─────────────────
 export type { Block, BlockType } from './blockEditorTypes';
-export { parseBlocks, serializeBlocks } from './blockEditorHelpers';
+export { parseBlocks, serializeBlocks, parseNote, serializeNote } from './blockEditorHelpers';
 
 export interface BlockEditorHandle {
   /**

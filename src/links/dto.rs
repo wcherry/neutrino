@@ -12,6 +12,11 @@ pub struct UpdateLinksRequest {
     /// file the caller can't read are silently dropped — that's normal, not
     /// an error.
     pub linked_titles: Option<Vec<String>>,
+    /// This file's own aliases (a note's front-matter `aliases:`, issue #257). When present they
+    /// replace the stored set — an empty list clears it — and a `[[link]]` naming one resolves to
+    /// this file, as one naming its title does. Absent leaves the stored aliases as they are, so a
+    /// client that does not know about aliases never clears them.
+    pub aliases: Option<Vec<String>>,
     /// Not implemented yet — reserved so the request shape doesn't need to
     /// change when a future phase adds resolving links by file ID directly.
     /// Setting this returns 400.
@@ -37,4 +42,18 @@ pub struct FileLinkItem {
 #[serde(rename_all = "camelCase")]
 pub struct BacklinksResponse {
     pub backlinks: Vec<FileLinkItem>,
+}
+
+/// One alias one of the caller's files declares (issue #257).
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileAliasItem {
+    pub file_id: String,
+    pub alias: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AliasesResponse {
+    pub aliases: Vec<FileAliasItem>,
 }

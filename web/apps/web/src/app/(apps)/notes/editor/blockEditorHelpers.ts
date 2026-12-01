@@ -11,6 +11,8 @@ export {
   genId,
   parseBlocks,
   serializeBlocks,
+  parseNote,
+  serializeNote,
   markdownToBlocks,
   blocksToMarkdown,
   blockToMarkdown,

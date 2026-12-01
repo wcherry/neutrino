@@ -91,10 +91,13 @@ function defaultDeps(baseFolderId: string | null): LocalImportDeps {
     applyImportMetadata: (args) => applyImportMetadataImpl(args),
     linkMotionPairs: (registered) => linkMotionPairs(registered),
     indexNote: (userId, note) => {
+      // A Markdown file from Obsidian or the like brings its front matter (issue
+      // #257): indexed for its title, aliases and tags, not as YAML.
       void Promise.all([import('@/lib/searchIndexUpdate'), import('@/lib/noteFiles')])
-        .then(([{ indexOnSave }, { extractNoteText }]) =>
-          indexOnSave(userId, { id: note.id, type: 'note', title: note.title, content: extractNoteText(note.text) }),
-        )
+        .then(async ([{ indexOnSave }, { extractNoteSearchText }]) => {
+          const { text, title } = await extractNoteSearchText(note.text);
+          indexOnSave(userId, { id: note.id, type: 'note', title: title ?? note.title, content: text });
+        })
         .catch((err) => logFail(SCOPE, `could not index ${note.title}`, err));
     },
     canEncrypt: (userId) => canEncryptFor(userId),

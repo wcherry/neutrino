@@ -17,3 +17,11 @@ pub struct NewFileLinkRecord<'a> {
     pub source_file_id: &'a str,
     pub target_file_id: &'a str,
 }
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = crate::schema::file_aliases)]
+pub struct NewFileAliasRecord<'a> {
+    pub file_id: &'a str,
+    pub alias: &'a str,
+    pub alias_lower: &'a str,
+}

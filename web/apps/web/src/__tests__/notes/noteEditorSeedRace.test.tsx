@@ -81,6 +81,7 @@ vi.mock('@/lib/noteFiles', () => ({
 
 vi.mock('@neutrino/api-links', () => ({
   linksApi: {
+    listAliases: vi.fn(() => Promise.resolve({ aliases: [] })),
     getBacklinks: vi.fn(() => Promise.resolve({ backlinks: [] })),
     updateLinks: vi.fn(() => Promise.resolve({ backlinks: [] })),
   },
@@ -127,19 +128,27 @@ function seededBlocks(): unknown[] {
   return latest?.blocks ?? [];
 }
 
-vi.mock('../../app/(apps)/notes/editor/BlockEditor', () => ({
-  __esModule: true,
-  default: React.forwardRef(function MockBlockEditor(
-    props: Record<string, unknown>,
-    ref: React.Ref<{ selectAll: () => void }>,
-  ) {
-    blockEditorProps.push(props);
-    React.useImperativeHandle(ref, () => ({ selectAll: vi.fn() }));
-    return <div data-testid="block-editor" />;
-  }),
-  parseBlocks: (raw: string) => [{ id: 'b1', type: 'paragraph', content: raw }],
-  serializeBlocks: (blocks: Array<{ content: string }>) => JSON.stringify(blocks),
-}));
+vi.mock('../../app/(apps)/notes/editor/BlockEditor', () => {
+  const mocked = {
+    __esModule: true,
+    default: React.forwardRef(function MockBlockEditor(
+      props: Record<string, unknown>,
+      ref: React.Ref<{ selectAll: () => void }>,
+    ) {
+      blockEditorProps.push(props);
+      React.useImperativeHandle(ref, () => ({ selectAll: vi.fn() }));
+      return <div data-testid="block-editor" />;
+    }),
+    parseBlocks: (raw: string) => [{ id: 'b1', type: 'paragraph', content: raw }],
+    serializeBlocks: (blocks: Array<{ content: string }>) => JSON.stringify(blocks),
+  };
+  // The page reads a note's front matter (issue #257) through these; a note here has none.
+  return {
+    ...mocked,
+    parseNote: (s: string) => ({ frontMatter: null, blocks: (mocked.parseBlocks as (s: string) => unknown)(s) }),
+    serializeNote: (_fm: unknown, b: unknown) => (mocked.serializeBlocks as (b: unknown) => unknown)(b),
+  };
+});
 
 vi.mock('../../app/(apps)/notes/editor/MenuBar', () => ({ HamburgerMenu: () => null }));
 vi.mock('../../app/(apps)/notes/editor/page.module.css', () => ({

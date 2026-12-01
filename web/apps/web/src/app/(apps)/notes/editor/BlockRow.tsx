@@ -571,7 +571,8 @@ export default function BlockRow({
               <ul className={styles.autocomplete} role="listbox">
                 {filteredNotes.slice(0, 8).map((n, i) => (
                   <li
-                    key={n.id}
+                    // A note is listed once by title and once per alias (issue #257).
+                    key={`${n.id}:${n.title}`}
                     role="option"
                     aria-selected={i === acIndex}
                     className={i === acIndex ? styles.acItemActive : styles.acItem}
