@@ -18,8 +18,8 @@ services:
       - jwt_secret
       - worker_secret
     environment:
-      JWT_SECRET: /run/secrets/jwt_secret
-      WORKER_SECRET: /run/secrets/worker_secret
+      JWT_SECRET_PATH: /run/secrets/jwt_secret
+      WORKER_SECRET_PATH: /run/secrets/worker_secret
       JWT_ACCESS_EXPIRY_SECS: 900
       JWT_REFRESH_EXPIRY_SECS: 604800
       LOG_LEVEL: debug
