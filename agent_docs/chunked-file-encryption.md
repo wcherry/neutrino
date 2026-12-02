@@ -608,7 +608,7 @@ off. Enable for internal accounts, then broadly.
     — Windows switching from v0 to NEB1 as it does. Drive iOS exports pictures to disk and encrypts
     them from there, as it already did videos.
   - **Still open:** the editor apps and Android Calendar attachments save v0 (§9; done in #350,
-    below); the Photos extension's 32 MB limit; the Mac's sync *downloads* still decrypt in memory, whatever the
+    below); the Photos extension's 32 MB limit (lifted in #351, below); the Mac's sync *downloads* still decrypt in memory, whatever the
     shape; Windows downloads stream, but a v0 body is still decrypted whole (a single message can
     only be authenticated whole).
 
@@ -619,6 +619,14 @@ restores, Docs pictures), Calendar attachments on iOS and Android, and Atlas pag
 and Atlas writers were not in §9's list; the audit for #350 found them. No reader changes: every
 reader of these bodies already went through the shared reader. After this, only the deliberate v0
 writers remain: encrypted metadata, the search-index snapshots and the device-local stores.
+
+**Photos extension cap (#351, 2026-12-01).** Branch `feature/photo-extension-large-assets` in
+`neutrino_drive_ios_mobile` and this repo (spec only). The Drive iOS Photos background-upload
+extension left assets over 32 MB to the app because encryption used to be in memory. Round 3 had
+already made its exports files and its bodies NEB1 encrypted from them a chunk at a time, so only
+the cap remained; it is now the app's (`PhotoSyncRules.maxAssetBytes`, 10 GiB). An entry still
+being prepared when iOS ends the run is released rather than left claimed for the handoff lease.
+The Drive share extension's 25 MB cap is separate: it still reads each item into memory.
 
 **Phase 4 — default on.** Flip the default once telemetry shows no v1-decrypt failures. Keep the
 flag for one release cycle as a kill switch.
