@@ -404,8 +404,8 @@ export default function ImportPage() {
         </button>
         <h1 className={styles.heading}>Import</h1>
         <p className={styles.subheading}>
-          Bring your data across from Google Takeout. The archive is read here in your browser and
-          never uploaded.
+          Bring your data across from Google Takeout, another cloud drive or this computer. Everything
+          is read here in your browser and encrypted before it uploads.
         </p>
       </div>
 
@@ -466,6 +466,16 @@ export default function ImportPage() {
                 all and they are read as the one export they are.
               </p>
             </div>
+          </section>
+        )}
+
+        {/* ── Other clouds and this computer (#145) ────────────────────────── */}
+        {!localRun && stage === 'pick' && !reading && (
+          <section className={styles.section} aria-labelledby="import-elsewhere">
+            <h2 id="import-elsewhere" className={styles.helpHeading}>
+              From another cloud or this computer
+            </h2>
+            <LocalImport showTakeout={false} />
           </section>
         )}
 

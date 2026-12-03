@@ -14,6 +14,7 @@
 
 import { test, expect } from '../../fixtures/base';
 import { setUpEncryption } from '../../fixtures/e2ee';
+import { storedZip } from '../../fixtures/zip';
 import type { APIRequestContext, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -201,6 +202,57 @@ test.describe('Drive — import folders from the computer', () => {
     // Every file lands once — no duplicate folders from concurrent uploads.
     expect(root.folders.filter((f) => f.name === 'Holiday')).toHaveLength(1);
     expect(inHoliday.folders.filter((f) => f.name === 'misc')).toHaveLength(1);
+  });
+
+  // #145: another cloud's folder download, a .zip, comes across as the folder it holds.
+  test('imports another cloud’s .zip download as its folders', async ({ page, request }) => {
+    await registerAndLogin(request, page);
+    const token = await getAuthToken(page);
+
+    // The shape Dropbox, Box and Nextcloud give a folder download: the folder at the top.
+    const zipPath = path.join(fixture.root, 'Projects.zip');
+    fs.writeFileSync(
+      zipPath,
+      storedZip({
+        'Projects/brief.docx': fs.readFileSync(SAMPLE_DOCX),
+        'Projects/2021/notes.md': '# Notes\n',
+        'Projects/2021/data.csv': 'a,b\n1,2\n',
+        '__MACOSX/Projects/._brief.docx': 'junk',
+      }),
+    );
+
+    await page.goto('/drive');
+    await page.getByRole('button', { name: 'Create new item' }).click();
+    await page.getByRole('menuitem', { name: 'Import folders' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import folders' });
+    await expect(dialog).toBeVisible({ timeout: 5_000 });
+
+    await expect(dialog.getByText('From another cloud')).toBeVisible();
+    await dialog.getByTestId('cloud-export-provider').selectOption('dropbox');
+    await expect(dialog.getByRole('list', { name: 'Getting your files out of Dropbox' })).toBeVisible();
+    await dialog.getByTestId('cloud-export-input').setInputFiles(zipPath);
+
+    // The macOS metadata is left out: three files, not four.
+    await dialog.getByRole('button', { name: 'Import 3 files' }).click();
+    await expect(page.getByText(/Import finished/).first()).toBeVisible({ timeout: 60_000 });
+
+    const me = await getJson<{ id: string }>(request, token, '/api/v1/auth/me');
+    const root = await folderContents(request, token, me.id);
+    const projects = root.folders.find((f) => f.name === 'Projects');
+    expect(projects, 'a Projects folder must be created in My Drive').toBeTruthy();
+    expect(root.folders.filter((f) => f.name === '__MACOSX')).toHaveLength(0);
+
+    const inProjects = await folderContents(request, token, projects!.id);
+    const brief = inProjects.files.find((f) => f.name === 'brief.docx');
+    expect(brief, 'brief.docx must be inside Projects').toBeTruthy();
+    expect(brief!.mimeType).toBe(DOCX_MIME);
+
+    const year = inProjects.folders.find((f) => f.name === '2021');
+    expect(year, 'the 2021 subfolder must be recreated').toBeTruthy();
+    const inYear = await folderContents(request, token, year!.id);
+    const byName = new Map(inYear.files.map((f) => [f.name, f]));
+    expect(byName.get('notes.md')?.mimeType).toBe('text/markdown');
+    expect(byName.has('data.csv')).toBe(true);
   });
 
   test("the account menu's Import item opens /import", async ({ page, request }) => {

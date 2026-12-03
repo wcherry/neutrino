@@ -37,6 +37,7 @@ import {
 import { describeError, logFail, logStep } from '@/lib/takeout/log';
 import type { ImportItem, ImportProgress, ImportSummary } from '@/lib/takeout/types';
 import type { ImportProduct, PlannedFile } from './destinations';
+import { blobOf } from './archiveEntry';
 import { runPool } from './pool';
 
 export const LOCAL_IMPORT_CONCURRENCY = 3;
@@ -193,7 +194,7 @@ export async function runLocalImportStep({
         const folderId = await deps.folderResolver.folderFor(directoriesOf(path));
 
         step = 'uploading it';
-        const upload = new File([source.file], name, {
+        const upload = new File([await blobOf(source.file)], name, {
           type: planned.mimeType,
           lastModified: source.file.lastModified,
         });
