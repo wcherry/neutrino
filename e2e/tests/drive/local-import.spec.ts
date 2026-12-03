@@ -227,7 +227,7 @@ test.describe('Drive — import folders from the computer', () => {
     const dialog = page.getByRole('dialog', { name: 'Import folders' });
     await expect(dialog).toBeVisible({ timeout: 5_000 });
 
-    await expect(dialog.getByText('From another cloud')).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'From another cloud' })).toBeVisible();
     await dialog.getByTestId('cloud-export-provider').selectOption('dropbox');
     await expect(dialog.getByRole('list', { name: 'Getting your files out of Dropbox' })).toBeVisible();
     await dialog.getByTestId('cloud-export-input').setInputFiles(zipPath);
