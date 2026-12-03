@@ -57,6 +57,46 @@
   color: var(--color-text-secondary);
 }
 
+/* Another cloud's download: below the two side-by-side sources, full width. */
+.cardWide {
+  grid-column: 1 / -1;
+}
+
+.providerField {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.providerSelect {
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: calc(6px * var(--radius-scale));
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.providerSteps {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.providerSteps li + li {
+  margin-top: var(--space-1);
+}
+
+.providerNote {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
 .dropArea {
   display: flex;
   flex-direction: column;

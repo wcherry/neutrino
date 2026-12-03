@@ -270,3 +270,65 @@ describe('LocalImport — the Takeout card', () => {
     expect(screen.getByText('From this computer')).toBeTruthy();
   });
 });
+
+describe('LocalImport — from another cloud (#145)', () => {
+  async function zipOf(name: string, files: Record<string, string>): Promise<File> {
+    const JSZip = (await import('jszip')).default;
+    const zip = new JSZip();
+    for (const [path, content] of Object.entries(files)) zip.file(path, content);
+    return new File([await zip.generateAsync({ type: 'blob' })], name, { type: 'application/zip' });
+  }
+
+  function chooseZip(files: File[]) {
+    const input = screen.getByTestId('cloud-export-input') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    act(() => {
+      fireEvent.change(input);
+    });
+  }
+
+  it('shows how to get the download out of the chosen drive', () => {
+    renderPanel();
+    expect(screen.getByText('From another cloud')).toBeTruthy();
+    const steps = () => screen.getByRole('list', { name: /Getting your files out of/ });
+    expect(steps().getAttribute('aria-label')).toBe('Getting your files out of Nextcloud');
+
+    fireEvent.change(screen.getByTestId('cloud-export-provider'), { target: { value: 'icloud' } });
+    expect(steps().getAttribute('aria-label')).toBe('Getting your files out of iCloud Drive');
+    expect(steps().textContent).toContain('privacy.apple.com');
+    expect(screen.getByText(/Pages, Numbers and Keynote/)).toBeTruthy();
+  });
+
+  it('is offered even where the Google card is not', () => {
+    renderPanel({ showTakeout: false });
+    expect(screen.getByText('From another cloud')).toBeTruthy();
+  });
+
+  it('opens a chosen .zip and lists its folder for import', async () => {
+    renderPanel();
+    chooseZip([await zipOf('Work.zip', { 'Work/plan.docx': 'd', 'Work/beach.png': 'p', 'Work/sub/readme.txt': 't' })]);
+
+    await waitFor(() => expect(importButton().textContent).toBe('Import 3 files'));
+    expect(screen.getByText(/“Work”/)).toBeTruthy();
+  });
+
+  it('says so when the chosen file is not a zip', async () => {
+    renderPanel();
+    chooseZip([new File(['hello'], 'broken.zip')]);
+    expect(await screen.findByText('“broken.zip” is not a readable .zip file.')).toBeTruthy();
+  });
+
+  it('hands the run the zip reader to close when it is over', async () => {
+    renderPanel();
+    chooseZip([await zipOf('Box.zip', { 'Box/a.pdf': 'a' })]);
+    await waitFor(() => expect(importButton().textContent).toBe('Import 1 file'));
+
+    await act(async () => {
+      fireEvent.click(importButton());
+    });
+    await waitFor(() => expect(screen.getByTestId('probe').textContent).toBe('running:local'));
+    const { planned } = buildLocalImportSteps.mock.calls[0][0] as { planned: { source: { path: string } }[] };
+    expect(planned.map((p) => p.source.path)).toEqual(['Box/a.pdf']);
+  });
+});
+
