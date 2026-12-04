@@ -524,7 +524,7 @@ Updated 2026-12-01, after the editor writers (#350). Every body reader below goe
 | `neutrino_shared_ios` | `Sources/NeutrinoCrypto/DriveFileCrypto.swift`, `ChunkedStreamDecryptor.swift` — every iOS app and the Mac Drive client | v0, NEB1, Photos-chunked: in memory, file to file, and incrementally as a download arrives | NEB1: in memory, from a file, chunk by chunk to a closure |
 | `neutrino_drive_ios_mobile` | `Services/E2EEUploader.swift`; `DownloadService.swift`, `E2EEDownloader.swift` (Files app), `EncryptedMediaStream.swift` + `ProgressiveDecryptBuffer.swift` (streaming playback) | every shape, through `DriveFileCrypto`; streaming playback is progressive for chunked bodies (§7) | NEB1 from disk — videos and, since round 3, pictures |
 | `neutrino_photos_ios_mobile` | `Services/MediaContentService.swift`, `MediaCrypto.swift` | every shape, through `DriveFileCrypto` | NEB1 for every body, in memory and from disk (round 3) |
-| `neutrino_drive_mac_desktop` | `NeutrinoDriveCore/Services/SyncEngine.swift`, `DriveAPIService.swift` | every shape, through `DriveFileCrypto` | NEB1, encrypted from the file into a request body file and streamed (round 3) |
+| `neutrino_drive_mac_desktop` | `NeutrinoDriveCore/Services/SyncEngine.swift`, `DriveAPIService.swift` | every shape, through `DriveFileCrypto`; sync downloads stream to disk and decrypt file to file (#353) | NEB1, encrypted from the file into a request body file and streamed (round 3) |
 | `neutrino_drive_windows_desktop` | `crates/neutrino-core/src/crypto.rs`, `api.rs` (`EncryptedBody`) | every shape, downloads streamed file to file | NEB1, encrypted from the file into a body file and streamed (round 3; v0 before) |
 | `neutrino_shared_android` | `neutrino-core/.../core/crypto/FileCrypto.kt`, `SecretStream.kt` | every shape, in memory and streamed | NEB1 (`SecretStream.encryptNeb1`) and v0 (`FileCrypto.encryptFile`) |
 | `neutrino_drive_android_mobile`, `neutrino_photos_android_mobile` | uploaders | every shape, through `FileCrypto` | NEB1, a chunk at a time |
@@ -609,7 +609,7 @@ off. Enable for internal accounts, then broadly.
     them from there, as it already did videos.
   - **Still open:** the editor apps and Android Calendar attachments save v0 (§9; done in #350,
     below); the Photos extension's 32 MB limit; the Mac's sync *downloads* still decrypt in memory, whatever the
-    shape; Windows downloads stream, but a v0 body is still decrypted whole (a single message can
+    shape (done in #353, below); Windows downloads stream, but a v0 body is still decrypted whole (a single message can
     only be authenticated whole).
 
 **Editor writers (#350, 2026-12-01).** Branch `feature/neb1-editor-writes` in each repo. Every
@@ -619,6 +619,13 @@ restores, Docs pictures), Calendar attachments on iOS and Android, and Atlas pag
 and Atlas writers were not in §9's list; the audit for #350 found them. No reader changes: every
 reader of these bodies already went through the shared reader. After this, only the deliberate v0
 writers remain: encrypted metadata, the search-index snapshots and the device-local stores.
+
+**Mac sync downloads (#353, 2026-12-01).** Branch `feature/mac-streaming-downloads` in
+`neutrino_drive_mac_desktop` and this repo (spec only). `DriveAPIService.download` writes the body
+to a temporary file as it arrives, and `SyncEngine.materialize` decrypts it file to file through
+`DriveFileCrypto.decrypt(from:to:dek:)`, staging the plaintext beside the destination and swapping
+it in; the checksum is read back from disk. NEB1 and Photos-chunked bodies cost about one chunk of
+memory; a v0 body is still opened whole, as on Windows.
 
 **Phase 4 — default on.** Flip the default once telemetry shows no v1-decrypt failures. Keep the
 flag for one release cycle as a kill switch.
