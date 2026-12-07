@@ -55,4 +55,11 @@ export type {
   SetPublicKeyRequest,
   AppPassword,
   CreatedAppPassword,
+  AccessToken,
+  AccessTokenActivity,
+  AccessTokenEvent,
+  AccessTokenPermission,
+  AccessTokenScope,
+  CreateAccessTokenRequest,
+  CreatedAccessToken,
 } from './types';

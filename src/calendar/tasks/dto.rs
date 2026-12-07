@@ -57,6 +57,10 @@ pub struct ListTaskListsResponse {
 #[serde(rename_all = "camelCase")]
 pub struct CreateTaskRequest {
     pub title: String,
+    /// The list to put the task in. Absent, the task is in no list. An access token whose scope
+    /// isn't every list must name one it can write to.
+    #[serde(default)]
+    pub list_id: Option<String>,
     pub notes: Option<String>,
     pub due_date: Option<String>, // ISO 8601 UTC
     pub position: Option<i32>,

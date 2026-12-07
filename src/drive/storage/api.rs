@@ -1,3 +1,5 @@
+use crate::auth::access_tokens::{Permission, Principal};
+use crate::drive::token_scope;
 use crate::drive::filesystem::dto::DriveFileType;
 use crate::drive::filesystem::repository::FilesystemRepository;
 use crate::drive::permissions::service::PermissionsService;
@@ -16,7 +18,7 @@ use crate::drive::storage::{
 };
 use crate::drive::tags::service::TagsService;
 use crate::shared::{
-    apply_list_query, ApiError, AuthenticatedUser, ContentVersionCheck, ContentVersionQuery,
+    apply_list_query, ApiError, DbPool, AuthenticatedUser, ContentVersionCheck, ContentVersionQuery,
     ListQuery, ListQueryParams, OrderDirection,
 };
 use actix_files::NamedFile;
@@ -135,18 +137,26 @@ async fn stream_field_to_file(
         (status = 413, description = "File too large, or storage quota exceeded"),
         (status = 429, description = "Daily upload limit exceeded"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "storage"
 )]
 #[post("/files/upload")]
 pub async fn upload_file(
     state: web::Data<StorageApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     payload: Multipart,
 ) -> Result<web::Json<FileMetadataResponse>, ApiError> {
-    receive_upload(&state, &user, payload, |_| Ok(()))
-        .await
-        .map(web::Json)
+    principal.require(Permission::DriveWrite)?;
+    let owner = principal.acting_user();
+    // A token uploads only into its folders, checked before a byte of the file is read. Its
+    // `encrypted_file_key` field is the DEK sealed to the owner, whose Drive the file is in.
+    let uploaded = receive_upload(&state, &owner, payload, |folder| {
+        token_scope::ensure_destination(&pool, &principal, Permission::DriveWrite, folder)
+    })
+    .await?;
+    principal.record("file", &uploaded.id);
+    Ok(web::Json(uploaded))
 }
 
 /// The multipart upload itself, stored in `user`'s Drive and charged to `user`'s quota.
@@ -481,16 +491,19 @@ pub async fn set_import_metadata(
         (status = 403, description = "Access denied"),
         (status = 404, description = "File not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:list"])),
     tag = "storage"
 )]
 #[get("/files/{id}/info")]
 pub async fn get_file_info(
     state: web::Data<StorageApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
 ) -> Result<web::Json<DocFileMetadataResponse>, ApiError> {
     let file_id = path.into_inner();
+    token_scope::ensure(&pool, &principal, Permission::DriveList, "file", &file_id)?;
+    let user = principal.acting_user();
     let file = state
         .storage_service
         .find_file_any_user(&file_id)?
@@ -600,19 +613,21 @@ fn parse_file_type(raw: Option<&String>) -> Result<Option<DriveFileType>, ApiErr
         (status = 200, description = "File metadata", body = FileMetadataResponse),
         (status = 404, description = "File not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:list"])),
     tag = "storage"
 )]
 #[get("/files/{id}/metadata")]
 pub async fn get_file_metadata(
     state: web::Data<StorageApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
 ) -> Result<web::Json<FileMetadataResponse>, ApiError> {
     let file_id = path.into_inner();
+    token_scope::ensure(&pool, &principal, Permission::DriveList, "file", &file_id)?;
     let metadata = state
         .storage_service
-        .get_file_metadata(&user.user_id, &file_id)?;
+        .get_file_metadata(principal.user_id(), &file_id)?;
     Ok(web::Json(metadata))
 }
 
@@ -629,21 +644,22 @@ pub async fn get_file_metadata(
         (status = 200, description = "File content (supports Range requests for resume)"),
         (status = 404, description = "File not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:read"])),
     tag = "storage"
 )]
 #[get("/files/{id}")]
 pub async fn download_file(
     state: web::Data<StorageApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     req: HttpRequest,
 ) -> Result<HttpResponse, ApiError> {
     let file_id = path.into_inner();
-
+    token_scope::ensure(&pool, &principal, Permission::DriveRead, "file", &file_id)?;
     state
         .permissions_service
-        .get_effective_role(&user.user_id, "file", &file_id)?
+        .get_effective_role(principal.user_id(), "file", &file_id)?
         .ok_or_else(|| ApiError::new(403, "FORBIDDEN", "Access denied"))?;
 
     let (file_path, mime_type, file_name) =
@@ -996,18 +1012,21 @@ pub async fn get_quota(
         (status = 404, description = "File not found"),
         (status = 409, description = "File changed on the server since expectedContentVersion"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "storage"
 )]
 #[put("/files/{id}/autosave")]
 pub async fn autosave_file(
     state: web::Data<StorageApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     version_check: web::Query<ContentVersionQuery>,
     mut payload: Multipart,
 ) -> Result<web::Json<FileMetadataResponse>, ApiError> {
     let file_id = path.into_inner();
+    token_scope::ensure(&pool, &principal, Permission::DriveWrite, "file", &file_id)?;
+    let user = principal.acting_user();
 
     let role = state
         .permissions_service
@@ -1653,6 +1672,7 @@ mod autosave_route_tests {
         state: web::Data<StorageApiState>,
         tokens: Arc<TokenService>,
         repo: StorageRepository,
+        pool: DbPool,
         base: std::path::PathBuf,
     }
 
@@ -1688,7 +1708,7 @@ mod autosave_route_tests {
             filesystem_repo: Arc::new(FilesystemRepository::new(pool.clone())),
             max_upload_bytes: 10 * 1024 * 1024,
         });
-        Fixture { state, tokens, repo: StorageRepository::new(pool), base }
+        Fixture { state, tokens, repo: StorageRepository::new(pool.clone()), pool, base }
     }
 
     async fn upload_heic(f: &Fixture) -> FileMetadataResponse {
@@ -1732,6 +1752,7 @@ mod autosave_route_tests {
             App::new()
                 .app_data(f.state.clone())
                 .app_data(web::Data::new(f.tokens.clone()))
+                .app_data(web::Data::new(f.pool.clone()))
                 .configure(configure),
         )
         .await;

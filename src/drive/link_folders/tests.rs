@@ -759,3 +759,288 @@ async fn a_view_only_guest_cannot_write() {
     );
     assert_eq!(f.links.upload_scope(&guest).unwrap_err().status, 403);
 }
+
+// ── Agent keys of personal access tokens (#361) ─────────────────────────────
+
+/// A token for `owner` with `drive:read` and `drive:write` on `folder`, and an agent key.
+/// Returns `(token id, key subject)`.
+fn agent(f: &Fixture, folder: &str) -> (String, String) {
+    use crate::auth::access_tokens::{dto::CreateAccessTokenRequest, service::AccessTokensService};
+    let scopes = serde_json::from_str(&format!(
+        r#"[{{"permission":"drive:read","resources":["{folder}"]}},{{"permission":"drive:write","resources":["{folder}"]}}]"#
+    ))
+    .unwrap();
+    let owner = crate::shared::AuthenticatedUser {
+        user_id: "owner".into(),
+        email: "owner@example.com".into(),
+        token: String::new(),
+        is_admin: false,
+    };
+    let created = AccessTokensService::new(f.pool.clone(), 600)
+        .create(
+            &owner,
+            CreateAccessTokenRequest {
+                name: "Agent".into(),
+                scopes,
+                expires_in_days: Some(90),
+                agent_public_key: Some(AGENT_PUBLIC_KEY.into()),
+            },
+        )
+        .expect("token");
+    (created.access_token.id.clone(), created.access_token.key_subject)
+}
+
+/// 32 bytes of 0x01, base64url: an agent key distinct from the link's.
+const AGENT_PUBLIC_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+
+#[test]
+fn key_recipients_name_an_agent_whose_folder_covers_the_one_written_to() {
+    let f = Fixture::new();
+    let (_, subject) = agent(&f, "shared");
+
+    let for_owner = f.sharing.key_recipients("owner", "sub").unwrap().recipients;
+    assert_eq!(for_owner.len(), 1);
+    assert_eq!(for_owner[0].kind, "agent");
+    assert_eq!(for_owner[0].recipient_id, subject);
+    assert_eq!(for_owner[0].public_key, AGENT_PUBLIC_KEY);
+    assert_eq!(for_owner[0].folder_id.as_deref(), Some("shared"));
+    assert!(f.sharing.key_recipients("owner", "outside").unwrap().recipients.is_empty());
+
+    // The agent itself, writing as the owner: the owner is listed, the agent is not.
+    let for_agent = f.sharing.key_recipients_for("owner", "sub", &subject).unwrap().recipients;
+    assert_eq!(for_agent.len(), 1);
+    assert_eq!(for_agent[0].kind, "owner");
+    assert_eq!(for_agent[0].recipient_id, "owner");
+    assert_eq!(for_agent[0].key_version, 2);
+}
+
+#[test]
+fn an_agent_key_can_be_sent_keys_only_inside_its_folders() {
+    let f = Fixture::new();
+    let (id, subject) = agent(&f, "shared");
+    assert_eq!(f.permissions.get_effective_role(&subject, "file", "deep.txt").unwrap().as_deref(), Some("viewer"));
+    assert_eq!(f.permissions.get_effective_role(&subject, "file", "secret.txt").unwrap(), None);
+
+    f.encryption
+        .share_file_key("owner", "deep.txt", &subject, "sealed-to-agent", 1)
+        .expect("owner seals to the agent");
+    assert_eq!(
+        f.encryption
+            .share_file_key("owner", "secret.txt", &subject, "sealed-to-agent", 1)
+            .unwrap_err()
+            .code,
+        "RECIPIENT_NO_ACCESS"
+    );
+    let theirs = f.encryption.get_file_key_for("owner", "deep.txt", &subject).unwrap().unwrap();
+    assert_eq!(theirs.encrypted_file_key, "sealed-to-agent");
+
+    // Revoked: no role, and its keys are gone.
+    let owner = crate::shared::AuthenticatedUser {
+        user_id: "owner".into(),
+        email: "owner@example.com".into(),
+        token: String::new(),
+        is_admin: false,
+    };
+    crate::auth::access_tokens::service::AccessTokensService::new(f.pool.clone(), 600)
+        .revoke(&owner, &id)
+        .unwrap();
+    assert_eq!(f.permissions.get_effective_role(&subject, "file", "deep.txt").unwrap(), None);
+    assert!(!f.key_subjects("deep.txt").contains(&subject));
+    assert!(f.sharing.key_recipients("owner", "sub").unwrap().recipients.is_empty());
+}
+
+#[test]
+fn unkeyed_files_for_an_agent_are_the_encrypted_ones_under_its_folders() {
+    let f = Fixture::new();
+    let (_, subject) = agent(&f, "shared");
+    let folders = crate::drive::token_scope::subtree(&f.pool, &["shared".to_string()]).unwrap();
+    let repo = SharingRepository::new(f.pool.clone());
+    let mut ids = repo.unkeyed_files(&folders, &subject, 100).unwrap();
+    ids.sort();
+    assert_eq!(ids, vec!["deep.txt", "top.txt"]);
+    f.add_key("top.txt", &subject);
+    assert_eq!(repo.unkeyed_files(&folders, &subject, 100).unwrap(), vec!["deep.txt"]);
+}
+
+/// The Drive routes over HTTP with a personal access token: listing, keys, moves and uploads all
+/// stay inside the token's folder.
+#[actix_web::test]
+async fn a_drive_token_works_inside_its_folder_only() {
+    use crate::auth::access_tokens::service::AccessTokensService;
+    use crate::drive::encryption::api::EncryptionApiState;
+    use crate::drive::filesystem::api::FilesystemApiState;
+    use crate::drive::storage::api::StorageApiState;
+    use crate::drive::storage::{repository::StorageRepository, service::StorageService};
+    use crate::drive::tags::{repository::TagsRepository, service::TagsService};
+    use actix_web::{test, web, App};
+    use serde_json::{json, Value};
+
+    let f = Fixture::new();
+    let owner = crate::shared::AuthenticatedUser {
+        user_id: "owner".into(),
+        email: "owner@example.com".into(),
+        token: String::new(),
+        is_admin: false,
+    };
+    let access_tokens = Arc::new(AccessTokensService::new(f.pool.clone(), 600));
+    let create = |scopes: &str| {
+        access_tokens
+            .create(
+                &owner,
+                crate::auth::access_tokens::dto::CreateAccessTokenRequest {
+                    name: "Agent".into(),
+                    scopes: serde_json::from_str(scopes).unwrap(),
+                    expires_in_days: Some(90),
+                    agent_public_key: Some(AGENT_PUBLIC_KEY.into()),
+                },
+            )
+            .unwrap()
+    };
+    let rw = create(r#"[{"permission":"drive:read","resources":["shared"]},{"permission":"drive:write","resources":["shared"]}]"#);
+    let list_only = create(r#"[{"permission":"drive:list","resources":["shared"]}]"#);
+
+    let dir = std::env::temp_dir().join(format!("neutrino-pat-{}", uuid::Uuid::new_v4()));
+    let store = Arc::new(LocalFileStore::new(dir).expect("store"));
+    let filesystem_repo = Arc::new(FilesystemRepository::new(f.pool.clone()));
+    let permissions_repo = Arc::new(PermissionsRepository::new(f.pool.clone()));
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(f.pool.clone()))
+            .app_data(web::Data::new(f.tokens.clone()))
+            .app_data(web::Data::new(access_tokens.clone()))
+            .app_data(web::Data::new(FilesystemApiState {
+                filesystem_service: Arc::new(FilesystemService::new(
+                    filesystem_repo.clone(),
+                    store.clone(),
+                    f.permissions.clone(),
+                )),
+                filesystem_repo: filesystem_repo.clone(),
+                permissions_repo,
+            }))
+            .app_data(web::Data::new(StorageApiState {
+                storage_service: Arc::new(StorageService::new(
+                    Arc::new(StorageRepository::new(f.pool.clone())),
+                    store,
+                    f.permissions.clone(),
+                )),
+                permissions_service: f.permissions.clone(),
+                tags_service: Arc::new(TagsService::new(
+                    Arc::new(TagsRepository::new(f.pool.clone())),
+                    f.permissions.clone(),
+                )),
+                filesystem_repo,
+                max_upload_bytes: 1 << 20,
+            }))
+            .app_data(web::Data::new(EncryptionApiState {
+                encryption_service: Arc::new(EncryptionService::new(
+                    Arc::new(EncryptionRepository::new(f.pool.clone())),
+                    f.permissions.clone(),
+                )),
+            }))
+            .service(
+                web::scope("/api/v1")
+                    .wrap(actix_web::middleware::from_fn(
+                        crate::auth::access_tokens::audit::record_token_requests,
+                    ))
+                    .service(
+                        web::scope("/drive")
+                            .configure(crate::drive::storage::api::configure)
+                            .configure(crate::drive::filesystem::api::configure)
+                            .configure(crate::drive::encryption::api::configure),
+                    ),
+            ),
+    )
+    .await;
+
+    macro_rules! call {
+        ($method:expr, $uri:expr, $token:expr, $body:expr) => {{
+            let mut req = test::TestRequest::default()
+                .method($method.parse().unwrap())
+                .uri(&$uri)
+                .insert_header(("Authorization", format!("Bearer {}", $token)));
+            let body: Option<Value> = $body;
+            if let Some(body) = body {
+                req = req.set_json(body);
+            }
+            let resp = test::call_service(&app, req.to_request()).await;
+            let status = resp.status().as_u16();
+            let bytes = test::read_body(resp).await;
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }};
+    }
+    let t = &rw.token;
+
+    let (s, listing) = call!("GET", "/api/v1/drive/folders/shared", t, None);
+    assert_eq!(s, 200);
+    let text = listing.to_string();
+    assert!(text.contains("top.txt") && text.contains("\"sub\""));
+    let (s, _) = call!("GET", "/api/v1/drive/folders/sub", t, None);
+    assert_eq!(s, 200, "the subtree is in reach");
+    let (s, _) = call!("GET", "/api/v1/drive/folders/outside", t, None);
+    assert_eq!(s, 404);
+    let (s, _) = call!("GET", "/api/v1/drive/folders/owner", t, None);
+    assert_eq!(s, 404, "the Drive root is not in reach");
+    let (s, _) = call!("GET", "/api/v1/drive/files/secret.txt/info", t, None);
+    assert_eq!(s, 404);
+    let (s, _) = call!("GET", "/api/v1/drive/files/deep.txt/info", t, None);
+    assert_eq!(s, 200);
+
+    // Its own key, once the owner has sealed one to it; never the owner's.
+    let (s, _) = call!("GET", "/api/v1/drive/files/top.txt/key", t, None);
+    assert_eq!(s, 404);
+    f.add_key("top.txt", &rw.access_token.key_subject);
+    let (s, key) = call!("GET", "/api/v1/drive/files/top.txt/key", t, None);
+    assert_eq!(s, 200);
+    assert_eq!(key["userId"], rw.access_token.key_subject.as_str());
+    // A key it files is filed as its own.
+    let (s, _) = call!("PUT", "/api/v1/drive/files/deep.txt/key", t, Some(json!({"encryptedFileKey": "mine", "keyVersion": 1})));
+    assert_eq!(s, 200);
+    assert!(f.key_subjects("deep.txt").contains(&rw.access_token.key_subject));
+    assert_eq!(f.key_subjects("deep.txt").iter().filter(|k| *k == "owner").count(), 1);
+
+    let (s, _) = call!("PATCH", "/api/v1/drive/folders/shared", t, Some(json!({"name": "renamed"})));
+    assert_eq!(s, 403, "the scoped folder itself can't be renamed");
+    let (s, _) = call!("PATCH", "/api/v1/drive/folders/sub", t, Some(json!({"name": "renamed"})));
+    assert_eq!(s, 200);
+    let (s, _) = call!("PATCH", "/api/v1/drive/files/top.txt", t, Some(json!({"folderId": "outside"})));
+    assert_eq!(s, 404, "can't move a file out of reach");
+    // `folderId: null` deserialises as "no change", so this moves nothing.
+    let (s, moved) = call!("PATCH", "/api/v1/drive/files/top.txt", t, Some(json!({"folderId": null})));
+    assert_eq!((s, moved["folderId"].as_str()), (200, Some("shared")));
+    let (s, _) = call!("POST", "/api/v1/drive/folders", t, Some(json!({"name": "new", "parentId": "outside"})));
+    assert_eq!(s, 404);
+    let (s, _) = call!("POST", "/api/v1/drive/folders", t, Some(json!({"name": "reports", "parentId": "shared"})));
+    assert_eq!(s, 201);
+
+    // An upload names its folder before the file part; outside the scope it's refused.
+    let boundary = "XBOUNDARYX";
+    let upload = |folder: &str| {
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"folder_id\"\r\n\r\n{folder}\r\n\
+             --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"r.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n\
+             --{boundary}--\r\n"
+        )
+    };
+    for (folder, expected) in [("outside", 404), ("shared", 200)] {
+        let req = test::TestRequest::post()
+            .uri("/api/v1/drive/files/upload")
+            .insert_header(("Authorization", format!("Bearer {t}")))
+            .insert_header(("Content-Type", format!("multipart/form-data; boundary={boundary}")))
+            .set_payload(upload(folder))
+            .to_request();
+        assert_eq!(test::call_service(&app, req).await.status().as_u16(), expected, "upload into {folder}");
+    }
+
+    let (s, body) = call!("GET", "/api/v1/drive/files/top.txt", &list_only.token, None);
+    assert_eq!(s, 403, "listing doesn't grant content");
+    assert_eq!(body["error"]["code"], "PAT_SCOPE");
+    let (s, _) = call!("GET", "/api/v1/drive/files/top.txt/info", &list_only.token, None);
+    assert_eq!(s, 200);
+    let (s, body) = call!("GET", "/api/v1/drive/files", t, None);
+    assert_eq!((s, body["error"]["code"].as_str()), (403, Some("PAT_NOT_ALLOWED")), "listing the whole Drive is closed");
+
+    let (s, _) = call!("DELETE", "/api/v1/drive/files/top.txt", t, None);
+    assert_eq!(s, 204);
+    let (s, _) = call!("DELETE", "/api/v1/drive/folders/shared", t, None);
+    assert_eq!(s, 403, "the scoped folder itself can't be trashed");
+}

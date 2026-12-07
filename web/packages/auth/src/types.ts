@@ -203,3 +203,73 @@ export interface CreatedAppPassword {
   /** In the clear. Returned once, by the create call; it can't be read again. */
   password: string;
 }
+
+// ── Personal access tokens (#361) ─────────────────────────────────────────────
+
+/** What a token may do. `notes:*` are accepted by the server as aliases of `drive:*`. */
+export type AccessTokenPermission =
+  | 'calendar:read'
+  | 'calendar:write'
+  | 'tasks:read'
+  | 'tasks:write'
+  | 'drive:list'
+  | 'drive:read'
+  | 'drive:write';
+
+/** One grant: a permission over everything (`'*'`, not allowed for Drive) or the listed ids. */
+export interface AccessTokenScope {
+  permission: AccessTokenPermission;
+  /** Calendar, task list or folder ids, or `'*'` for all of the owner's calendars or lists. */
+  resources: '*' | string[];
+}
+
+/** A personal access token an agent or script calls the API with (`Authorization: Bearer ntp_…`). */
+export interface AccessToken {
+  id: string;
+  name: string;
+  /** The token's first characters, to tell tokens apart. */
+  tokenPrefix: string;
+  scopes: AccessTokenScope[];
+  /** The agent's X25519 public key (base64url) its Drive files are sealed to, if it has one. */
+  agentPublicKey: string | null;
+  /** `pat:{id}`: the recipient id file keys for the agent are filed under. */
+  keySubject: string;
+  createdAt: string;
+  expiresAt: string | null;
+  expired: boolean;
+  lastUsedAt: string | null;
+  lastUsedIp: string | null;
+}
+
+export interface CreateAccessTokenRequest {
+  name: string;
+  scopes: AccessTokenScope[];
+  /** 1–3650, or null for a token that never expires. */
+  expiresInDays: number | null;
+  /** Required when any scope is `drive:read` or `drive:write`. */
+  agentPublicKey?: string | null;
+}
+
+export interface CreatedAccessToken {
+  accessToken: AccessToken;
+  /** In the clear. Returned once, by the create call; it can't be read again. */
+  token: string;
+}
+
+/** One request a token made. */
+export interface AccessTokenEvent {
+  id: string;
+  /** `GET /api/v1/calendar/events`, or `DAV PROPFIND` for CalDAV. */
+  action: string;
+  resourceType: string | null;
+  resourceId: string | null;
+  status: number;
+  ip: string | null;
+  createdAt: string;
+}
+
+export interface AccessTokenActivity {
+  events: AccessTokenEvent[];
+  /** Pass as `before` for the next, older page; null at the end. */
+  nextBefore: string | null;
+}

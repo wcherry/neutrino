@@ -367,6 +367,19 @@ impl SharingService {
         caller_id: &str,
         folder_id: &str,
     ) -> Result<KeyRecipientsResponse, ApiError> {
+        self.key_recipients_for(caller_id, folder_id, &file_key_subject(caller_id))
+    }
+
+    /// `key_recipients` for a writer whose own key subject is `me`: the account, a link guest's
+    /// link, or a personal access token's agent key (`pat:{id}`, acting as the owner). Everyone
+    /// but `me` is listed: the owner, every keyed folder link and every agent key covering the
+    /// folder (#361).
+    pub fn key_recipients_for(
+        &self,
+        caller_id: &str,
+        folder_id: &str,
+        me: &str,
+    ) -> Result<KeyRecipientsResponse, ApiError> {
         let role = self
             .permissions
             .get_effective_role(caller_id, "folder", folder_id)?
@@ -375,10 +388,10 @@ impl SharingService {
             return Err(ApiError::new(403, "FORBIDDEN", "Access denied"));
         }
 
-        let me = file_key_subject(caller_id);
         let mut recipients = Vec::new();
 
-        if let Some(owner) = self.repo.folder_owner(folder_id)? {
+        let owner = self.repo.folder_owner(folder_id)?;
+        if let Some(owner) = owner.clone() {
             if owner != me {
                 if let Some((public_key, key_version)) = self.repo.active_public_key(&owner)? {
                     recipients.push(KeyRecipient {
@@ -405,6 +418,22 @@ impl SharingService {
                     // A link key is never rotated in place: a new key is a new link.
                     key_version: 1,
                     folder_id: Some(link.resource_id.clone()),
+                });
+            }
+        }
+
+        if let Some(owner) = owner {
+            for (subject, public_key, root) in self.repo.agent_keys_covering_folder(&owner, folder_id)? {
+                if subject == me {
+                    continue;
+                }
+                recipients.push(KeyRecipient {
+                    recipient_id: subject,
+                    kind: "agent".into(),
+                    public_key,
+                    // An agent key is never rotated in place either: a new key is a new token.
+                    key_version: 1,
+                    folder_id: Some(root),
                 });
             }
         }

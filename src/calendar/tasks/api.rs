@@ -8,7 +8,9 @@ use crate::calendar::tasks::{
     },
     service::TasksService,
 };
-use crate::shared::{ApiError, AuthenticatedUser};
+use crate::auth::access_tokens::{Permission, Principal};
+use crate::calendar::token_scope;
+use crate::shared::{ApiError, AuthenticatedUser, DbPool};
 use actix_web::{delete, get, patch, post, web, HttpResponse};
 use std::sync::Arc;
 use utoipa::OpenApi;
@@ -29,15 +31,19 @@ pub struct TasksApiState {
     responses(
         (status = 200, description = "List of task lists", body = ListTaskListsResponse),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["tasks:read"])),
     tag = "tasks"
 )]
 #[get("/tasks/lists")]
 pub async fn list_task_lists(
     state: web::Data<TasksApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
 ) -> Result<web::Json<ListTaskListsResponse>, ApiError> {
-    let result = state.tasks_service.list_task_lists(&user)?;
+    principal.require(Permission::TasksRead)?;
+    let mut result = state.tasks_service.list_task_lists(&principal.acting_user())?;
+    if let Some(ids) = principal.ids(Permission::TasksRead) {
+        result.task_lists.retain(|l| ids.contains(&l.id));
+    }
     Ok(web::Json(result))
 }
 
@@ -81,18 +87,28 @@ pub async fn create_task_list(
         (status = 200, description = "List of tasks", body = Vec<TaskResponse>),
         (status = 404, description = "List not found (when list_id provided)"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["tasks:read"])),
     tag = "tasks"
 )]
 #[get("/tasks")]
 pub async fn list_tasks(
     state: web::Data<TasksApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     query: web::Query<ListTasksQuery>,
 ) -> Result<web::Json<Vec<TaskResponse>>, ApiError> {
-    let tasks = state
+    principal.require(Permission::TasksRead)?;
+    if let Some(list_id) = query.list_id.as_deref() {
+        principal.ensure(Permission::TasksRead, "task_list", list_id)?;
+    }
+    let mut tasks = state
         .tasks_service
-        .list_tasks(&user, query.list_id.as_deref())?;
+        .list_tasks(&principal.acting_user(), query.list_id.as_deref())?;
+    if principal.token().is_some() && query.list_id.is_none() {
+        let ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+        let visible = token_scope::tasks_in_scope(&pool, &principal, Permission::TasksRead, &ids)?;
+        tasks.retain(|t| visible.contains(&t.id));
+    }
     Ok(web::Json(tasks))
 }
 
@@ -108,16 +124,30 @@ pub async fn list_tasks(
         (status = 201, description = "Task created", body = TaskResponse),
         (status = 400, description = "Invalid request"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["tasks:write"])),
     tag = "tasks"
 )]
 #[post("/tasks")]
 pub async fn create_task(
     state: web::Data<TasksApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     body: web::Json<CreateTaskRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    let task = state.tasks_service.create_task(&user, body.into_inner())?;
+    principal.require(Permission::TasksWrite)?;
+    let body = body.into_inner();
+    if principal.token().is_some() {
+        match body.list_id.as_deref().filter(|l| !l.is_empty()) {
+            Some(list_id) => principal.ensure(Permission::TasksWrite, "task_list", list_id)?,
+            None if principal.allows_all(Permission::TasksWrite) => {}
+            None => {
+                return Err(ApiError::bad_request(
+                    "Name a listId this access token can write to",
+                ))
+            }
+        }
+    }
+    let task = state.tasks_service.create_task(&principal.acting_user(), body)?;
+    principal.record("task", &task.id);
     Ok(HttpResponse::Created().json(task))
 }
 
@@ -134,19 +164,23 @@ pub async fn create_task(
         (status = 200, description = "Task updated", body = TaskResponse),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["tasks:write"])),
     tag = "tasks"
 )]
 #[patch("/tasks/{id}")]
 pub async fn update_task(
     state: web::Data<TasksApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     body: web::Json<UpdateTaskRequest>,
 ) -> Result<web::Json<TaskResponse>, ApiError> {
+    let id = path.into_inner();
+    principal.require(Permission::TasksWrite)?;
+    token_scope::ensure_task(&pool, &principal, Permission::TasksWrite, &id)?;
     let task = state
         .tasks_service
-        .update_task(&user, &path.into_inner(), body.into_inner())?;
+        .update_task(&principal.acting_user(), &id, body.into_inner())?;
     Ok(web::Json(task))
 }
 
@@ -168,18 +202,30 @@ pub async fn update_task(
         (status = 400, description = "Invalid request or task not in list"),
         (status = 404, description = "List not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["tasks:write"])),
     tag = "tasks"
 )]
 #[post("/tasks/reorder")]
 pub async fn reorder_tasks(
     state: web::Data<TasksApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     body: web::Json<ReorderTasksRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    principal.require(Permission::TasksWrite)?;
+    let body = body.into_inner();
+    match body.list_id.as_deref() {
+        // The service checks every task is in the list.
+        Some(list_id) => principal.ensure(Permission::TasksWrite, "task_list", list_id)?,
+        None => {
+            for task_id in &body.task_ids {
+                token_scope::ensure_task(&pool, &principal, Permission::TasksWrite, task_id)?;
+            }
+        }
+    }
     state
         .tasks_service
-        .reorder_tasks(&user, body.into_inner())?;
+        .reorder_tasks(&principal.acting_user(), body)?;
     Ok(HttpResponse::Ok().finish())
 }
 
@@ -200,19 +246,23 @@ pub async fn reorder_tasks(
         (status = 204, description = "Task added to list"),
         (status = 404, description = "Task or list not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["tasks:write"])),
     tag = "tasks"
 )]
 #[post("/tasks/{id}/lists/{list_id}")]
 pub async fn add_task_to_list(
     state: web::Data<TasksApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<(String, String)>,
 ) -> Result<HttpResponse, ApiError> {
     let (task_id, list_id) = path.into_inner();
+    principal.require(Permission::TasksWrite)?;
+    token_scope::ensure_task(&pool, &principal, Permission::TasksWrite, &task_id)?;
+    principal.ensure(Permission::TasksWrite, "task_list", &list_id)?;
     state
         .tasks_service
-        .add_task_to_list(&user, &task_id, &list_id)?;
+        .add_task_to_list(&principal.acting_user(), &task_id, &list_id)?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -230,19 +280,23 @@ pub async fn add_task_to_list(
         (status = 204, description = "Task is not in the list"),
         (status = 404, description = "Task or list not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["tasks:write"])),
     tag = "tasks"
 )]
 #[delete("/tasks/{id}/lists/{list_id}")]
 pub async fn remove_task_from_list(
     state: web::Data<TasksApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<(String, String)>,
 ) -> Result<HttpResponse, ApiError> {
     let (task_id, list_id) = path.into_inner();
+    principal.require(Permission::TasksWrite)?;
+    token_scope::ensure_task(&pool, &principal, Permission::TasksWrite, &task_id)?;
+    principal.ensure(Permission::TasksWrite, "task_list", &list_id)?;
     state
         .tasks_service
-        .remove_task_from_list(&user, &task_id, &list_id)?;
+        .remove_task_from_list(&principal.acting_user(), &task_id, &list_id)?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -258,16 +312,20 @@ pub async fn remove_task_from_list(
         (status = 204, description = "Deleted"),
         (status = 404, description = "Task not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["tasks:write"])),
     tag = "tasks"
 )]
 #[delete("/tasks/{id}")]
 pub async fn delete_task(
     state: web::Data<TasksApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
-    state.tasks_service.delete_task(&user, &path.into_inner())?;
+    let id = path.into_inner();
+    principal.require(Permission::TasksWrite)?;
+    token_scope::ensure_task(&pool, &principal, Permission::TasksWrite, &id)?;
+    state.tasks_service.delete_task(&principal.acting_user(), &id)?;
     Ok(HttpResponse::NoContent().finish())
 }
 

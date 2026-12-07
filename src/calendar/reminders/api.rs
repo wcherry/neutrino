@@ -6,7 +6,9 @@ use crate::calendar::reminders::{
     },
     service::RemindersService,
 };
-use crate::shared::{ApiError, AuthenticatedUser};
+use crate::auth::access_tokens::{Permission, Principal};
+use crate::calendar::token_scope::{self, ReminderOwner};
+use crate::shared::{ApiError, DbPool};
 use actix_web::{delete, get, patch, post, web, HttpResponse};
 use std::sync::Arc;
 use utoipa::OpenApi;
@@ -29,18 +31,30 @@ pub struct RemindersApiState {
     responses(
         (status = 200, description = "List of reminders", body = ListRemindersResponse),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:read"])),
     tag = "reminders"
 )]
 #[get("/reminders")]
 pub async fn list_reminders(
     state: web::Data<RemindersApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     query: web::Query<ListRemindersQuery>,
 ) -> Result<web::Json<ListRemindersResponse>, ApiError> {
-    let result = state
+    principal.require(Permission::CalendarRead)?;
+    let mut result = state
         .reminders_service
-        .list_reminders(&user, query.into_inner())?;
+        .list_reminders(&principal.acting_user(), query.into_inner())?;
+    if principal.token().is_some() {
+        result.reminders.retain(|r| {
+            token_scope::reminder_visible(
+                &pool,
+                &principal,
+                r.linked_event_id.as_deref(),
+                r.linked_task_id.as_deref(),
+            )
+        });
+    }
     Ok(web::Json(result))
 }
 
@@ -56,18 +70,28 @@ pub async fn list_reminders(
         (status = 201, description = "Reminder created", body = ReminderResponse),
         (status = 400, description = "Invalid request"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "reminders"
 )]
 #[post("/reminders")]
 pub async fn create_reminder(
     state: web::Data<RemindersApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     body: web::Json<CreateReminderRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    principal.require(Permission::CalendarWrite)?;
+    let body = body.into_inner();
+    let owner = match (&body.linked_event_id, &body.linked_task_id) {
+        (Some(e), _) => ReminderOwner::Event(e.clone()),
+        (None, Some(t)) => ReminderOwner::Task(t.clone()),
+        (None, None) => ReminderOwner::Standalone,
+    };
+    token_scope::ensure_reminder_owner(&pool, &principal, Permission::CalendarWrite, &owner)?;
     let reminder = state
         .reminders_service
-        .create_reminder(&user, body.into_inner())?;
+        .create_reminder(&principal.acting_user(), body)?;
+    principal.record("reminder", &reminder.id);
     Ok(HttpResponse::Created().json(reminder))
 }
 
@@ -82,18 +106,22 @@ pub async fn create_reminder(
         (status = 200, description = "Reminder", body = ReminderResponse),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:read"])),
     tag = "reminders"
 )]
 #[get("/reminders/{id}")]
 pub async fn get_reminder(
     state: web::Data<RemindersApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
 ) -> Result<web::Json<ReminderResponse>, ApiError> {
+    let id = path.into_inner();
+    principal.require(Permission::CalendarRead)?;
+    token_scope::ensure_reminder(&pool, &principal, Permission::CalendarRead, &id)?;
     let reminder = state
         .reminders_service
-        .get_reminder(&user, &path.into_inner())?;
+        .get_reminder(&principal.acting_user(), &id)?;
     Ok(web::Json(reminder))
 }
 
@@ -110,20 +138,25 @@ pub async fn get_reminder(
         (status = 200, description = "Reminder updated", body = ReminderResponse),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "reminders"
 )]
 #[patch("/reminders/{id}")]
 pub async fn update_reminder(
     state: web::Data<RemindersApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     body: web::Json<UpdateReminderRequest>,
 ) -> Result<web::Json<ReminderResponse>, ApiError> {
-    let reminder =
-        state
-            .reminders_service
-            .update_reminder(&user, &path.into_inner(), body.into_inner())?;
+    let id = path.into_inner();
+    principal.require(Permission::CalendarWrite)?;
+    token_scope::ensure_reminder(&pool, &principal, Permission::CalendarWrite, &id)?;
+    let reminder = state.reminders_service.update_reminder(
+        &principal.acting_user(),
+        &id,
+        body.into_inner(),
+    )?;
     Ok(web::Json(reminder))
 }
 
@@ -139,18 +172,22 @@ pub async fn update_reminder(
         (status = 204, description = "Reminder deleted"),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "reminders"
 )]
 #[delete("/reminders/{id}")]
 pub async fn delete_reminder(
     state: web::Data<RemindersApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
+    let id = path.into_inner();
+    principal.require(Permission::CalendarWrite)?;
+    token_scope::ensure_reminder(&pool, &principal, Permission::CalendarWrite, &id)?;
     state
         .reminders_service
-        .delete_reminder(&user, &path.into_inner())?;
+        .delete_reminder(&principal.acting_user(), &id)?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -168,19 +205,23 @@ pub async fn delete_reminder(
         (status = 400, description = "Not a recurring reminder"),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "reminders"
 )]
 #[post("/reminders/{id}/skip")]
 pub async fn skip_reminder(
     state: web::Data<RemindersApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     body: web::Json<SkipReminderRequest>,
 ) -> Result<web::Json<SkipReminderResponse>, ApiError> {
+    let id = path.into_inner();
+    principal.require(Permission::CalendarWrite)?;
+    token_scope::ensure_reminder(&pool, &principal, Permission::CalendarWrite, &id)?;
     Ok(web::Json(state.reminders_service.skip_reminder(
-        &user,
-        &path.into_inner(),
+        &principal.acting_user(),
+        &id,
         body.into_inner(),
     )?))
 }
@@ -199,20 +240,24 @@ pub async fn skip_reminder(
         (status = 400, description = "Not a recurring reminder"),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "reminders"
 )]
 #[post("/reminders/{id}/occurrence")]
 pub async fn edit_reminder_occurrence(
     state: web::Data<RemindersApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     body: web::Json<ReminderOccurrenceRequest>,
 ) -> Result<web::Json<ReminderOccurrenceResponse>, ApiError> {
+    let id = path.into_inner();
+    principal.require(Permission::CalendarWrite)?;
+    token_scope::ensure_reminder(&pool, &principal, Permission::CalendarWrite, &id)?;
     Ok(web::Json(
         state.reminders_service.edit_reminder_occurrence(
-            &user,
-            &path.into_inner(),
+            &principal.acting_user(),
+            &id,
             body.into_inner(),
         )?,
     ))

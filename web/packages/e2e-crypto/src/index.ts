@@ -171,3 +171,12 @@ export {
   LINK_SEED_BYTES,
   LINK_FRAGMENT_PARAM,
 } from './linkKey';
+
+export {
+  AGENT_KEY_FILE_TYPE,
+  generateAgentKeyPair,
+  agentKeyFileJson,
+  isAgentPublicKey,
+  type AgentKeyPair,
+  type AgentKeyFile,
+} from './agentKey';

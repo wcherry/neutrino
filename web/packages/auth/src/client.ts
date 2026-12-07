@@ -18,6 +18,10 @@ import type {
   SetPublicKeyRequest,
   AppPassword,
   CreatedAppPassword,
+  AccessToken,
+  AccessTokenActivity,
+  CreateAccessTokenRequest,
+  CreatedAccessToken,
 } from './types';
 
 // ---------------------------------------------------------------------------
@@ -236,6 +240,34 @@ export const authApi = {
   /** Revokes a password; the device using it is signed out at once. */
   async revokeAppPassword(id: string): Promise<void> {
     return request<void>(`/api/v1/auth/app-passwords/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  // ── Personal access tokens (#361) ─────────────────────────────────────────
+
+  async listAccessTokens(): Promise<AccessToken[]> {
+    const res = await request<{ accessTokens: AccessToken[] }>('/api/v1/auth/access-tokens');
+    return res.accessTokens;
+  },
+
+  /** Makes a token. The response is the only time the token itself is shown. */
+  async createAccessToken(body: CreateAccessTokenRequest): Promise<CreatedAccessToken> {
+    return request<CreatedAccessToken>('/api/v1/auth/access-tokens', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  /** Revokes a token at once, and drops every file key sealed to its agent key. */
+  async revokeAccessToken(id: string): Promise<void> {
+    return request<void>(`/api/v1/auth/access-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  /** A token's requests, newest first, 50 a page. */
+  async getAccessTokenActivity(id: string, before?: string): Promise<AccessTokenActivity> {
+    const qs = before ? `?before=${encodeURIComponent(before)}` : '';
+    return request<AccessTokenActivity>(
+      `/api/v1/auth/access-tokens/${encodeURIComponent(id)}/activity${qs}`,
+    );
   },
 
   async getProfileDetails(): Promise<UserProfileDetails> {

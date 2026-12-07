@@ -14,6 +14,7 @@ import { getKeyringState, adoptKeyPair } from '@neutrino/auth';
 import { requestEncryptionGate } from '@/components/E2EEUnlockGate';
 import { KeyManagementPanel } from './KeyManagementPanel';
 import { CalendarAppsSection } from './CalendarAppsSection';
+import { AccessTokensSection } from './AccessTokensSection';
 import { HolidaysSection } from './HolidaysSection';
 import { SavedPlacesSection } from './SavedPlacesSection';
 import { PROVIDER_LABELS, connectFailureMessage } from './connectErrors';
@@ -1091,6 +1092,9 @@ const qc = useQueryClient();
               </button>
             </div>
           </section>
+
+          {/* ── Access tokens (#361) ────────────────────────────────── */}
+          <AccessTokensSection keyUnlocked={keyStatus === 'unlocked'} />
         </div>
       )}
 

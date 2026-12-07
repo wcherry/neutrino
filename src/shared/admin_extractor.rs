@@ -34,6 +34,11 @@ fn extract_admin(req: &HttpRequest) -> Result<AdminUser, ApiError> {
         .strip_prefix("Bearer ")
         .ok_or_else(|| ApiError::unauthorized("Authorization header must use Bearer scheme"))?;
 
+    // Admin rights are never grantable to a personal access token.
+    if crate::auth::access_tokens::token::is_pat(token) {
+        return Err(crate::shared::auth::extractor::pat_not_allowed());
+    }
+
     let claims = token_service
         .validate_access_token(token)
         .map_err(|_| ApiError::unauthorized("Invalid or expired token"))?;

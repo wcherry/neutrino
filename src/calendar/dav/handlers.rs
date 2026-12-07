@@ -1,5 +1,11 @@
 //! The CalDAV methods. One entry point (`dispatch`) takes every request under `/dav`, signs the
-//! caller in with an app password, works out what the path names and runs the method.
+//! caller in with an app password or a personal access token, works out what the path names and
+//! runs the method.
+//!
+//! A personal access token (`ntp_…` as the password, #361) sees only the calendars and task
+//! lists its scopes name: every other collection is absent (`404`), the home lists only its own,
+//! and a sync report says nothing of objects elsewhere. It writes only where it holds the write
+//! permission (`403` otherwise), and never makes, renames or deletes a collection.
 //!
 //! Paths:
 //!
@@ -21,6 +27,9 @@ use super::store::{self, Collection, KIND_EVENT, KIND_TASK};
 use super::vevent::{self, iso};
 use super::xml::{self, qname, Element, PropResponse, QName, CALDAV, CS, DAV, ICAL};
 use super::{vtodo, DavState};
+use crate::auth::access_tokens::scopes::{Permission, ScopeSet};
+use crate::auth::access_tokens::service::AuditEvent;
+use crate::auth::access_tokens::{token as pat, TokenPrincipal};
 use crate::auth::app_passwords::service::{BasicAuthError, SCOPE_CALDAV};
 use crate::calendar::calendars::dto::{CreateCalendarRequest, UpdateCalendarRequest};
 use crate::calendar::events::dto::{CreateEventRequest, UpdateEventRequest};
@@ -43,24 +52,44 @@ pub async fn dispatch(req: HttpRequest, body: web::Bytes, state: web::Data<DavSt
     if req.method() == Method::OPTIONS {
         return options();
     }
-    let user = match authenticate(&req, &state) {
-        Ok(user) => user,
+    let (user, token) = match authenticate(&req, &state) {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
-    let body = String::from_utf8_lossy(&body).into_owned();
+    let response = run(&state, &user, token.as_ref(), &req, &body);
+    if let Some(token) = &token {
+        audit(&state, &req, token, &user, response.status().as_u16());
+    }
+    response
+}
+
+fn run(
+    state: &DavState,
+    user: &AuthenticatedUser,
+    token: Option<&TokenPrincipal>,
+    req: &HttpRequest,
+    body: &web::Bytes,
+) -> HttpResponse {
+    let body = String::from_utf8_lossy(body).into_owned();
     let target = match Target::parse(req.path(), &user.user_id) {
         Some(t) => t,
         None => return status(StatusCode::NOT_FOUND),
     };
+    let scope = token.map(|t| &t.scopes);
+    if let Some(scopes) = scope {
+        if let Err(e) = token_gate(state, user, scopes, req, &target) {
+            return error_response(&e);
+        }
+    }
     let result = match req.method().as_str() {
-        "PROPFIND" => propfind(&state, &user, &req, &target, &body),
-        "REPORT" => report(&state, &user, &target, &body),
-        "GET" | "HEAD" => get(&state, &user, &target, req.method() == Method::HEAD),
-        "PUT" => put(&state, &user, &req, &target, &body),
-        "DELETE" => delete(&state, &user, &req, &target),
-        "MKCALENDAR" => mkcalendar(&state, &user, &target, &body),
-        "PROPPATCH" => proppatch(&state, &user, &target, &body),
-        "MOVE" => move_object(&state, &user, &req, &target),
+        "PROPFIND" => propfind(state, user, scope, req, &target, &body),
+        "REPORT" => report(state, user, scope, &target, &body),
+        "GET" | "HEAD" => get(state, user, &target, req.method() == Method::HEAD),
+        "PUT" => put(state, user, req, &target, &body),
+        "DELETE" => delete(state, user, req, &target),
+        "MKCALENDAR" => mkcalendar(state, user, &target, &body),
+        "PROPPATCH" => proppatch(state, user, &target, &body),
+        "MOVE" => move_object(state, user, req, &target),
         _ => Ok(HttpResponse::MethodNotAllowed()
             .insert_header((header::ALLOW, ALLOW))
             .finish()),
@@ -75,7 +104,10 @@ fn options() -> HttpResponse {
         .finish()
 }
 
-fn authenticate(req: &HttpRequest, state: &DavState) -> Result<AuthenticatedUser, HttpResponse> {
+fn authenticate(
+    req: &HttpRequest,
+    state: &DavState,
+) -> Result<(AuthenticatedUser, Option<TokenPrincipal>), HttpResponse> {
     let challenge = || {
         HttpResponse::Unauthorized()
             .insert_header((header::WWW_AUTHENTICATE, "Basic realm=\"Neutrino\", charset=\"UTF-8\""))
@@ -85,16 +117,132 @@ fn authenticate(req: &HttpRequest, state: &DavState) -> Result<AuthenticatedUser
         return Err(challenge());
     };
     let client = state.client_ip.client_ip(req);
-    match state
+    if pat::is_pat(password.trim()) {
+        return match state.access_tokens.authenticate_basic(&email, password.trim(), &client) {
+            Ok(token) => Ok((
+                AuthenticatedUser {
+                    user_id: token.user_id.clone(),
+                    email: token.email.clone(),
+                    token: String::new(),
+                    is_admin: false,
+                },
+                Some(token),
+            )),
+            Err(e) if e.status == 429 => Err(HttpResponse::TooManyRequests()
+                .insert_header((header::RETRY_AFTER, "60"))
+                .finish()),
+            Err(_) => Err(challenge()),
+        };
+    }
+    let user = match state
         .app_passwords
         .verify_basic(&email, &password, SCOPE_CALDAV, &client)
     {
-        Ok(user) => Ok(user),
-        Err(BasicAuthError::Invalid) => Err(challenge()),
-        Err(BasicAuthError::TooManyAttempts) => Err(HttpResponse::TooManyRequests()
-            .insert_header((header::RETRY_AFTER, "900"))
-            .finish()),
+        Ok(user) => user,
+        Err(BasicAuthError::Invalid) => return Err(challenge()),
+        Err(BasicAuthError::TooManyAttempts) => {
+            return Err(HttpResponse::TooManyRequests()
+                .insert_header((header::RETRY_AFTER, "900"))
+                .finish())
+        }
+    };
+    Ok((user, None))
+}
+
+// ── Access tokens ─────────────────────────────────────────────────────────────
+
+/// Whether a token's scopes reach a collection: to see it (`write = false`) or change what is in
+/// it. Tasks in no list (the inbox) need the whole tasks area.
+fn token_reaches(scopes: &ScopeSet, coll: &Collection, write: bool) -> bool {
+    let (calendar, tasks) = if write {
+        (Permission::CalendarWrite, Permission::TasksWrite)
+    } else {
+        (Permission::CalendarRead, Permission::TasksRead)
+    };
+    match coll {
+        Collection::Calendar(c) => scopes.allows(calendar, &c.id),
+        Collection::List(l) => scopes.allows(tasks, &l.id),
+        Collection::Inbox => scopes.allows_all(tasks),
     }
+}
+
+/// Whether the collection an object was last served in is one the token reaches. An object
+/// with no record of where it was is not reported.
+fn last_seen_within(c: &mut Conn, user_id: &str, scopes: &ScopeSet, meta: Option<&store::Meta>) -> bool {
+    let Some(meta) = meta else { return false };
+    store::collections(c, user_id)
+        .map(|all| {
+            all.iter()
+                .any(|(_, coll)| coll.id() == meta.collection && token_reaches(scopes, coll, false))
+        })
+        .unwrap_or(false)
+}
+
+/// What a token may do here, checked before the method runs. Anything its scopes don't name
+/// is absent; anything it may only read can't be changed; collections themselves are never
+/// made, renamed or deleted with a token.
+fn token_gate(
+    state: &DavState,
+    user: &AuthenticatedUser,
+    scopes: &ScopeSet,
+    req: &HttpRequest,
+    target: &Target,
+) -> Result<(), ApiError> {
+    let method = req.method().as_str();
+    let refused = || ApiError::forbidden("This access token can't do that here");
+    if matches!(method, "MKCALENDAR" | "PROPPATCH") {
+        return Err(refused());
+    }
+    let segment = match target {
+        Target::Collection(_) if method == "DELETE" => return Err(refused()),
+        Target::Collection(segment) | Target::Object(segment, _) => segment,
+        Target::Root | Target::Principal | Target::Home => return Ok(()),
+    };
+    let mut c = conn(state)?;
+    let (_, coll) = store::resolve_collection(&mut c, &user.user_id, segment)?.ok_or_else(not_found)?;
+    if !token_reaches(scopes, &coll, false) {
+        return Err(not_found());
+    }
+    let writes = matches!(method, "PUT" | "DELETE" | "MOVE");
+    if writes && !token_reaches(scopes, &coll, true) {
+        return Err(refused());
+    }
+    if method == "MOVE" {
+        let destination = req
+            .headers()
+            .get("Destination")
+            .and_then(|d| d.to_str().ok())
+            .map(path_of)
+            .ok_or_else(|| ApiError::bad_request("MOVE needs a Destination"))?;
+        if let Some(Target::Object(to, _)) = Target::parse(&destination, &user.user_id) {
+            let (_, to) = store::resolve_collection(&mut c, &user.user_id, &to)?.ok_or_else(not_found)?;
+            if !token_reaches(scopes, &to, false) {
+                return Err(not_found());
+            }
+            if !token_reaches(scopes, &to, true) {
+                return Err(refused());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One audit row per request a token makes, with the collection it addressed.
+fn audit(state: &DavState, req: &HttpRequest, token: &TokenPrincipal, user: &AuthenticatedUser, status: u16) {
+    let collection = match Target::parse(req.path(), &user.user_id) {
+        Some(Target::Collection(s)) | Some(Target::Object(s, _)) => Some(s),
+        _ => None,
+    };
+    state.access_tokens.record_audit(AuditEvent {
+        user_id: token.user_id.clone(),
+        actor_type: "pat",
+        actor_id: token.token_id.clone(),
+        action: format!("DAV {}", req.method()),
+        resource_type: collection.as_ref().map(|_| "dav_collection".to_string()),
+        resource_id: collection,
+        status: status as i32,
+        ip: Some(state.client_ip.client_ip(req)).filter(|s| !s.is_empty()),
+    });
 }
 
 fn basic_credentials(req: &HttpRequest) -> Option<(String, String)> {
@@ -504,6 +652,7 @@ fn default_props() -> Vec<QName> {
 fn propfind(
     state: &DavState,
     user: &AuthenticatedUser,
+    scope: Option<&ScopeSet>,
     req: &HttpRequest,
     target: &Target,
     body: &str,
@@ -527,6 +676,9 @@ fn propfind(
             if depth_one {
                 let seq = store::latest_seq(&mut c, uid)?;
                 for (i, (segment, coll)) in store::collections(&mut c, uid)?.iter().enumerate() {
+                    if scope.is_some_and(|s| !token_reaches(s, coll, false)) {
+                        continue;
+                    }
                     let r = Resource::Collection { coll, order: i + 1, seq };
                     responses.push(prop_response(collection_href(uid, segment), &r, &names, user));
                 }
@@ -564,7 +716,13 @@ fn propfind(
 
 // ── REPORT ────────────────────────────────────────────────────────────────────
 
-fn report(state: &DavState, user: &AuthenticatedUser, target: &Target, body: &str) -> Result<HttpResponse, ApiError> {
+fn report(
+    state: &DavState,
+    user: &AuthenticatedUser,
+    scope: Option<&ScopeSet>,
+    target: &Target,
+    body: &str,
+) -> Result<HttpResponse, ApiError> {
     let (Target::Collection(segment) | Target::Object(segment, _)) = target else {
         return Err(ApiError::forbidden("Reports run on a calendar"));
     };
@@ -623,7 +781,9 @@ fn report(state: &DavState, user: &AuthenticatedUser, target: &Target, body: &st
                 match object_by_id(&mut c, uid, &coll, &id, meta.as_ref())? {
                     Some(o) => responses.push(prop_response(href_of(&o.name), &Resource::Object(&o), &names, user)),
                     // Gone, or now in another collection: removed from this one. An id this
-                    // client never held here is harmless; it ignores it.
+                    // client never held here is harmless; it ignores it. A token isn't told of
+                    // objects last seen in a collection it can't reach.
+                    None if scope.is_some_and(|s| !last_seen_within(&mut c, uid, s, meta.as_ref())) => {}
                     None => responses.push(xml::gone_response(&href_of(&store::name_of(meta.as_ref(), &id)))),
                 }
             }
@@ -951,11 +1111,9 @@ fn put_task(
                     geo_lat: f.geofence.map(|g| g.0),
                     geo_lng: f.geofence.map(|g| g.1),
                     geo_radius_m: f.geofence.map(|g| g.2),
+                    list_id: coll.list_id().map(str::to_string),
                 },
             )?;
-            if let Some(list) = coll.list_id() {
-                state.tasks.add_task_to_list(user, &created.id, list)?;
-            }
             if f.done {
                 state.tasks.update_task(
                     user,

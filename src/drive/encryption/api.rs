@@ -1,5 +1,8 @@
 use crate::drive::encryption::service::EncryptionService;
-use crate::shared::{ApiError, AuthenticatedUser};
+use crate::auth::access_tokens::{Permission, Principal};
+use crate::drive::token_scope;
+use crate::drive::sharing::api::SharingApiState;
+use crate::shared::{ApiError, AuthenticatedUser, DbPool};
 use actix_web::{delete, get, post, put, web, HttpResponse};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -65,19 +68,22 @@ pub struct ShareFileKeyRequest {
         (status = 200, description = "Encrypted file key for the caller", body = FileKeyResponse),
         (status = 404, description = "No encrypted key found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:read"])),
     tag = "drive-encryption"
 )]
 #[get("/files/{id}/key")]
 pub async fn get_file_key(
     state: web::Data<EncryptionApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
 ) -> Result<web::Json<FileKeyResponse>, ApiError> {
     let file_id = path.into_inner();
+    token_scope::ensure(&pool, &principal, Permission::DriveRead, "file", &file_id)?;
+    // A token reads the copy sealed to its agent key, never the owner's.
     let key_ref = state
         .encryption_service
-        .get_file_key(&user.user_id, &file_id)?
+        .get_file_key_for(principal.user_id(), &file_id, &key_subject(&principal))?
         .ok_or_else(|| ApiError::not_found("No encrypted key found for this file"))?;
 
     Ok(web::Json(FileKeyResponse {
@@ -101,13 +107,14 @@ pub async fn get_file_key(
         (status = 200, description = "Encrypted file key stored", body = FileKeyResponse),
         (status = 400, description = "Invalid request"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "drive-encryption"
 )]
 #[put("/files/{id}/key")]
 pub async fn set_file_key(
     state: web::Data<EncryptionApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     body: web::Json<SetFileKeyRequest>,
 ) -> Result<web::Json<FileKeyResponse>, ApiError> {
@@ -122,9 +129,12 @@ pub async fn set_file_key(
         return Err(ApiError::bad_request("key_version must be 1 or greater"));
     }
 
-    let key_ref = state.encryption_service.set_file_key(
-        &user.user_id,
+    token_scope::ensure(&pool, &principal, Permission::DriveWrite, "file", &file_id)?;
+    // A token files the copy sealed to its own agent key, under `pat:{id}`.
+    let key_ref = state.encryption_service.set_file_key_for(
+        principal.user_id(),
         &file_id,
+        &key_subject(&principal),
         &req.encrypted_file_key,
         req.key_version,
     )?;
@@ -150,13 +160,15 @@ pub async fn set_file_key(
         (status = 200, description = "File key shared with recipient", body = FileKeyResponse),
         (status = 400, description = "Invalid request"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "drive-encryption"
 )]
 #[post("/files/{id}/key/share")]
 pub async fn share_file_key(
     state: web::Data<EncryptionApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
+    sharing: web::Data<SharingApiState>,
     path: web::Path<String>,
     body: web::Json<ShareFileKeyRequest>,
 ) -> Result<web::Json<FileKeyResponse>, ApiError> {
@@ -173,8 +185,23 @@ pub async fn share_file_key(
         return Err(ApiError::bad_request("key_version must be 1 or greater"));
     }
 
+    token_scope::ensure(&pool, &principal, Permission::DriveWrite, "file", &file_id)?;
+    if let Some(token) = principal.token() {
+        // A token seals a file's key only to someone the file's folder says must have it: the
+        // owner, a folder link or another agent. It never shares a file onward.
+        let folder = token_scope::file_folder(&pool, &file_id)?
+            .ok_or_else(|| ApiError::not_found("Not found"))?;
+        let recipients = sharing
+            .sharing_service
+            .key_recipients_for(principal.user_id(), &folder, &token.key_subject())?;
+        if !recipients.recipients.iter().any(|r| r.recipient_id == req.recipient_id) {
+            return Err(ApiError::forbidden(
+                "An access token can seal a file key only to this folder's key recipients",
+            ));
+        }
+    }
     let key_ref = state.encryption_service.share_file_key(
-        &user.user_id,
+        principal.user_id(),
         &file_id,
         &req.recipient_id,
         &req.encrypted_file_key,
@@ -215,6 +242,14 @@ pub async fn delete_file_key(
         .encryption_service
         .delete_file_key(&file_id, &user.user_id)?;
     Ok(HttpResponse::NoContent().finish())
+}
+
+/// The subject a caller's own file key is filed under: the account, or a token's agent key.
+fn key_subject(principal: &Principal) -> String {
+    match principal.token() {
+        Some(token) => token.key_subject(),
+        None => crate::drive::sharing::model::file_key_subject(principal.user_id()),
+    }
 }
 
 pub fn configure(conf: &mut web::ServiceConfig) {

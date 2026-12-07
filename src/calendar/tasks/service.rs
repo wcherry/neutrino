@@ -152,6 +152,11 @@ impl TasksService {
         )?
         .unwrap_or_default();
         self.check_place(user, &Geofence::default(), &geofence)?;
+        let list_id = req.list_id.as_deref().filter(|l| !l.is_empty()).map(str::to_string);
+        if let Some(list_id) = &list_id {
+            // Checked before anything is written, so a bad list leaves no stray task behind.
+            self.repo.find_by_id(list_id, &user.user_id)?;
+        }
         let now = Utc::now().naive_utc();
         let record = NewTaskRecord {
             id: Uuid::new_v4().to_string(),
@@ -181,7 +186,13 @@ impl TasksService {
         if !tags.is_empty() {
             self.repo.replace_tags(&saved.id, &tags)?;
         }
-        Ok(task_to_response(saved, None, tags))
+        if let Some(list_id) = &list_id {
+            self.repo.insert_membership(NewTaskListMembershipRecord {
+                task_id: saved.id.clone(),
+                list_id: list_id.clone(),
+            })?;
+        }
+        Ok(task_to_response(saved, list_id, tags))
     }
 
     pub fn update_task(

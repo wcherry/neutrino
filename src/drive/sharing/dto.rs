@@ -250,12 +250,14 @@ pub struct CreateGuestSessionRequest {
 pub struct KeyRecipient {
     /// `recipientId` for `POST /files/{id}/key/share`.
     pub recipient_id: String,
-    /// "owner" (the folder's owner) or "link" (a folder link's key).
+    /// "owner" (the folder's owner), "link" (a folder link's key) or "agent" (a personal access
+    /// token's agent key, #361).
     pub kind: String,
     /// base64url X25519 public key.
     pub public_key: String,
     pub key_version: i32,
-    /// For a link: the folder the link is on, which may be an ancestor of the one asked about.
+    /// For a link or an agent: the folder the link or token is on, which may be an ancestor of the
+    /// one asked about.
     /// Its owner seals everything under it with `GET /folders/{folderId}/share-link/unkeyed-files`
     /// — how files *moved* into a link-shared folder become readable through the link.
     #[serde(skip_serializing_if = "Option::is_none")]

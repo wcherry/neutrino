@@ -312,6 +312,10 @@ impl PermissionsService {
         if let Some(guest) = GuestSubject::parse(user_id) {
             return self.guest_role(&guest, resource_type, resource_id);
         }
+        // A personal access token's agent key (#361), likewise answered from the live token alone.
+        if user_id.starts_with("pat:") {
+            return self.repo.pat_subject_role(user_id, resource_type, resource_id);
+        }
 
         // A team-owned file or folder is governed by the team, and nothing else (issue #185).
         //

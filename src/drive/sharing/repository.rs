@@ -368,6 +368,43 @@ impl SharingRepository {
         Ok(out)
     }
 
+    /// Live personal access tokens of `owner_id` holding an agent key and `drive:read` on
+    /// `folder_id` or one of its ancestors (#361): `(key subject, public key, scoped folder)`.
+    pub fn agent_keys_covering_folder(
+        &self,
+        owner_id: &str,
+        folder_id: &str,
+    ) -> Result<Vec<(String, String, String)>, ApiError> {
+        use crate::auth::access_tokens::principal::key_subject;
+        use crate::auth::access_tokens::scopes::{Permission, ScopeSet};
+        use crate::schema::personal_access_tokens as pat;
+        let chain = crate::drive::token_scope::ancestry(&self.pool, folder_id)?;
+        if chain.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.get_conn()?;
+        let now = chrono::Utc::now().naive_utc();
+        let rows: Vec<(String, String, Option<String>, Option<chrono::NaiveDateTime>)> = pat::table
+            .filter(pat::user_id.eq(owner_id))
+            .filter(pat::revoked_at.is_null())
+            .filter(pat::agent_public_key.is_not_null())
+            .select((pat::id, pat::scopes, pat::agent_public_key, pat::expires_at))
+            .load(&mut conn)
+            .map_err(db_err("agent keys"))?;
+        let mut out = Vec::new();
+        for (id, scopes, key, expires_at) in rows {
+            if expires_at.is_some_and(|at| at <= now) {
+                continue;
+            }
+            let Ok(scopes) = ScopeSet::from_json(&scopes) else { continue };
+            let roots = scopes.drive_roots(Permission::DriveRead);
+            if let (Some(key), Some(root)) = (key, chain.iter().find(|f| roots.contains(f))) {
+                out.push((key_subject(&id), key, root.clone()));
+            }
+        }
+        Ok(out)
+    }
+
     /// A user's active public key and its version.
     pub fn active_public_key(&self, user_id: &str) -> Result<Option<(String, i32)>, ApiError> {
         let mut conn = self.get_conn()?;
