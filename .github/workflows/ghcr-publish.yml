@@ -67,3 +67,28 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # GHCR has no retention policy of its own, so every build would stay forever.
+  # Keeps the 5 most recent images and deletes everything older. One image is
+  # one build: an index carrying its tags (main, sha-…, the version, latest),
+  # plus untagged child manifests for the platform image and the provenance
+  # attestation. This action treats each image and its children as one unit,
+  # which is why it is used instead of actions/delete-package-versions.
+  # A version count there would delete the children of images we keep.
+  cleanup:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Delete all but the 5 newest images
+        uses: dataaxiom/ghcr-cleanup-action@v1.3.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          owner: ${{ github.repository_owner }}
+          package: neutrino
+          keep-n-tagged: 5
+          delete-untagged: true
+          delete-ghost-images: true
+          delete-partial-images: true
+          validate: true
