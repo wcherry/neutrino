@@ -190,10 +190,12 @@ test.describe('Welcome wizard', () => {
     await next(page);
     await expect(item(page, 'calendar')).toHaveAttribute('data-status', 'skipped');
 
-    // Step 6: the import, with its "From Google" card.
+    // Step 6: the import, with its "From Google" and "From another cloud" (#145) cards. Until an
+    // import starts, its Next reads Skip (#331).
     await expect(dialog.getByRole('heading', { name: 'Bring your files with you' })).toBeVisible();
     await expect(dialog.getByText('From Google', { exact: false }).first()).toBeVisible();
-    await next(page);
+    await expect(dialog.getByRole('heading', { name: 'From another cloud' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Skip' }).click();
     await expect(item(page, 'files')).toHaveAttribute('data-status', 'skipped');
 
     // Step 7: Next is off, Finish is the primary button.
