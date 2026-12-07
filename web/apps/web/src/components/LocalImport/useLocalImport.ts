@@ -9,7 +9,7 @@
  * lets go. What stays here is only what the user is choosing.
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useUser } from '@neutrino/auth';
 import { canEncryptFor, storageApi, type QuotaInfo } from '@neutrino/api-drive';
@@ -29,6 +29,7 @@ import {
   type QuotaCheck,
   type ScanResult,
 } from '@/lib/localImport';
+import type { OpenedExport } from '@/lib/localImport/archive';
 
 /** Shown when the device holds no unlocked key pair — the same words as Drive's Upload. */
 export const LOCAL_IMPORT_LOCKED_MESSAGE =
@@ -68,6 +69,25 @@ export function useLocalImport({ defaultFolderId = null, defaultFolderName = 'My
   const [choice, setChoice] = useState<DestinationChoice>(DEFAULT_DESTINATIONS);
   const [folder, setFolder] = useState<LocalImportFolder>({ id: defaultFolderId, name: defaultFolderName });
   const [error, setError] = useState<string | null>(null);
+  /**
+   * Zip readers behind picked export entries (#145). They stay open until the
+   * run that reads them is over, so `start` hands them to it; until then they
+   * are this hook's to close, on Clear or on unmount.
+   */
+  const archivesRef = useRef<OpenedExport[]>([]);
+
+  const releaseArchives = useCallback((): OpenedExport[] => {
+    const held = archivesRef.current;
+    archivesRef.current = [];
+    return held;
+  }, []);
+
+  useEffect(
+    () => () => {
+      for (const archive of releaseArchives()) void archive.close();
+    },
+    [releaseArchives],
+  );
 
   const quotaQuery = useQuery<QuotaInfo>({
     queryKey: ['quota'],
@@ -115,11 +135,32 @@ export function useLocalImport({ defaultFolderId = null, defaultFolderName = 'My
     [addPicked],
   );
 
+  /** Open another cloud's .zip download and add what is in it, as a drop would. */
+  const addArchives = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      setScanning(true);
+      try {
+        // On demand: zip.js is only worth loading once somebody picks a .zip.
+        const { openExportArchives } = await import('@/lib/localImport/archive');
+        const opened = await openExportArchives(files);
+        archivesRef.current.push(opened);
+        addPicked(opened.picked);
+      } catch (err) {
+        setError(err instanceof Error && err.name === 'ExportArchiveError' ? err.message : 'That download could not be read.');
+      } finally {
+        setScanning(false);
+      }
+    },
+    [addPicked],
+  );
+
   const clear = useCallback(() => {
+    for (const archive of releaseArchives()) void archive.close();
     setPicked([]);
     setChoice(DEFAULT_DESTINATIONS);
     setError(null);
-  }, []);
+  }, [releaseArchives]);
 
   const setDestination = useCallback((kind: ImportKind, destination: Destination) => {
     setChoice((prev) => ({ ...prev, [kind]: destination }));
@@ -136,14 +177,21 @@ export function useLocalImport({ defaultFolderId = null, defaultFolderName = 'My
       return false;
     }
     setError(null);
+    // The run reads export entries until it, or its last retry, is over, so the
+    // readers are its to close from here on.
+    const archives = releaseArchives();
     run.start({
       fileName: pickedLabel(scan),
-      archive: { close: async () => {} },
+      archive: {
+        close: async () => {
+          await Promise.all(archives.map((a) => a.close()));
+        },
+      },
       steps: buildLocalImportSteps({ planned, baseFolderId: folder.id, userId: user?.id }),
       kind: 'local',
     });
     return true;
-  }, [scan, fileCount, quotaCheck.ok, run, user?.id, planned, folder.id]);
+  }, [scan, fileCount, quotaCheck.ok, run, user?.id, planned, folder.id, releaseArchives]);
 
   return {
     scan,
@@ -159,6 +207,7 @@ export function useLocalImport({ defaultFolderId = null, defaultFolderName = 'My
     canStart,
     addPicked,
     addPickedAsync,
+    addArchives,
     clear,
     setDestination,
     setFolder,

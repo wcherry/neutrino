@@ -11,10 +11,12 @@
  * upload at a time, later.
  */
 
+import type { ImportableFile } from './archiveEntry';
 import { classifyFile, IMPORT_KINDS, isIgnoredPath, mimeTypeFor, type ImportKind } from './classify';
 
 export interface PickedFile {
-  file: File;
+  /** A file from this computer, or an entry in another cloud's export (`archive.ts`). */
+  file: ImportableFile;
   /** '/'-joined, relative, including the top folder; a loose file is its name. */
   path: string;
 }

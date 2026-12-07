@@ -30,6 +30,8 @@ import {
 import type { PlannedFile, ImportProduct } from '@/lib/localImport/destinations';
 import type { ImportKind } from '@/lib/localImport/classify';
 import type { ImportProgress } from '@/lib/takeout';
+import JSZip from 'jszip';
+import { openExportArchives } from '@/lib/localImport/archive';
 
 const USER = 'user-1';
 const LAST_MODIFIED = Date.UTC(2021, 5, 14, 9, 30, 15); // 2021-06-14T09:30:15Z
@@ -133,6 +135,22 @@ describe('runLocalImportStep — encryption', () => {
 });
 
 describe('runLocalImportStep — folders and uploads', () => {
+  it('inflates an entry of another cloud’s .zip when it uploads it (#145)', async () => {
+    const zip = new JSZip();
+    zip.file('Dropbox/report.pdf', 'pdf bytes');
+    const zipped = new File([await zip.generateAsync({ type: 'blob' })], 'Dropbox.zip');
+    const opened = await openExportArchives([zipped]);
+    const [{ file, path }] = opened.picked;
+
+    await run(h, 'Drive', [{ source: { file, path, kind: 'other', mimeType: 'application/pdf' }, product: 'Drive', mimeType: 'application/pdf' }]);
+
+    const uploaded = h.upload.mock.calls[0][0] as File;
+    expect(uploaded.name).toBe('report.pdf');
+    expect(await uploaded.text()).toBe('pdf bytes');
+    expect(h.folderFor).toHaveBeenCalledWith(['Dropbox']);
+    await opened.close();
+  });
+
   it("puts each file in the folder its path's directories name", async () => {
     await run(h, 'Drive', [planned('Trip/day1/a.pdf', 'Drive'), planned('loose.pdf', 'Drive')]);
 

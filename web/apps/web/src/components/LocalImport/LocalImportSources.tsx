@@ -1,15 +1,27 @@
 'use client';
 
 /**
- * Where the files come from: this computer (drop, or the two pickers) and,
- * optionally, Google Takeout, which has its own page.
+ * Where the files come from: this computer (drop, or the two pickers), another
+ * cloud drive's .zip download (#145) and, optionally, Google Takeout, which
+ * has its own page.
+ *
+ * A .zip from this computer is uploaded as the file it is; only one chosen
+ * under "From another cloud" is opened and its contents imported, since a zip
+ * someone keeps in their files is not a request to unpack it.
  */
 
 import React, { useCallback, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { FolderUp, Files, Package } from 'lucide-react';
+import { FileArchive, FolderUp, Files, Package } from 'lucide-react';
 import { Button, Spinner } from '@neutrino/ui';
-import { pickedFromDataTransfer, pickedFromFileList, type PickedFile } from '@/lib/localImport';
+import {
+  CLOUD_EXPORT_PROVIDERS,
+  cloudExportProvider,
+  pickedFromDataTransfer,
+  pickedFromFileList,
+  type CloudProviderId,
+  type PickedFile,
+} from '@/lib/localImport';
 import styles from './LocalImport.module.css';
 
 export interface LocalImportSourcesProps {
@@ -18,6 +30,8 @@ export interface LocalImportSourcesProps {
   disabled: boolean;
   onPicked(picked: PickedFile[]): void;
   onPickedAsync(picked: Promise<PickedFile[]>): void;
+  /** .zip downloads from another cloud drive, to be opened and imported. */
+  onArchives(files: File[]): void;
 }
 
 /** `webkitdirectory` is non-standard, so React's types do not know it; set it on the element. */
@@ -27,14 +41,25 @@ function folderInputRef(el: HTMLInputElement | null) {
   el.setAttribute('directory', '');
 }
 
-export function LocalImportSources({ showTakeout, scanning, disabled, onPicked, onPickedAsync }: LocalImportSourcesProps) {
+export function LocalImportSources({
+  showTakeout,
+  scanning,
+  disabled,
+  onPicked,
+  onPickedAsync,
+  onArchives,
+}: LocalImportSourcesProps) {
   const router = useRouter();
   const folderInput = useRef<HTMLInputElement | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const archiveInput = useRef<HTMLInputElement | null>(null);
+  const [providerId, setProviderId] = useState<CloudProviderId>('nextcloud');
+  const provider = cloudExportProvider(providerId);
   const [dragging, setDragging] = useState(false);
   const id = useId();
   const computerHeading = `${id}-computer`;
   const googleHeading = `${id}-google`;
+  const cloudHeading = `${id}-cloud`;
 
   const fromInput = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -44,6 +69,15 @@ export function LocalImportSources({ showTakeout, scanning, disabled, onPicked, 
       e.target.value = '';
     },
     [onPicked],
+  );
+
+  const fromArchiveInput = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const list = e.target.files;
+      if (list && list.length > 0) onArchives(Array.from(list));
+      e.target.value = '';
+    },
+    [onArchives],
   );
 
   const onDrop = useCallback(
@@ -154,6 +188,63 @@ export function LocalImportSources({ showTakeout, scanning, disabled, onPicked, 
           </div>
         </section>
       )}
+
+      <section className={`${styles.card} ${styles.cardWide}`} aria-labelledby={cloudHeading}>
+        <h3 id={cloudHeading} className={styles.cardTitle}>
+          From another cloud
+        </h3>
+        <p className={styles.cardText}>
+          Download your files from another cloud drive as a .zip and choose it here. It is opened on this device and
+          its folders are recreated, encrypted, the same as a folder from this computer.
+        </p>
+        <label className={styles.providerField}>
+          <span>Moving from</span>
+          <select
+            className={styles.providerSelect}
+            value={providerId}
+            onChange={(e) => setProviderId(e.target.value as CloudProviderId)}
+            data-testid="cloud-export-provider"
+          >
+            {CLOUD_EXPORT_PROVIDERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <ol className={styles.providerSteps} aria-label={`Getting your files out of ${provider.name}`}>
+          {provider.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        {provider.note && <p className={styles.providerNote}>{provider.note}</p>}
+        <p className={styles.providerNote}>
+          Have its desktop app? The folder it syncs is already on this computer: choose that under From this computer
+          instead.
+        </p>
+        <div>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<FileArchive size={14} aria-hidden="true" />}
+            onClick={() => archiveInput.current?.click()}
+            disabled={disabled || scanning}
+          >
+            Choose .zip download
+          </Button>
+          <input
+            ref={archiveInput}
+            type="file"
+            multiple
+            accept=".zip,application/zip"
+            hidden
+            tabIndex={-1}
+            aria-hidden="true"
+            data-testid="cloud-export-input"
+            onChange={fromArchiveInput}
+          />
+        </div>
+      </section>
     </div>
   );
 }
