@@ -184,15 +184,25 @@ subject, `pat:`.
 ### 4.1 Client fan-out
 
 `key-recipients` is a server list, so a client that honours it seals to folder links and agents
-alike. Today only the web does. The other writers are brought level in the same change, one PR
-per repo, branch `feature/personal-access-tokens`:
+alike. Before #361 only the web did. The Drive clients and Notes were brought level in the same
+change, one PR per repo, branch `feature/personal-access-tokens`:
 
 | Client | Where |
 |---|---|
-| web | `api-drive/src/client.ts`, `sealToFolderRecipients` (already). The kind union gains `'agent'`. |
-| iOS apps + macOS Drive | `NeutrinoShared`: one `KeyRecipients` helper used after every encrypted upload into a folder |
-| Android | `neutrino_shared_android` `neutrino-core`: the same helper, used by Drive |
-| Windows | `neutrino-core`: the same, after upload in the sync engine |
+| web | `api-drive/src/client.ts`, `sealToFolderRecipients` (already). The kind union gains `'agent'`; `sealLinksCoveringFolder` also seals to agents after a move. |
+| shared, Apple | `neutrino_shared_ios` `NeutrinoCrypto/FolderKeyRecipients.swift`: `sealNewFile(fileID:dek:folderID:…)` |
+| iOS Drive | `E2EEUploader.finish`, which reopens the DEK from the pending-key record, so collected background transfers are covered |
+| iOS Notes | `NoteContentService.createNote` |
+| macOS Drive | `SyncEngine.upload` through `DriveAPIService.sealToFolderRecipients` |
+| shared, Android | `neutrino_shared_android` `NeutrinoApi.sealToFolderRecipients` / `keyRecipients` |
+| Android Drive | `Uploader.upload` (`Transfers.kt`) |
+| Windows | `neutrino-core` `Engine::seal_to_folder_recipients`, after `upload_new` |
+
+Each client caches a folder's list for a minute, so a batch of uploads asks once.
+
+Not yet wired: Docs, Sheets and Slides on iOS, Sheets on Android, and Atlas. Files they create in
+an agent's folder reach the agent through the owner's catch-up: the shield action on the token's
+row in Settings, or a move into the folder from the web.
 
 Fan-out is best effort in every client, as on the web. The file is already stored and the uploader
 can open it. A wrap that didn't reach the agent shows up in `unkeyed-files`, where the owner's
