@@ -1,0 +1,235 @@
+# Personal access tokens (#361)
+
+A **personal access token** (PAT) lets an agent or script act for one account with **scoped,
+resource-bound** access: read one calendar, manage one task list, list and read one Drive folder,
+write reports into another. It is the supported way for automation to reach Neutrino. Before PATs
+an automated client had three bad options: a browser login (full access and a 900 s token), an app
+password (CalDAV only, every calendar), or nothing for E2EE content.
+
+PATs are **deny by default**. An endpoint answers a PAT only after it opts in, names the
+permission it needs, and checks the resource.
+
+## 1. The token
+
+### Table: `personal_access_tokens` (migration `00162_auth__…`)
+
+| Column | |
+|---|---|
+| `id` | UUID |
+| `user_id` | owner |
+| `name` | "Home assistant agent", ≤ 100 chars |
+| `token_prefix` | the first 12 characters of the token (`ntp_` + 8), shown in the list |
+| `token_hash` | hex SHA-256 of the whole token |
+| `scopes` | JSON array of `{ "permission": "...", "resources": "*" \| ["id", …] }` |
+| `agent_public_key` | base64url X25519 public key; required when any scope is `drive:read` or `drive:write` |
+| `expires_at` | nullable. The UI defaults to 90 days. The API accepts `null` (never). |
+| `last_used_at`, `last_used_ip` | written at most once a minute per token |
+| `created_at`, `revoked_at` | |
+
+### Format
+
+`ntp_<id>_<secret>`. `<id>` is the row's UUID as 22 base62 characters and `<secret>` is 32 random
+bytes as 43 base62 characters. The `ntp_` prefix is greppable, so secret scanners and log
+redaction can find tokens. The token is shown **once**, in the create response.
+
+The secret is 256-bit random, so a single SHA-256 is enough. Lookup goes by the embedded id, then
+compares the hash in constant time, with no cache and no Argon2.
+
+### Presenting it
+
+* `Authorization: Bearer ntp_…` on `/api/v1`.
+* HTTP Basic on `/dav`, with the account email as the user and the token as the password.
+* **Never** in `?token=`. The JWT extractor's query fallback rejects anything starting with `ntp_`,
+  so a PAT can't end up in an access log.
+
+### Lifecycle
+
+* Create, list and revoke: `POST|GET /api/v1/auth/access-tokens`, `DELETE /api/v1/auth/access-tokens/{id}`.
+  These take `AuthenticatedUser`, so a PAT can never mint or revoke a PAT.
+* An expired or revoked token answers `401` with code `PAT_INVALID`.
+* "Sign out everywhere" and password reset revoke every PAT. A disabled, locked or deleted
+  account's tokens stop working, because every request re-checks the user row.
+* Revoking deletes the token's `pat:{id}` file key refs (§4).
+
+## 2. Scopes
+
+| Permission | Resources | Grants |
+|---|---|---|
+| `calendar:read` | calendar ids or `*` | calendars list (filtered), events, changes feed, reminders linked to an event in scope |
+| `calendar:write` | calendar ids or `*` | create, update and delete events and their occurrences; reminders on those events |
+| `tasks:read` | task list ids or `*` | task lists (filtered), tasks in a list in scope |
+| `tasks:write` | task list ids or `*` | create, update, complete, delete and reorder tasks, and add or remove list membership, all within lists in scope |
+| `drive:list` | folder ids (subtree) | folder contents, file and folder metadata |
+| `drive:read` | folder ids (subtree) | everything in `drive:list`, plus download content and this token's own file key (needs an agent key) |
+| `drive:write` | folder ids (subtree) | upload and new versions into the folder, create subfolders, rename, trash only (needs an agent key) |
+| `notes:read` / `notes:write` | folder ids | aliases, normalised to `drive:read` / `drive:write` when stored |
+
+Rules:
+
+* `write` does not imply `read` for calendars and tasks. The UI offers "read" and "read & write"
+  and stores both permissions.
+* `drive:read` implies `drive:list`. `drive:write` implies nothing more: an agent that writes
+  reports but never reads anything back gets only `drive:write`.
+* `*` is not allowed for Drive scopes. A Drive scope names folders.
+* Standalone reminders (no linked event) and tasks in no list are reachable only with resources `*`.
+* Creating or editing calendars and task lists, sharing, share links, keys, sessions, the account,
+  admin and PATs are **never** grantable.
+* Every scoped id must belong to the owner when the token is created. A folder or calendar deleted
+  later is simply not found.
+
+### Folder subtrees
+
+A folder scope covers the folder and everything below it **as it is now**. Every Drive check walks
+the item's current ancestry. A file moved out of a scoped folder disappears from the token, and
+one moved in appears. A moved-in file can't be opened until the owner seals it (§4), which is the
+same rule folder links follow.
+
+## 3. Enforcement
+
+### Principals
+
+`src/auth/access_tokens/principal.rs`:
+
+```rust
+pub enum Principal { User(AuthenticatedUser), Token(TokenPrincipal) }
+```
+
+* **`AuthenticatedUser` refuses PATs.** A bearer or query token starting with `ntp_` answers `403
+  PAT_NOT_ALLOWED`: "This endpoint can't be used with an access token". Every existing endpoint
+  stays closed to tokens, and nothing has to remember to check.
+* A handler opts in by taking `Principal` instead, and calls
+  `principal.require(Permission::CalendarRead)` for the coarse check. It then calls
+  `principal.allows(Permission::CalendarRead, &calendar_id)`, or uses a filter, for the resource.
+  A user principal passes every check.
+* Out-of-scope resources answer **`404`**, the same as another user's, so a token learns nothing
+  about what it can't see.
+
+### The route registry and its test
+
+`src/auth/access_tokens/routes.rs` holds `PAT_ROUTES: &[(method, path, Permission)]`, the list of
+every opted-in endpoint. Three things use it:
+
+1. **`pat_routes_are_declared`** scans `src/**/api.rs` for handlers whose arguments include
+   `Principal`. The test fails if one is missing from `PAT_ROUTES`, or if `PAT_ROUTES` names a route
+   no handler takes a `Principal` on. This plays the role `noPlaintextWrites.test.ts` plays for E2EE.
+2. OpenAPI: each opted-in path gets the `pat_auth` security scheme with its permission as the
+   scope, and the description says "Personal access tokens: `calendar:read`".
+3. Audit: the route pattern is recorded as matched.
+
+### Rate limit
+
+A token bucket per token id, held in memory: 600 requests a minute by default
+(`PAT_RATE_LIMIT_PER_MINUTE`), then `429` with `Retry-After`. It is checked in the PAT
+authentication path, so it applies to REST and CalDAV alike.
+
+## 4. E2EE: the agent key
+
+Drive content is end-to-end encrypted, so an agent needs its own key pair. This works the way
+folder links do (#321):
+
+* **The agent's key pair is generated off the server.** The Create dialog takes either a pasted
+  X25519 public key (base64url, 32 bytes), or a key the browser generates. In the second case the
+  browser offers `neutrino-agent-key.json` (`{ "version": 1, "publicKey", "secretKey" }`, base64url)
+  for download and then forgets it. The private key never reaches the server.
+* **Recipient subject `pat:{token id}`**, stored in `file_key_refs.user_id`, exactly as folder
+  links store `guest:{link id}`. Key version is always `1`. An agent key is never rotated in place:
+  a new key means a new token.
+* **Existing files.** `GET /auth/access-tokens/{id}/unkeyed-files` pages through encrypted files
+  under the token's `drive:read` folders that have no `pat:` key ref yet. The owner's browser opens
+  each DEK and seals it to the agent key with the existing `POST /drive/files/{id}/key/share`. The
+  web does this right after creating the token, and Settings shows a "seal N files" action whenever
+  some are left.
+* **Files added later.** `GET /drive/folders/{id}/key-recipients` adds recipients of kind `"agent"`
+  for every live token whose `drive:read` covers the folder. Every writing client already seals a
+  new file to everyone in that list, or will once it fans out (§4.1).
+* **Files the agent writes.** The agent encrypts locally, stores its own key ref with
+  `PUT /drive/files/{id}/key` (filed under `pat:{id}`, not the owner), and seals the DEK to every
+  `key-recipients` entry, which always includes the owner's current public key. The owner can
+  always open what an agent wrote. `POST …/key/share` from a token is accepted only for a
+  recipient that `key-recipients` lists for the file's folder.
+* **Revoking** deletes every `pat:{id}` key ref. Owner key rotation doesn't touch agent wraps.
+* `drive:list` needs no key. File and folder names are plaintext server-side. `encrypted_metadata`
+  is returned as stored and stays opaque without a key.
+* Calendar and tasks are plaintext server-side (`caldav.md`), so their scopes need no key.
+
+The agent's crypto is the existing sealed box (`crypto_box_seal` to an X25519 key) and the
+existing NEB1 file format. **No wire format changes.** Agents decrypt the same bytes the other
+clients do. Sealing a DEK to a link or an agent is the same `crypto_box_seal` every client already
+uses for its own key (`end-to-end-encryption.md`, "Folder links"). What's new is one more recipient
+subject, `pat:`.
+
+### 4.1 Client fan-out
+
+`key-recipients` is a server list, so a client that honours it seals to folder links and agents
+alike. Today only the web does. The other writers are brought level in the same change, one PR
+per repo, branch `feature/personal-access-tokens`:
+
+| Client | Where |
+|---|---|
+| web | `api-drive/src/client.ts`, `sealToFolderRecipients` (already). The kind union gains `'agent'`. |
+| iOS apps + macOS Drive | `NeutrinoShared`: one `KeyRecipients` helper used after every encrypted upload into a folder |
+| Android | `neutrino_shared_android` `neutrino-core`: the same helper, used by Drive |
+| Windows | `neutrino-core`: the same, after upload in the sync engine |
+
+Fan-out is best effort in every client, as on the web. The file is already stored and the uploader
+can open it. A wrap that didn't reach the agent shows up in `unkeyed-files`, where the owner's
+Settings page picks it up.
+
+## 5. CalDAV
+
+`/dav` accepts a PAT as the Basic password, told apart from an app password by its `ntp_` prefix.
+The email must be the token owner's. The token then:
+
+* sees only calendars in its `calendar:*` scopes and task lists in its `tasks:*` scopes, in the
+  home listing, `PROPFIND`, `REPORT` and the sync collection. Any other collection is `404`;
+* is refused `PUT`, `DELETE`, `MOVE` and `PROPPATCH` on a collection it can only read, with `403`;
+* is always refused `MKCALENDAR` (`403`), since creating calendars is never grantable.
+
+App passwords are unchanged.
+
+## 6. Audit
+
+### Table: `audit_events` (migration `00163_audit__…`)
+
+A platform-wide table. PATs are its first writer; other actors can follow.
+
+| Column | |
+|---|---|
+| `id` | |
+| `user_id` | the account acted on |
+| `actor_type` | `pat` (later `user`, `admin`, …) |
+| `actor_id` | the token id |
+| `action` | `METHOD route-pattern` for REST, `DAV METHOD` for CalDAV |
+| `resource_type`, `resource_id` | what the handler said it touched, when it said |
+| `status` | HTTP status |
+| `ip` | client address (through `ClientIpSource`) |
+| `created_at` | |
+
+A middleware on `/api/v1` writes a row after every request a `TokenPrincipal` made. The handler's
+`allows(...)` calls record the resource. Rows are kept 90 days (`AUDIT_RETENTION_DAYS`), and a
+worker job purges older ones. `GET /auth/access-tokens/{id}/activity` pages through a token's
+rows for its Settings view.
+
+Drive activity: an upload by a token records `pat:{id}` as the actor, and the activity feed shows
+the token's name ("uploaded by *Home assistant agent*").
+
+## 7. Settings → Access tokens
+
+A list with name, prefix, scope summary, created, last used, expiry and a revoke button. Each
+token links to its recent activity.
+
+Create: name, expiry (30 / 90 (default) / 365 days / never), and scope rows. Each row is an area
+(Calendar, Tasks, Drive, Notes), an access level, and a picker of calendars, lists or folders
+(or "all" where allowed). If any row needs a key, there is an agent-key step: paste a public key
+or generate one. The token is shown once, with a copy button. The browser then seals existing
+files to the agent key.
+
+## 8. OpenAPI
+
+A `pat_auth` HTTP bearer scheme (`ntp_…`) beside `bearer_auth`. Every path in `PAT_ROUTES` lists
+both and states its permission.
+
+## Out of scope
+
+Docs, Sheets and Slides real-time co-editing, Photos, third-party OAuth app registration, and the
+admin "disable PATs" flag and per-user admin view (not taken in v1).
