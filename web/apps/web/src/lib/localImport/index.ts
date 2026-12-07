@@ -20,3 +20,9 @@ export { runPool } from './pool';
 
 export { buildLocalImportSteps, LOCAL_IMPORT_CONCURRENCY, runLocalImportStep } from './runLocalImport';
 export type { LocalImportDeps, RunLocalImportStepArgs } from './runLocalImport';
+
+// `archive.ts` (zip.js) is deliberately not re-exported: import it on demand.
+export { ArchiveEntryFile, blobOf } from './archiveEntry';
+export type { ImportableFile } from './archiveEntry';
+export { CLOUD_EXPORT_PROVIDERS, cloudExportProvider } from './cloudExports';
+export type { CloudExportProvider, CloudProviderId } from './cloudExports';

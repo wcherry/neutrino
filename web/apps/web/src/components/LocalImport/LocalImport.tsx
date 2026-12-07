@@ -69,6 +69,7 @@ export function LocalImportPanel({ local, showTakeout = true, onStarted, classNa
             disabled={false}
             onPicked={local.addPicked}
             onPickedAsync={(p) => void local.addPickedAsync(p)}
+            onArchives={(files) => void local.addArchives(files)}
           />
           <LocalImportSummary local={local} blockedReason={blockedReason} onStart={() => void start()} />
           {!local.scan && local.error && <p className={styles.error}>{local.error}</p>}
