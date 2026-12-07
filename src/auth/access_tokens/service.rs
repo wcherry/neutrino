@@ -363,9 +363,7 @@ impl AccessTokensService {
             token_id: record.id,
             user_id: record.user_id,
             email,
-            name: record.name,
             scopes,
-            agent_public_key: record.agent_public_key,
             audit: None,
         })
     }
@@ -378,34 +376,6 @@ impl AccessTokensService {
             return Err(ApiError::new(401, "PAT_INVALID", "Invalid, expired or revoked access token"));
         }
         Ok(principal)
-    }
-
-    /// Live tokens of `owner_id` whose `wanted` scope names one of `folder_ids`, with their
-    /// agent keys: who a new file in those folders must also be sealed to.
-    pub fn agents_covering(
-        &self,
-        owner_id: &str,
-        folder_ids: &[String],
-        wanted: Permission,
-    ) -> Result<Vec<(String, String, String)>, ApiError> {
-        let mut conn = self.conn()?;
-        let rows = personal_access_tokens::table
-            .filter(personal_access_tokens::user_id.eq(owner_id))
-            .filter(personal_access_tokens::revoked_at.is_null())
-            .filter(personal_access_tokens::agent_public_key.is_not_null())
-            .select(AccessTokenRecord::as_select())
-            .load(&mut conn)
-            .map_err(db_error)?;
-        let now = Utc::now().naive_utc();
-        let mut out = Vec::new();
-        for r in rows.into_iter().filter(|r| r.is_live(now)) {
-            let Ok(scopes) = ScopeSet::from_json(&r.scopes) else { continue };
-            let roots = scopes.drive_roots(wanted);
-            if let Some(root) = folder_ids.iter().find(|f| roots.contains(f)) {
-                out.push((r.id.clone(), r.agent_public_key.clone().unwrap_or_default(), root.clone()));
-            }
-        }
-        Ok(out)
     }
 
     pub fn record_audit(&self, event: AuditEvent) {

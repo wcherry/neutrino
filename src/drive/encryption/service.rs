@@ -44,6 +44,42 @@ impl EncryptionService {
         })
     }
 
+    /// `set_file_key`, filed under `subject` rather than the caller's own subject: a personal
+    /// access token acting as `caller_id` stores the copy sealed to its agent key (#361).
+    pub fn set_file_key_for(
+        &self,
+        caller_id: &str,
+        file_id: &str,
+        subject: &str,
+        encrypted_file_key: &str,
+        key_version: i32,
+    ) -> Result<FileKeyRef, ApiError> {
+        self.permissions
+            .get_effective_role(caller_id, "file", file_id)?
+            .ok_or_else(|| ApiError::new(403, "FORBIDDEN", "Access denied"))?;
+        let id = Uuid::new_v4().to_string();
+        self.repo.upsert_file_key(NewFileKeyRef {
+            id: &id,
+            file_id,
+            user_id: subject,
+            encrypted_file_key,
+            key_version,
+        })
+    }
+
+    /// `get_file_key`, for the copy filed under `subject`.
+    pub fn get_file_key_for(
+        &self,
+        caller_id: &str,
+        file_id: &str,
+        subject: &str,
+    ) -> Result<Option<FileKeyRef>, ApiError> {
+        self.permissions
+            .get_effective_role(caller_id, "file", file_id)?
+            .ok_or_else(|| ApiError::new(403, "FORBIDDEN", "Access denied"))?;
+        self.repo.get_file_key(file_id, subject)
+    }
+
     /// Retrieve the caller's encrypted file key.
     pub fn get_file_key(
         &self,

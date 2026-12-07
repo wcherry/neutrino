@@ -19,6 +19,7 @@ pub mod sharing;
 pub mod storage;
 pub mod tags;
 pub mod teams;
+pub mod token_scope;
 pub mod version_retention;
 pub mod workspace;
 

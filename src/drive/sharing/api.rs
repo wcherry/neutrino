@@ -10,7 +10,9 @@ use crate::drive::sharing::{
 };
 use crate::drive::storage::api::StorageApiState;
 use crate::auth::email_verification::service::EmailVerificationService;
-use crate::shared::{ApiError, AuthenticatedUser, TokenService};
+use crate::auth::access_tokens::{Permission, Principal};
+use crate::drive::token_scope;
+use crate::shared::{ApiError, AuthenticatedUser, DbPool, TokenService};
 use actix_files::NamedFile;
 use actix_web::{delete, get, patch, post, put, web, HttpRequest, HttpResponse};
 use std::sync::Arc;
@@ -527,21 +529,28 @@ pub async fn create_guest_session(
         (status = 200, description = "Key recipients, excluding the caller", body = KeyRecipientsResponse),
         (status = 403, description = "No edit access to the folder"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "sharing"
 )]
 #[get("/folders/{folder_id}/key-recipients")]
 pub async fn get_folder_key_recipients(
     state: web::Data<SharingApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
 ) -> Result<web::Json<KeyRecipientsResponse>, ApiError> {
     let folder_id = path.into_inner();
-    Ok(web::Json(
-        state
-            .sharing_service
-            .key_recipients(&user.user_id, &folder_id)?,
-    ))
+    token_scope::ensure(&pool, &principal, Permission::DriveWrite, "folder", &folder_id)?;
+    let recipients = match principal.token() {
+        // A token writes as the owner, but its own key is the agent key: the owner is listed.
+        Some(token) => state.sharing_service.key_recipients_for(
+            principal.user_id(),
+            &folder_id,
+            &token.key_subject(),
+        )?,
+        None => state.sharing_service.key_recipients(principal.user_id(), &folder_id)?,
+    };
+    Ok(web::Json(recipients))
 }
 
 /// Encrypted files under a folder's link not yet sealed to the link key. Owners only.

@@ -57,6 +57,22 @@ pub const PAT_ROUTES: &[PatRoute] = &[
     route!("calendar::tasks::api::reorder_tasks", "POST", "/api/v1/calendar/tasks/reorder", TasksWrite),
     route!("calendar::tasks::api::add_task_to_list", "POST", "/api/v1/calendar/tasks/{id}/lists/{list_id}", TasksWrite),
     route!("calendar::tasks::api::remove_task_from_list", "DELETE", "/api/v1/calendar/tasks/{id}/lists/{list_id}", TasksWrite),
+    // ── Drive (folder subtrees; content is end-to-end encrypted to the agent key) ──
+    route!("drive::filesystem::api::get_folder_contents", "GET", "/api/v1/drive/folders/{id}", DriveList),
+    route!("drive::storage::api::get_file_info", "GET", "/api/v1/drive/files/{id}/info", DriveList),
+    route!("drive::storage::api::get_file_metadata", "GET", "/api/v1/drive/files/{id}/metadata", DriveList),
+    route!("drive::storage::api::download_file", "GET", "/api/v1/drive/files/{id}", DriveRead),
+    route!("drive::encryption::api::get_file_key", "GET", "/api/v1/drive/files/{id}/key", DriveRead),
+    route!("drive::storage::api::upload_file", "POST", "/api/v1/drive/files/upload", DriveWrite),
+    route!("drive::storage::api::autosave_file", "PUT", "/api/v1/drive/files/{id}/autosave", DriveWrite),
+    route!("drive::encryption::api::set_file_key", "PUT", "/api/v1/drive/files/{id}/key", DriveWrite),
+    route!("drive::encryption::api::share_file_key", "POST", "/api/v1/drive/files/{id}/key/share", DriveWrite),
+    route!("drive::sharing::api::get_folder_key_recipients", "GET", "/api/v1/drive/folders/{folder_id}/key-recipients", DriveWrite),
+    route!("drive::filesystem::api::create_folder", "POST", "/api/v1/drive/folders", DriveWrite),
+    route!("drive::filesystem::api::update_folder", "PATCH", "/api/v1/drive/folders/{id}", DriveWrite),
+    route!("drive::filesystem::api::trash_folder", "DELETE", "/api/v1/drive/folders/{id}", DriveWrite),
+    route!("drive::filesystem::api::update_file", "PATCH", "/api/v1/drive/files/{id}", DriveWrite),
+    route!("drive::filesystem::api::trash_file", "DELETE", "/api/v1/drive/files/{id}", DriveWrite),
 ];
 
 #[cfg(test)]

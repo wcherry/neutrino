@@ -10,7 +10,9 @@ use crate::drive::filesystem::{
     service::FilesystemService,
 };
 use crate::drive::permissions::repository::PermissionsRepository;
-use crate::shared::{ApiError, AuthenticatedUser};
+use crate::auth::access_tokens::{Permission, Principal};
+use crate::drive::token_scope;
+use crate::shared::{ApiError, AuthenticatedUser, DbPool};
 use actix_web::{delete, get, patch, post, web, HttpResponse};
 use serde::Serialize;
 use std::sync::Arc;
@@ -35,18 +37,21 @@ pub struct FilesystemApiState {
         (status = 201, description = "Folder created", body = FolderResponse),
         (status = 400, description = "Invalid request"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "filesystem"
 )]
 #[post("/folders")]
 pub async fn create_folder(
     state: web::Data<FilesystemApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     body: web::Json<CreateFolderRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    let body = body.into_inner();
+    token_scope::ensure_destination(&pool, &principal, Permission::DriveWrite, body.parent_id.as_deref())?;
     let folder = state
         .filesystem_service
-        .create_folder(&user, body.into_inner())
+        .create_folder(&principal.acting_user(), body)
         .await?;
     Ok(HttpResponse::Created().json(folder))
 }
@@ -71,21 +76,24 @@ pub async fn create_folder(
         (status = 200, description = "Folder contents", body = FolderContentsResponse),
         (status = 404, description = "Folder not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:list"])),
     tag = "filesystem"
 )]
 #[get("/folders/{id}")]
 pub async fn get_folder_contents(
     state: web::Data<FilesystemApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     query: web::Query<FolderContentsQuery>,
 ) -> Result<web::Json<FolderContentsResponse>, ApiError> {
     let folder_id = path.into_inner();
-    let contents =
-        state
-            .filesystem_service
-            .get_folder_contents(&user.user_id, Some(&folder_id), &query)?;
+    token_scope::ensure(&pool, &principal, Permission::DriveList, "folder", &folder_id)?;
+    let contents = state.filesystem_service.get_folder_contents(
+        principal.user_id(),
+        Some(&folder_id),
+        &query,
+    )?;
     Ok(web::Json(contents))
 }
 
@@ -133,21 +141,24 @@ pub async fn get_recent(
         (status = 200, description = "Folder updated", body = FolderResponse),
         (status = 404, description = "Folder not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "filesystem"
 )]
 #[patch("/folders/{id}")]
 pub async fn update_folder(
     state: web::Data<FilesystemApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     body: web::Json<UpdateFolderRequest>,
 ) -> Result<web::Json<FolderResponse>, ApiError> {
     let folder_id = path.into_inner();
-    let folder =
-        state
-            .filesystem_service
-            .update_folder(&user.user_id, &folder_id, body.into_inner())?;
+    token_scope::ensure_inside(&pool, &principal, Permission::DriveWrite, &folder_id)?;
+    let folder = state.filesystem_service.update_folder(
+        principal.user_id(),
+        &folder_id,
+        body.into_inner(),
+    )?;
     Ok(web::Json(folder))
 }
 
@@ -163,19 +174,21 @@ pub async fn update_folder(
         (status = 204, description = "Folder moved to trash"),
         (status = 404, description = "Folder not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "filesystem"
 )]
 #[delete("/folders/{id}")]
 pub async fn trash_folder(
     state: web::Data<FilesystemApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
     let folder_id = path.into_inner();
+    token_scope::ensure_inside(&pool, &principal, Permission::DriveWrite, &folder_id)?;
     state
         .filesystem_service
-        .trash_folder(&user.user_id, &folder_id)?;
+        .trash_folder(principal.user_id(), &folder_id)?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -194,20 +207,26 @@ pub async fn trash_folder(
         (status = 200, description = "File updated", body = FileResponse),
         (status = 404, description = "File not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "filesystem"
 )]
 #[patch("/files/{id}")]
 pub async fn update_file(
     state: web::Data<FilesystemApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     body: web::Json<UpdateFileRequest>,
 ) -> Result<web::Json<FileResponse>, ApiError> {
     let file_id = path.into_inner();
+    let body = body.into_inner();
+    token_scope::ensure(&pool, &principal, Permission::DriveWrite, "file", &file_id)?;
+    if let Some(destination) = &body.folder_id {
+        token_scope::ensure_destination(&pool, &principal, Permission::DriveWrite, destination.as_deref())?;
+    }
     let file = state
         .filesystem_service
-        .update_file(&user.user_id, &file_id, body.into_inner())?;
+        .update_file(principal.user_id(), &file_id, body)?;
     Ok(web::Json(file))
 }
 
@@ -222,19 +241,21 @@ pub async fn update_file(
     responses(
         (status = 204, description = "File moved to trash"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "filesystem"
 )]
 #[delete("/files/{id}")]
 pub async fn trash_file(
     state: web::Data<FilesystemApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
     let file_id = path.into_inner();
+    token_scope::ensure(&pool, &principal, Permission::DriveWrite, "file", &file_id)?;
     state
         .filesystem_service
-        .trash_file(&user.user_id, &file_id)?;
+        .trash_file(principal.user_id(), &file_id)?;
     Ok(HttpResponse::NoContent().finish())
 }
 

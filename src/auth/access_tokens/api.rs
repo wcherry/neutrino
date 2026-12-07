@@ -11,7 +11,13 @@ use super::dto::{
 use super::routes::PAT_ROUTES;
 use super::scopes::Scope;
 use super::service::AccessTokensService;
-use crate::shared::{ApiError, AuthenticatedUser};
+use super::principal::key_subject;
+use super::scopes::{Permission, ScopeSet};
+use crate::drive::sharing::repository::SharingRepository;
+use crate::shared::{ApiError, AuthenticatedUser, DbPool};
+
+/// Files per page of `unkeyed-files`.
+const UNKEYED_PAGE: i64 = 200;
 
 /// List the caller's access tokens.
 ///
@@ -103,6 +109,54 @@ pub async fn access_token_activity(
     Ok(web::Json(service.activity(&user, &path.into_inner(), query.before.as_deref())?))
 }
 
+/// Encrypted files the token's agent key can't open yet.
+///
+/// Lists files under the token's `drive:read` folders with no key sealed to `pat:{id}`. The
+/// owner's client opens each DEK and seals it to `publicKey` with `POST /drive/files/{id}/key/share`
+/// (`recipientId` = `keySubject`), then asks again while `hasMore`. This is how files that were
+/// there before the token, moved in, or added by a client that didn't seal to the agent become
+/// readable to it.
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/access-tokens/{id}/unkeyed-files",
+    params(("id" = String, Path, description = "Access token id")),
+    responses(
+        (status = 200, description = "A page of files to seal to the agent key", body = UnkeyedFilesForTokenResponse),
+        (status = 404, description = "No such access token, or it has no agent key"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "access-tokens"
+)]
+#[get("/access-tokens/{id}/unkeyed-files")]
+pub async fn access_token_unkeyed_files(
+    service: web::Data<Arc<AccessTokensService>>,
+    pool: web::Data<DbPool>,
+    user: AuthenticatedUser,
+    path: web::Path<String>,
+) -> Result<web::Json<UnkeyedFilesForTokenResponse>, ApiError> {
+    let record = service.find_own(&user.user_id, &path.into_inner())?;
+    let public_key = record
+        .agent_public_key
+        .clone()
+        .ok_or_else(|| ApiError::not_found("This access token has no agent key"))?;
+    let roots = ScopeSet::from_json(&record.scopes)
+        .map(|s| s.drive_roots(Permission::DriveRead))
+        .unwrap_or_default();
+    let subject = key_subject(&record.id);
+    let folders = crate::drive::token_scope::subtree(&pool, &roots)?;
+    let file_ids = if folders.is_empty() {
+        Vec::new()
+    } else {
+        SharingRepository::new(pool.get_ref().clone()).unkeyed_files(&folders, &subject, UNKEYED_PAGE)?
+    };
+    Ok(web::Json(UnkeyedFilesForTokenResponse {
+        has_more: file_ids.len() as i64 >= UNKEYED_PAGE,
+        key_subject: subject,
+        public_key,
+        file_ids,
+    }))
+}
+
 /// Every endpoint an access token can call, and the permission each needs. Everything else
 /// refuses tokens.
 #[utoipa::path(
@@ -133,12 +187,13 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .service(list_access_tokens)
         .service(create_access_token)
         .service(revoke_access_token)
-        .service(access_token_activity);
+        .service(access_token_activity)
+        .service(access_token_unkeyed_files);
 }
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(list_access_tokens, create_access_token, revoke_access_token, access_token_activity, list_pat_routes),
+    paths(list_access_tokens, create_access_token, revoke_access_token, access_token_activity, list_pat_routes, access_token_unkeyed_files),
     components(schemas(
         AccessTokenResponse,
         ListAccessTokensResponse,

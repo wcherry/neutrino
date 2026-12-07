@@ -153,11 +153,19 @@ folder links do (#321):
 * **Files added later.** `GET /drive/folders/{id}/key-recipients` adds recipients of kind `"agent"`
   for every live token whose `drive:read` covers the folder. Every writing client already seals a
   new file to everyone in that list, or will once it fans out (§4.1).
-* **Files the agent writes.** The agent encrypts locally, stores its own key ref with
-  `PUT /drive/files/{id}/key` (filed under `pat:{id}`, not the owner), and seals the DEK to every
-  `key-recipients` entry, which always includes the owner's current public key. The owner can
-  always open what an agent wrote. `POST …/key/share` from a token is accepted only for a
-  recipient that `key-recipients` lists for the file's folder.
+* **Files the agent writes.** The agent encrypts locally and uploads into a scoped folder. The
+  upload's `encrypted_file_key` field is the DEK **sealed to the owner** (with the owner's
+  `keyVersion`), because the file lands in the owner's Drive and that field is the uploader-account's
+  copy. The agent stores its own copy with `PUT /drive/files/{id}/key`, which is filed under
+  `pat:{id}` when the caller is a token, and seals to every other `key-recipients` entry with
+  `POST …/key/share`. A token's `key-recipients` lists the owner (with their active key) as well,
+  so an agent can always find it. The owner can always open what an agent wrote. `POST …/key/share`
+  from a token is accepted only for a recipient that `key-recipients` lists for the file's folder:
+  a token never shares a file onward.
+* **Reading.** `GET /drive/files/{id}/key` from a token returns the copy filed under `pat:{id}`,
+  never the owner's. Permission checks treat a `pat:{id}` subject as `viewer` inside its live
+  `drive:read` folders, so the owner's `key/share` to it passes the usual "recipient has access"
+  check, and fails outside them.
 * **Revoking** deletes every `pat:{id}` key ref. Owner key rotation doesn't touch agent wraps.
 * `drive:list` needs no key. File and folder names are plaintext server-side. `encrypted_metadata`
   is returned as stored and stays opaque without a key.
@@ -185,6 +193,18 @@ per repo, branch `feature/personal-access-tokens`:
 Fan-out is best effort in every client, as on the web. The file is already stored and the uploader
 can open it. A wrap that didn't reach the agent shows up in `unkeyed-files`, where the owner's
 Settings page picks it up.
+
+### 4.2 Drive endpoints open to tokens
+
+| Permission | Endpoints |
+|---|---|
+| `drive:list` | `GET /drive/folders/{id}` (contents), `GET /drive/files/{id}/info`, `GET /drive/files/{id}/metadata` |
+| `drive:read` | the above, plus `GET /drive/files/{id}` (content) and `GET /drive/files/{id}/key` |
+| `drive:write` | `POST /drive/files/upload`, `PUT /drive/files/{id}/autosave` (new content), `PUT /drive/files/{id}/key`, `POST /drive/files/{id}/key/share`, `GET /drive/folders/{id}/key-recipients`, `POST /drive/folders`, `PATCH /drive/folders/{id}`, `DELETE /drive/folders/{id}`, `PATCH /drive/files/{id}`, `DELETE /drive/files/{id}` (trash) |
+
+The scoped folder itself is the edge of the token's reach. A token can't rename, move or trash it,
+or put anything at the Drive root. Every whole-Drive listing (`/drive/files`, `/recent`,
+`/starred`, search) stays closed. Checks are in `drive::token_scope`.
 
 ## 5. CalDAV
 

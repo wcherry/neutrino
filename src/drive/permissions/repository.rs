@@ -285,6 +285,17 @@ impl PermissionsRepository {
     }
 
     /// Whether a file or folder exists, is not in the trash and is not a team's.
+    /// The role a personal access token's key subject (`pat:{id}`) holds over a resource: `viewer`
+    /// inside its live `drive:read` folders (#361), so the owner can seal file keys to it.
+    pub fn pat_subject_role(
+        &self,
+        subject: &str,
+        resource_type: &str,
+        resource_id: &str,
+    ) -> Result<Option<String>, ApiError> {
+        crate::drive::token_scope::pat_subject_role(&self.pool, subject, resource_type, resource_id)
+    }
+
     pub fn is_live_personal_resource(
         &self,
         resource_type: &str,

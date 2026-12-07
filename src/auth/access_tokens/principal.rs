@@ -24,9 +24,7 @@ pub struct TokenPrincipal {
     pub token_id: String,
     pub user_id: String,
     pub email: String,
-    pub name: String,
     pub scopes: ScopeSet,
-    pub agent_public_key: Option<String>,
     pub(crate) audit: Option<AuditSlot>,
 }
 
