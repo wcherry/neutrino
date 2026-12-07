@@ -14,6 +14,7 @@ use crate::schema::events;
 use crate::shared::{ApiError, AuthenticatedUser};
 use chrono::{NaiveDateTime, Utc};
 use diesel::prelude::*;
+use std::collections::HashSet;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -39,6 +40,17 @@ impl EventsService {
         user: &AuthenticatedUser,
         query: ListEventsQuery,
     ) -> Result<ListEventsResponse, ApiError> {
+        self.list_events_in(user, query, None)
+    }
+
+    /// `list_events`, limited to the events in `calendars` when given (an access token's
+    /// scope). An event in no calendar is in none of them.
+    pub fn list_events_in(
+        &self,
+        user: &AuthenticatedUser,
+        query: ListEventsQuery,
+        calendars: Option<&HashSet<String>>,
+    ) -> Result<ListEventsResponse, ApiError> {
         let from = query.from.as_deref().map(parse_dt).transpose()?;
         let to = query.to.as_deref().map(parse_dt).transpose()?;
         let mut records = self.repo.find_by_user(&user.user_id, from, to)?;
@@ -50,7 +62,11 @@ impl EventsService {
                 .collect();
             records.extend(self.repo.find_exceptions_of(&series)?);
         }
-        let events = records.into_iter().map(|r| self.response(r)).collect();
+        let events = records
+            .into_iter()
+            .filter(|r| in_calendars(r, calendars))
+            .map(|r| self.response(r))
+            .collect();
         Ok(ListEventsResponse { events })
     }
 
@@ -457,6 +473,17 @@ impl EventsService {
         user: &AuthenticatedUser,
         query: EventChangesQuery,
     ) -> Result<EventChangesResponse, ApiError> {
+        self.changes_in(user, query, None)
+    }
+
+    /// `changes`, limited to `calendars` when given. Deleted rows keep their calendar, so a
+    /// token isn't told about deletions outside its scope either.
+    pub fn changes_in(
+        &self,
+        user: &AuthenticatedUser,
+        query: EventChangesQuery,
+        calendars: Option<&HashSet<String>>,
+    ) -> Result<EventChangesResponse, ApiError> {
         let now = Utc::now().naive_utc();
         let cursor = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
         let empty = |full_resync_required| EventChangesResponse {
@@ -474,6 +501,9 @@ impl EventsService {
         let mut events = vec![];
         let mut deleted_ids = vec![];
         for record in self.repo.find_changed_since(&user.user_id, since)? {
+            if !in_calendars(&record, calendars) {
+                continue;
+            }
             if record.deleted_at.is_some() {
                 deleted_ids.push(record.id);
             } else if query.exceptions || !record.is_exception() {
@@ -563,6 +593,14 @@ fn event_to_response(r: EventRecord, attendees: Vec<String>) -> EventResponse {
         cancelled: r.cancelled,
         calendar_id: r.calendar_id,
         availability: Availability::from_stored(&r.availability),
+    }
+}
+
+/// Whether `record` is in one of `calendars`; everything is when there is no limit.
+fn in_calendars(record: &EventRecord, calendars: Option<&HashSet<String>>) -> bool {
+    match calendars {
+        None => true,
+        Some(ids) => record.calendar_id.as_ref().is_some_and(|c| ids.contains(c)),
     }
 }
 

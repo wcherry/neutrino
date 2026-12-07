@@ -557,6 +557,12 @@ async fn main() -> std::io::Result<()> {
     });
     let dav_purge_pool = pool.clone();
 
+    // Personal access tokens (#361): agents and scripts, scoped to calendars, task lists and
+    // folders. Shared by the `/auth/access-tokens` routes, the `Principal` extractor and `/dav`.
+    let access_tokens_service = Arc::new(auth::access_tokens::service::AccessTokensService::from_env(pool.clone()));
+    let access_tokens_data = web::Data::new(access_tokens_service.clone());
+    tokio::spawn(auth::access_tokens::audit::run_retention(access_tokens_service.clone()));
+
     // Reminder engine background worker
     let engine_repo = cal_reminders_repo.clone();
     tokio::spawn(async move {
@@ -809,8 +815,10 @@ async fn main() -> std::io::Result<()> {
         tasks: cal_tasks_service,
         calendars: cal_calendars_service,
         app_passwords: app_passwords_service,
+        access_tokens: access_tokens_service.clone(),
         client_ip: signup_guard_config.client_ip.clone(),
     });
+    let client_ip_data = web::Data::new(signup_guard_config.client_ip.clone());
     let signup_guard = Arc::new(auth::signup_guard::service::SignupGuard::new(
         Arc::new(auth::signup_guard::repository::SignupGuardRepository::new(pool.clone())),
         signup_guard_config.clone(),
@@ -1429,6 +1437,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(auth::keyvault::api::KeyVaultApiDoc::openapi());
         doc.merge(calendar::calendars::api::CalendarsApiDoc::openapi());
         doc.merge(auth::app_passwords::api::AppPasswordsApiDoc::openapi());
+        doc.merge(auth::access_tokens::api::AccessTokensApiDoc::openapi());
         doc.merge(calendar::events::api::EventsApiDoc::openapi());
         doc.merge(calendar::task_places::api::TaskPlacesApiDoc::openapi());
         doc.merge(calendar::reminders::api::RemindersApiDoc::openapi());
@@ -1528,6 +1537,8 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .app_data(cal_connections_state.clone())
             .app_data(cal_tasks_state.clone())
             .app_data(app_passwords_state.clone())
+            .app_data(access_tokens_data.clone())
+            .app_data(client_ip_data.clone())
             .app_data(dav_state.clone())
             // Docs
             .app_data(docs_collab_repo.clone())
@@ -1622,6 +1633,8 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     // and method itself, and is inert for reads and for failed writes.
                     // See `shared::drive_events`.
                     .wrap(from_fn(shared::drive_events::broadcast_drive_changes))
+                    // One `audit_events` row per request made with a personal access token.
+                    .wrap(from_fn(auth::access_tokens::audit::record_token_requests))
                     .configure(auth::api::configure)
                     .configure(auth::signup_guard::api::configure)
                     .configure(auth::invites::api::configure)

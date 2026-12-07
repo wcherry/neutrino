@@ -2,6 +2,7 @@ use crate::calendar::calendars::{
     dto::{CalendarResponse, CreateCalendarRequest, ListCalendarsResponse, UpdateCalendarRequest},
     service::CalendarsService,
 };
+use crate::auth::access_tokens::{Permission, Principal};
 use crate::shared::{ApiError, AuthenticatedUser};
 use actix_web::{delete, get, patch, post, web, HttpResponse};
 use std::sync::Arc;
@@ -19,15 +20,20 @@ pub struct CalendarsApiState {
     get,
     path = "/api/v1/calendar/calendars",
     responses((status = 200, description = "The caller's calendars", body = ListCalendarsResponse)),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:read"])),
     tag = "calendars"
 )]
 #[get("/calendars")]
 pub async fn list_calendars(
     state: web::Data<CalendarsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
 ) -> Result<web::Json<ListCalendarsResponse>, ApiError> {
-    Ok(web::Json(state.calendars_service.list(&user)?))
+    principal.require(Permission::CalendarRead)?;
+    let mut listed = state.calendars_service.list(&principal.acting_user())?;
+    if let Some(ids) = principal.ids(Permission::CalendarRead) {
+        listed.calendars.retain(|c| ids.contains(&c.id));
+    }
+    Ok(web::Json(listed))
 }
 
 /// Create a calendar.

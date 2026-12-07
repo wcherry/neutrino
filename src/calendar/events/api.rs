@@ -6,7 +6,8 @@ use crate::calendar::events::{
     },
     service::EventsService,
 };
-use crate::shared::{ApiError, AuthenticatedUser};
+use crate::auth::access_tokens::{Permission, Principal};
+use crate::shared::ApiError;
 use actix_web::{delete, get, post, put, web, HttpResponse};
 use std::sync::Arc;
 use utoipa::OpenApi;
@@ -32,18 +33,22 @@ pub struct EventsApiState {
     responses(
         (status = 200, description = "List of events", body = ListEventsResponse),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:read"])),
     tag = "events"
 )]
 #[get("/events")]
 pub async fn list_events(
     state: web::Data<EventsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     query: web::Query<ListEventsQuery>,
 ) -> Result<web::Json<ListEventsResponse>, ApiError> {
-    let result = state
-        .events_service
-        .list_events(&user, query.into_inner())?;
+    principal.require(Permission::CalendarRead)?;
+    let calendars = principal.ids(Permission::CalendarRead);
+    let result = state.events_service.list_events_in(
+        &principal.acting_user(),
+        query.into_inner(),
+        calendars.as_ref(),
+    )?;
     Ok(web::Json(result))
 }
 
@@ -59,18 +64,34 @@ pub async fn list_events(
         (status = 201, description = "Event created", body = EventResponse),
         (status = 400, description = "Invalid request"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "events"
 )]
 #[post("/events")]
 pub async fn create_event(
     state: web::Data<EventsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     body: web::Json<CreateEventRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    principal.require(Permission::CalendarWrite)?;
+    let body = body.into_inner();
+    if principal.token().is_some() {
+        // A token names the calendar: "the default" is whichever one the owner picked, and may
+        // not be one the token can write to.
+        match body.calendar_id.as_deref() {
+            Some(id) => principal.ensure(Permission::CalendarWrite, "calendar", id)?,
+            None if principal.allows_all(Permission::CalendarWrite) => {}
+            None => {
+                return Err(ApiError::bad_request(
+                    "Name a calendarId this access token can write to",
+                ))
+            }
+        }
+    }
     let event = state
         .events_service
-        .create_event(&user, body.into_inner())?;
+        .create_event(&principal.acting_user(), body)?;
+    principal.record("event", &event.id);
     Ok(HttpResponse::Created().json(event))
 }
 
@@ -85,16 +106,20 @@ pub async fn create_event(
         (status = 200, description = "Event", body = EventResponse),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:read"])),
     tag = "events"
 )]
 #[get("/events/{id}")]
 pub async fn get_event(
     state: web::Data<EventsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     path: web::Path<String>,
 ) -> Result<web::Json<EventResponse>, ApiError> {
-    let event = state.events_service.get_event(&user, &path.into_inner())?;
+    let id = path.into_inner();
+    principal.require(Permission::CalendarRead)?;
+    let event = state.events_service.get_event(&principal.acting_user(), &id)?;
+    principal.record("event", &id);
+    ensure_calendar(&principal, Permission::CalendarRead, event.calendar_id.as_deref())?;
     Ok(web::Json(event))
 }
 
@@ -111,19 +136,25 @@ pub async fn get_event(
         (status = 200, description = "Event updated", body = EventResponse),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "events"
 )]
 #[put("/events/{id}")]
 pub async fn update_event(
     state: web::Data<EventsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     path: web::Path<String>,
     body: web::Json<UpdateEventRequest>,
 ) -> Result<web::Json<EventResponse>, ApiError> {
+    let id = path.into_inner();
+    let body = body.into_inner();
+    ensure_event(&state, &principal, &id, Permission::CalendarWrite)?;
+    if let Some(to) = body.calendar_id.as_deref().filter(|c| !c.is_empty()) {
+        principal.ensure(Permission::CalendarWrite, "calendar", to)?;
+    }
     let event = state
         .events_service
-        .update_event(&user, &path.into_inner(), body.into_inner())?;
+        .update_event(&principal.acting_user(), &id, body)?;
     Ok(web::Json(event))
 }
 
@@ -144,19 +175,21 @@ pub async fn update_event(
         (status = 204, description = "Event deleted"),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "events"
 )]
 #[delete("/events/{id}")]
 pub async fn delete_event(
     state: web::Data<EventsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     path: web::Path<String>,
     query: web::Query<DeleteEventQuery>,
 ) -> Result<HttpResponse, ApiError> {
+    let id = path.into_inner();
+    ensure_event(&state, &principal, &id, Permission::CalendarWrite)?;
     state.events_service.delete_event_from(
-        &user,
-        &path.into_inner(),
+        &principal.acting_user(),
+        &id,
         query.from_occurrence.as_deref(),
     )?;
     Ok(HttpResponse::NoContent().finish())
@@ -180,21 +213,24 @@ pub async fn delete_event(
         (status = 400, description = "Not a recurring event, or a rule was given"),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "events"
 )]
 #[put("/events/{id}/occurrences/{original_start}")]
 pub async fn edit_occurrence(
     state: web::Data<EventsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     path: web::Path<(String, String)>,
     body: web::Json<UpdateEventRequest>,
 ) -> Result<web::Json<EventResponse>, ApiError> {
     let (id, original_start) = path.into_inner();
-    let event =
-        state
-            .events_service
-            .edit_occurrence(&user, &id, &original_start, body.into_inner())?;
+    ensure_event(&state, &principal, &id, Permission::CalendarWrite)?;
+    let event = state.events_service.edit_occurrence(
+        &principal.acting_user(),
+        &id,
+        &original_start,
+        body.into_inner(),
+    )?;
     Ok(web::Json(event))
 }
 
@@ -211,19 +247,20 @@ pub async fn edit_occurrence(
         (status = 400, description = "Not a recurring event"),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "events"
 )]
 #[delete("/events/{id}/occurrences/{original_start}")]
 pub async fn cancel_occurrence(
     state: web::Data<EventsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     path: web::Path<(String, String)>,
 ) -> Result<HttpResponse, ApiError> {
     let (id, original_start) = path.into_inner();
+    ensure_event(&state, &principal, &id, Permission::CalendarWrite)?;
     state
         .events_service
-        .cancel_occurrence(&user, &id, &original_start)?;
+        .cancel_occurrence(&principal.acting_user(), &id, &original_start)?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -242,19 +279,25 @@ pub async fn cancel_occurrence(
         (status = 400, description = "Not a recurring event"),
         (status = 404, description = "Not found"),
     ),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:write"])),
     tag = "events"
 )]
 #[post("/events/{id}/split")]
 pub async fn split_event(
     state: web::Data<EventsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     path: web::Path<String>,
     body: web::Json<SplitEventRequest>,
 ) -> Result<web::Json<EventResponse>, ApiError> {
+    let id = path.into_inner();
+    let body = body.into_inner();
+    ensure_event(&state, &principal, &id, Permission::CalendarWrite)?;
+    if let Some(to) = body.changes.calendar_id.as_deref().filter(|c| !c.is_empty()) {
+        principal.ensure(Permission::CalendarWrite, "calendar", to)?;
+    }
     let event = state
         .events_service
-        .split_event(&user, &path.into_inner(), body.into_inner())?;
+        .split_event(&principal.acting_user(), &id, body)?;
     Ok(web::Json(event))
 }
 
@@ -267,18 +310,52 @@ pub async fn split_event(
     path = "/api/v1/calendar/events/changes",
     params(("since" = Option<String>, Query, description = "The previous response's cursor")),
     responses((status = 200, description = "Changes since the cursor", body = EventChangesResponse)),
-    security(("bearer_auth" = [])),
+    security(("bearer_auth" = []), ("pat_auth" = ["calendar:read"])),
     tag = "events"
 )]
 #[get("/events/changes")]
 pub async fn event_changes(
     state: web::Data<EventsApiState>,
-    user: AuthenticatedUser,
+    principal: Principal,
     query: web::Query<EventChangesQuery>,
 ) -> Result<web::Json<EventChangesResponse>, ApiError> {
-    Ok(web::Json(
-        state.events_service.changes(&user, query.into_inner())?,
-    ))
+    principal.require(Permission::CalendarRead)?;
+    let calendars = principal.ids(Permission::CalendarRead);
+    Ok(web::Json(state.events_service.changes_in(
+        &principal.acting_user(),
+        query.into_inner(),
+        calendars.as_ref(),
+    )?))
+}
+
+/// The event's calendar, checked against what an access token may do there. A no-op for the
+/// account holder. `404` for an event outside the token's calendars, as for another account's.
+fn ensure_event(
+    state: &EventsApiState,
+    principal: &Principal,
+    id: &str,
+    wanted: Permission,
+) -> Result<(), ApiError> {
+    principal.require(wanted)?;
+    if principal.token().is_none() {
+        return Ok(());
+    }
+    principal.record("event", id);
+    let event = state.events_service.get_event(&principal.acting_user(), id)?;
+    ensure_calendar(principal, wanted, event.calendar_id.as_deref())
+}
+
+/// An event in no calendar is reachable only by a token whose scope is the whole area (`*`).
+pub(crate) fn ensure_calendar(
+    principal: &Principal,
+    wanted: Permission,
+    calendar_id: Option<&str>,
+) -> Result<(), ApiError> {
+    match calendar_id {
+        Some(id) => principal.ensure(wanted, "calendar", id),
+        None if principal.allows_all(wanted) => Ok(()),
+        None => Err(ApiError::not_found("Not found")),
+    }
 }
 
 pub fn configure(cfg: &mut web::ServiceConfig) {

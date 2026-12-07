@@ -951,11 +951,9 @@ fn put_task(
                     geo_lat: f.geofence.map(|g| g.0),
                     geo_lng: f.geofence.map(|g| g.1),
                     geo_radius_m: f.geofence.map(|g| g.2),
+                    list_id: coll.list_id().map(str::to_string),
                 },
             )?;
-            if let Some(list) = coll.list_id() {
-                state.tasks.add_task_to_list(user, &created.id, list)?;
-            }
             if f.done {
                 state.tasks.update_task(
                     user,

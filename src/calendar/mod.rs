@@ -8,6 +8,7 @@ pub mod reminder_engine;
 pub mod reminders;
 pub mod task_places;
 pub mod tasks;
+pub mod token_scope;
 
 use actix_web::web;
 

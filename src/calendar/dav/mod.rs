@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use actix_web::web;
 
+use crate::auth::access_tokens::service::AccessTokensService;
 use crate::auth::app_passwords::service::AppPasswordsService;
 use crate::auth::signup_guard::client_ip::ClientIpSource;
 use crate::calendar::calendars::service::CalendarsService;
@@ -29,6 +30,9 @@ pub struct DavState {
     pub tasks: Arc<TasksService>,
     pub calendars: Arc<CalendarsService>,
     pub app_passwords: Arc<AppPasswordsService>,
+    /// Personal access tokens, accepted as the Basic password (`ntp_…`) and limited to the
+    /// calendars and task lists in their scopes.
+    pub access_tokens: Arc<AccessTokensService>,
     /// Where the caller's address is read from, for the per-IP sign-in failure count. Behind a
     /// proxy the socket's address is the proxy's, and counting that would let one person's
     /// typos lock everyone out.

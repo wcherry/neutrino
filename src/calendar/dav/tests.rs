@@ -70,6 +70,7 @@ fn harness() -> Harness {
         tasks,
         calendars: Arc::new(CalendarsService::new(pool.clone())),
         app_passwords,
+        access_tokens: Arc::new(crate::auth::access_tokens::service::AccessTokensService::new(pool.clone(), 600)),
         client_ip: ClientIpSource::default(),
     });
     Harness { pool, state, user, auth }

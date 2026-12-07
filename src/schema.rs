@@ -1416,6 +1416,42 @@ diesel::table! {
 
 diesel::joinable!(app_passwords -> users (user_id));
 
+// ── Added in migrations 162–163: personal access tokens and the audit log (#361) ──
+diesel::table! {
+    personal_access_tokens (id) {
+        id -> Text,
+        user_id -> Text,
+        name -> Text,
+        token_prefix -> Text,
+        token_hash -> Text,
+        // JSON array of `{ "permission", "resources" }`.
+        scopes -> Text,
+        agent_public_key -> Nullable<Text>,
+        expires_at -> Nullable<Timestamp>,
+        last_used_at -> Nullable<Timestamp>,
+        last_used_ip -> Nullable<Text>,
+        created_at -> Timestamp,
+        revoked_at -> Nullable<Timestamp>,
+    }
+}
+
+diesel::table! {
+    audit_events (id) {
+        id -> Text,
+        user_id -> Text,
+        actor_type -> Text,
+        actor_id -> Text,
+        action -> Text,
+        resource_type -> Nullable<Text>,
+        resource_id -> Nullable<Text>,
+        status -> Integer,
+        ip -> Nullable<Text>,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::joinable!(personal_access_tokens -> users (user_id));
+
 diesel::allow_tables_to_appear_in_same_query!(
     // Auth
     users,
@@ -1426,6 +1462,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     password_history,
     signup_events,
     app_passwords,
+    personal_access_tokens,
+    audit_events,
     // Calendar
     dav_objects,
     dav_changes,
