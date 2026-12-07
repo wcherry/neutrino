@@ -12,6 +12,7 @@
  * **The owner's**, in the Share dialog: `sealFolderLinkKeys` seals every encrypted file under the
  * folder that the link cannot open yet. It runs when the link is created and whenever the dialog
  * opens, which also picks up files a client added without sealing to the link itself.
+ * `sealAgentKeys` does the same for a personal access token's agent key (#361).
  */
 
 import { BASE_URL, request } from '@neutrino/api-core';
@@ -24,6 +25,7 @@ import type {
   GuestSessionResponse,
   KeyRecipient,
   LinkFolderContents,
+  UnkeyedFilesForTokenResponse,
 } from './types';
 
 /** A guest session plus the link key that came with the URL. */
@@ -215,14 +217,22 @@ export interface SealLinkKeysResult {
   skipped: number;
 }
 
+/** A page of files some recipient can't open yet: what both link and agent catch-up walk. */
+interface UnkeyedPage {
+  keySubject: string;
+  publicKey: string | null;
+  fileIds: string[];
+  hasMore: boolean;
+}
+
 /**
- * Seal every encrypted file under `folderId` that its link cannot open yet. Owner only; needs the
- * owner's unlocked keypair. Pages through `unkeyed-files` until nothing is left or a page makes
- * no progress.
+ * Seal each file `nextPage` names to the page's public key, until nothing is left or a page makes
+ * no progress. Needs the owner's unlocked keypair.
  */
-export async function sealFolderLinkKeys(
+async function sealUnkeyed(
   userId: string,
-  folderId: string,
+  nextPage: () => Promise<UnkeyedPage>,
+  label: string,
 ): Promise<SealLinkKeysResult> {
   const { initSodium, encryptFileKey, fromBase64url } = await import('@neutrino/e2e-crypto');
   await initSodium();
@@ -230,9 +240,9 @@ export async function sealFolderLinkKeys(
   const tried = new Set<string>();
 
   for (;;) {
-    const page = await sharingApi.getUnkeyedFiles(folderId);
+    const page = await nextPage();
     if (!page.publicKey) return result;
-    const linkKey = fromBase64url(page.publicKey);
+    const recipientKey = fromBase64url(page.publicKey);
     const fresh = page.fileIds.filter((id) => !tried.has(id));
     if (fresh.length === 0) return result;
 
@@ -247,12 +257,12 @@ export async function sealFolderLinkKeys(
         const dek = await openFileKey(userId, fileId, keyRef);
         await encryptionApi.shareFileKey(fileId, {
           recipientId: page.keySubject,
-          encryptedFileKey: encryptFileKey(dek, linkKey),
+          encryptedFileKey: encryptFileKey(dek, recipientKey),
           keyVersion: 1,
         });
         result.sealed++;
       } catch (e) {
-        console.warn('[sealFolderLinkKeys] skipped', fileId, e);
+        console.warn(`[${label}] skipped`, fileId, e);
         result.skipped++;
       }
     }
@@ -261,9 +271,34 @@ export async function sealFolderLinkKeys(
 }
 
 /**
- * After something was moved into `folderId`: seal everything under each link covering it that the
- * link cannot open yet. Moving keeps a file's keys as they were, so without this a file moved into a
- * shared folder is listed to people with the link but will not open for them.
+ * Seal every encrypted file under `folderId` that its link cannot open yet. Owner only; needs the
+ * owner's unlocked keypair. Pages through `unkeyed-files` until nothing is left or a page makes
+ * no progress.
+ */
+export function sealFolderLinkKeys(userId: string, folderId: string): Promise<SealLinkKeysResult> {
+  return sealUnkeyed(userId, () => sharingApi.getUnkeyedFiles(folderId), 'sealFolderLinkKeys');
+}
+
+/**
+ * Seal every encrypted file under a personal access token's `drive:read` folders to its agent key
+ * (#361), so the agent can read what was there before it, or arrived without being sealed to it.
+ * Owner only; needs the owner's unlocked keypair.
+ */
+export function sealAgentKeys(userId: string, tokenId: string): Promise<SealLinkKeysResult> {
+  return sealUnkeyed(
+    userId,
+    () =>
+      request<UnkeyedFilesForTokenResponse>(
+        `/api/v1/auth/access-tokens/${encodeURIComponent(tokenId)}/unkeyed-files`,
+      ),
+    'sealAgentKeys',
+  );
+}
+
+/**
+ * After something was moved into `folderId`: seal everything under each link or agent covering it
+ * that it cannot open yet. Moving keeps a file's keys as they were, so without this a file moved
+ * into a shared folder is listed to people with the link, or to an agent, but will not open.
  *
  * Owner only, like `sealFolderLinkKeys`; a link on someone else's folder answers 403 and is
  * skipped.
@@ -274,16 +309,23 @@ export async function sealLinksCoveringFolder(
 ): Promise<SealLinkKeysResult> {
   const total: SealLinkKeysResult = { sealed: 0, skipped: 0 };
   const recipients = await sharingApi.getKeyRecipients(folderId);
+  const jobs: Array<[string, () => Promise<SealLinkKeysResult>]> = [];
   const roots = new Set(
     recipients.filter((r) => r.kind === 'link' && r.folderId).map((r) => r.folderId as string),
   );
-  for (const root of roots) {
+  for (const root of roots) jobs.push([root, () => sealFolderLinkKeys(userId, root)]);
+  const agents = new Set(
+    recipients.filter((r) => r.kind === 'agent').map((r) => r.recipientId.replace(/^pat:/, '')),
+  );
+  for (const tokenId of agents) jobs.push([`pat:${tokenId}`, () => sealAgentKeys(userId, tokenId)]);
+
+  for (const [what, job] of jobs) {
     try {
-      const r = await sealFolderLinkKeys(userId, root);
+      const r = await job();
       total.sealed += r.sealed;
       total.skipped += r.skipped;
     } catch (e) {
-      console.warn('[sealLinksCoveringFolder] skipped link on', root, e);
+      console.warn('[sealLinksCoveringFolder] skipped', what, e);
     }
   }
   return total;

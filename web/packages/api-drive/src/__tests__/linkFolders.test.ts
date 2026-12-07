@@ -43,6 +43,7 @@ import { request } from '@neutrino/api-core';
 import {
   linkFolderApi,
   linkKeyMatches,
+  sealAgentKeys,
   sealFolderLinkKeys,
   sealLinksCoveringFolder,
   uploadToLinkFolder,
@@ -233,6 +234,53 @@ describe('moving into a link-shared folder', () => {
     expect(bodyOf(share)).toEqual({
       recipientId: 'guest:l1',
       encryptedFileKey: 'sealed-to:PK1',
+      keyVersion: 1,
+    });
+  });
+
+  it("seals to an agent covering the destination, through the token's own catch-up", async () => {
+    mockRequest.mockImplementation(async (path: string) => {
+      if (path.endsWith('/key-recipients')) {
+        return {
+          recipients: [
+            { recipientId: 'pat:t1', kind: 'agent', publicKey: 'AGENTPK', keyVersion: 1, folderId: 'root' },
+          ],
+        };
+      }
+      if (path === '/api/v1/auth/access-tokens/t1/unkeyed-files') {
+        return { keySubject: 'pat:t1', publicKey: 'AGENTPK', fileIds: ['moved'], hasMore: false };
+      }
+      if (path === '/api/v1/drive/files/moved/key') {
+        return { fileId: 'moved', userId: 'u', encryptedFileKey: 'x', keyVersion: 1 };
+      }
+      return {};
+    });
+
+    expect(await sealLinksCoveringFolder('u', 'sub')).toEqual({ sealed: 1, skipped: 0 });
+    const share = calls().find((c) => c[0] === '/api/v1/drive/files/moved/key/share')!;
+    expect(bodyOf(share).recipientId).toBe('pat:t1');
+  });
+});
+
+describe('sealAgentKeys (#361)', () => {
+  it("seals every file the agent can't open yet to its key, filed under pat:{id}", async () => {
+    mockRequest.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/auth/access-tokens/t%2F1/unkeyed-files') {
+        return { keySubject: 'pat:t/1', publicKey: 'AGENTPK', fileIds: ['a', 'b'], hasMore: false };
+      }
+      if (path.endsWith('/key')) return { fileId: 'x', userId: 'u', encryptedFileKey: 'x', keyVersion: 1 };
+      return {};
+    });
+
+    expect(await sealAgentKeys('u', 't/1')).toEqual({ sealed: 2, skipped: 0 });
+    const shares = calls().filter((c) => c[0].endsWith('/key/share'));
+    expect(shares.map((c) => c[0])).toEqual([
+      '/api/v1/drive/files/a/key/share',
+      '/api/v1/drive/files/b/key/share',
+    ]);
+    expect(bodyOf(shares[0])).toEqual({
+      recipientId: 'pat:t/1',
+      encryptedFileKey: 'sealed-to:AGENTPK',
       keyVersion: 1,
     });
   });

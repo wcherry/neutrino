@@ -162,7 +162,8 @@ export function CalendarAppsSection() {
   );
 }
 
-function Detail({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+/** A labelled value with a copy button. Also used by Settings → Access tokens. */
+export function Detail({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className={appStyles.detail}>

@@ -140,16 +140,20 @@ folder links do (#321):
 
 * **The agent's key pair is generated off the server.** The Create dialog takes either a pasted
   X25519 public key (base64url, 32 bytes), or a key the browser generates. In the second case the
-  browser offers `neutrino-agent-key.json` (`{ "version": 1, "publicKey", "secretKey" }`, base64url)
-  for download and then forgets it. The private key never reaches the server.
+  browser offers `neutrino-agent-key.json` for download once the token exists, and then forgets
+  it. The private key never reaches the server. The file (`@neutrino/e2e-crypto` `agentKey.ts`):
+  `{ "type": "neutrino-agent-key", "version": 1, "keySubject": "pat:…", "publicKey", "secretKey" }`,
+  both keys base64url without padding. An agent opens a key from `GET /drive/files/{id}/key` with
+  `crypto_box_seal_open(encryptedFileKey, publicKey, secretKey)`.
 * **Recipient subject `pat:{token id}`**, stored in `file_key_refs.user_id`, exactly as folder
   links store `guest:{link id}`. Key version is always `1`. An agent key is never rotated in place:
   a new key means a new token.
 * **Existing files.** `GET /auth/access-tokens/{id}/unkeyed-files` pages through encrypted files
   under the token's `drive:read` folders that have no `pat:` key ref yet. The owner's browser opens
   each DEK and seals it to the agent key with the existing `POST /drive/files/{id}/key/share`. The
-  web does this right after creating the token, and Settings shows a "seal N files" action whenever
-  some are left.
+  web does this right after creating the token (`sealAgentKeys` in `@neutrino/api-drive`), when the
+  owner's key is unlocked, and each token's row in Settings has the same action. Moving something
+  into a folder an agent covers runs it too (`sealLinksCoveringFolder` handles links and agents).
 * **Files added later.** `GET /drive/folders/{id}/key-recipients` adds recipients of kind `"agent"`
   for every live token whose `drive:read` covers the folder. Every writing client already seals a
   new file to everyone in that list, or will once it fans out (§4.1).
@@ -254,14 +258,26 @@ the token's name ("uploaded by *Home assistant agent*").
 
 ## 7. Settings → Access tokens
 
-A list with name, prefix, scope summary, created, last used, expiry and a revoke button. Each
-token links to its recent activity.
+In the Security tab (`settings/AccessTokensSection.tsx`, form in `AccessTokenForm.tsx`, choices to
+scopes in `accessTokenScopes.ts`).
 
-Create: name, expiry (30 / 90 (default) / 365 days / never), and scope rows. Each row is an area
-(Calendar, Tasks, Drive, Notes), an access level, and a picker of calendars, lists or folders
-(or "all" where allowed). If any row needs a key, there is an agent-key step: paste a public key
-or generate one. The token is shown once, with a copy button. The browser then seals existing
-files to the agent key.
+The list shows each token's name, prefix, a one-line scope summary, when it was made, its expiry,
+and when and where it was last used. Each row has three actions: activity (pages of audit events),
+"give access to files already in its folders" (only for tokens with an agent key, and only while
+the owner's key is unlocked), and revoke.
+
+The create form has a name, an expiry (7 / 30 / 90 (default) / 365 days, or never), and one row
+each for Calendar, Tasks and Drive:
+
+* Calendar and Tasks are none, read, or read & write. Read & write sends both permissions. Each is
+  over every calendar or list (`*`, which includes ones made later) or the ticked ones.
+* Drive is none, names only (`drive:list`), read, or read & write. It applies only to folders
+  ticked in a tree that opens one level at a time.
+
+Read or write on Drive adds an agent-key step: generate a key here, or paste the agent's own public
+key. The token is shown once, with the API base and, for calendar or tasks scopes, the CalDAV
+sign-in. A generated key is downloaded from the same panel. Leaving without downloading it asks
+first.
 
 ## 8. OpenAPI
 

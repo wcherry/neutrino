@@ -392,11 +392,23 @@ export interface GuestSessionResponse {
 /** Someone a new file's key must be sealed to (`GET /drive/folders/{id}/key-recipients`). */
 export interface KeyRecipient {
   recipientId: string;
-  kind: 'owner' | 'link';
+  /** `agent`: a personal access token's agent key (#361); its `recipientId` is `pat:{tokenId}`. */
+  kind: 'owner' | 'link' | 'agent';
   publicKey: string;
   keyVersion: number;
-  /** For a link: the folder the link is on (the folder asked about, or an ancestor of it). */
+  /**
+   * For a link or an agent: the folder the link is on, or the token's scoped folder (the folder
+   * asked about, or an ancestor of it).
+   */
   folderId?: string;
+}
+
+/** Encrypted files under a token's `drive:read` folders that its agent key can't open yet. */
+export interface UnkeyedFilesForTokenResponse {
+  keySubject: string;
+  publicKey: string;
+  fileIds: string[];
+  hasMore: boolean;
 }
 
 export interface UnkeyedFilesResponse {
