@@ -13,5 +13,5 @@ pub mod token;
 #[cfg(test)]
 mod http_tests;
 
-pub use principal::Principal;
+pub use principal::{Principal, TokenPrincipal};
 pub use scopes::Permission;

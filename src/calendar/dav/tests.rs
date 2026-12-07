@@ -479,3 +479,131 @@ async fn a_user_with_no_changes_is_not_told_to_resync_once_the_log_is_trimmed() 
     let (s, _, _) = call!(&app, &h, "REPORT", coll.clone(), &[], report("https://getneutrino.app/ns/sync/0"));
     assert_eq!(s, StatusCode::MULTI_STATUS);
 }
+
+// ── Personal access tokens (#361) ─────────────────────────────────────────────
+
+/// Basic credentials with a personal access token for the password.
+struct TokenAuth {
+    auth: String,
+}
+
+fn token_auth(h: &Harness, email: &str, scopes: &str) -> TokenAuth {
+    let scopes: Vec<crate::auth::access_tokens::scopes::Scope> = serde_json::from_str(scopes).unwrap();
+    let token = h
+        .state
+        .access_tokens
+        .create(
+            &h.user,
+            crate::auth::access_tokens::dto::CreateAccessTokenRequest {
+                name: "Agent".into(),
+                scopes,
+                expires_in_days: Some(90),
+                agent_public_key: None,
+            },
+        )
+        .unwrap()
+        .token;
+    TokenAuth {
+        auth: format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(format!("{email}:{token}"))
+        ),
+    }
+}
+
+fn second_calendar(h: &Harness) -> String {
+    diesel::sql_query(
+        "INSERT INTO calendars (id, user_id, name, color, visible, read_only, kind, is_default, include_observances, created_at, updated_at) \
+         VALUES ('work', 'u1', 'Work', '#000', 1, 0, 'local', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+    )
+    .execute(&mut h.pool.get().unwrap())
+    .unwrap();
+    "work".into()
+}
+
+const HOME_PROPS: &str = r#"<d:propfind xmlns:d="DAV:"><d:prop><d:displayname/><d:resourcetype/></d:prop></d:propfind>"#;
+
+#[actix_web::test]
+async fn a_read_only_token_sees_only_its_calendar_and_changes_nothing() {
+    let h = harness();
+    let cal = default_calendar(&h);
+    let work = second_calendar(&h);
+    h.state
+        .tasks
+        .create_task_list(&h.user, CreateTaskListRequest { name: "Groceries".into(), color: None })
+        .unwrap();
+    let app = app!(h);
+    // Something in the other calendar, put by the account's own app password.
+    let (s, _, _) = call!(&app, &h, "PUT", format!("/dav/calendars/u1/cal-{work}/4F2A-SIRI.ics"), &[], EVENT);
+    assert_eq!(s, StatusCode::CREATED);
+
+    let t = token_auth(&h, "ada@example.com", &format!(r#"[{{"permission":"calendar:read","resources":["{cal}"]}}]"#));
+    let (s, xml, _) = call!(&app, &t, "PROPFIND", "/dav/calendars/u1/", &[("Depth", "1")], HOME_PROPS);
+    assert_eq!(s, StatusCode::MULTI_STATUS);
+    assert!(xml.contains(&format!("/dav/calendars/u1/cal-{cal}/")));
+    assert!(!xml.contains("cal-work"), "another calendar is not listed");
+    assert!(!xml.contains("Groceries") && !xml.contains("list-inbox"), "no task lists without a tasks scope");
+
+    let (s, _, _) = call!(&app, &t, "PROPFIND", format!("/dav/calendars/u1/cal-{work}/"), &[("Depth", "1")], HOME_PROPS);
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _, _) = call!(&app, &t, "GET", format!("/dav/calendars/u1/cal-{work}/4F2A-SIRI.ics"), &[], "");
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let (s, _, _) = call!(&app, &t, "PUT", format!("/dav/calendars/u1/cal-{cal}/new.ics"), &[], EVENT.replace("4F2A-SIRI", "NEW"));
+    assert_eq!(s, StatusCode::FORBIDDEN, "a read-only scope can't write");
+    let (s, _, _) = call!(&app, &t, "MKCALENDAR", "/dav/calendars/u1/fresh/", &[], "");
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, _) = call!(&app, &t, "PROPPATCH", format!("/dav/calendars/u1/cal-{cal}/"), &[], HOME_PROPS);
+    assert_eq!(s, StatusCode::FORBIDDEN);
+}
+
+#[actix_web::test]
+async fn a_write_token_writes_in_its_calendar_and_cannot_move_out_or_delete_it() {
+    let h = harness();
+    let cal = default_calendar(&h);
+    let work = second_calendar(&h);
+    let app = app!(h);
+    let t = token_auth(
+        &h,
+        "ada@example.com",
+        &format!(r#"[{{"permission":"calendar:read","resources":["{cal}"]}},{{"permission":"calendar:write","resources":["{cal}"]}}]"#),
+    );
+    let path = format!("/dav/calendars/u1/cal-{cal}/4F2A-SIRI.ics");
+    let (s, _, _) = call!(&app, &t, "PUT", &path, &[("If-None-Match", "*")], EVENT);
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(h.state.events.list_events(&h.user, Default::default()).unwrap().events.len(), 1);
+
+    let destination = format!("/dav/calendars/u1/cal-{work}/4F2A-SIRI.ics");
+    let (s, _, _) = call!(&app, &t, "MOVE", &path, &[("Destination", destination.as_str())], "");
+    assert_eq!(s, StatusCode::NOT_FOUND, "the destination is outside the scope");
+    let (s, _, _) = call!(&app, &t, "DELETE", format!("/dav/calendars/u1/cal-{cal}/"), &[], "");
+    assert_eq!(s, StatusCode::FORBIDDEN, "a token never deletes a collection");
+    let (s, _, _) = call!(&app, &t, "DELETE", &path, &[], "");
+    assert_eq!(s, StatusCode::NO_CONTENT);
+
+    let audited = count(&h, "SELECT COUNT(*) AS n FROM audit_events WHERE actor_type = 'pat' AND action LIKE 'DAV %'");
+    assert_eq!(audited, 4);
+}
+
+#[actix_web::test]
+async fn a_tasks_token_reaches_only_its_list_and_needs_the_right_email() {
+    let h = harness();
+    let groceries = h
+        .state
+        .tasks
+        .create_task_list(&h.user, CreateTaskListRequest { name: "Groceries".into(), color: None })
+        .unwrap()
+        .id;
+    let app = app!(h);
+    let scopes = format!(r#"[{{"permission":"tasks:read","resources":["{groceries}"]}}]"#);
+    let t = token_auth(&h, "ada@example.com", &scopes);
+    let (s, xml, _) = call!(&app, &t, "PROPFIND", "/dav/calendars/u1/", &[("Depth", "1")], HOME_PROPS);
+    assert_eq!(s, StatusCode::MULTI_STATUS);
+    assert!(xml.contains("Groceries"));
+    assert!(!xml.contains("list-inbox"), "tasks in no list need the whole area");
+    assert!(!xml.contains("cal-"), "no calendars without a calendar scope");
+
+    let wrong = token_auth(&h, "bob@example.com", &scopes);
+    let (s, _, _) = call!(&app, &wrong, "PROPFIND", "/dav/calendars/u1/", &[("Depth", "1")], HOME_PROPS);
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}

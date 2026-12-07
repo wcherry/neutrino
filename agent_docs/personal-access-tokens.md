@@ -46,6 +46,8 @@ compares the hash in constant time, with no cache and no Argon2.
 
 * Create, list and revoke: `POST|GET /api/v1/auth/access-tokens`, `DELETE /api/v1/auth/access-tokens/{id}`.
   These take `AuthenticatedUser`, so a PAT can never mint or revoke a PAT.
+  `GET /api/v1/auth/access-tokens/routes` lists every endpoint open to tokens (from `PAT_ROUTES`)
+  for the Settings UI.
 * An expired or revoked token answers `401` with code `PAT_INVALID`.
 * "Sign out everywhere" and password reset revoke every PAT. A disabled, locked or deleted
   account's tokens stop working, because every request re-checks the user row.
@@ -55,7 +57,7 @@ compares the hash in constant time, with no cache and no Argon2.
 
 | Permission | Resources | Grants |
 |---|---|---|
-| `calendar:read` | calendar ids or `*` | calendars list (filtered), events, changes feed, reminders linked to an event in scope |
+| `calendar:read` | calendar ids or `*` | calendars list (filtered), events, changes feed, reminders (see below) |
 | `calendar:write` | calendar ids or `*` | create, update and delete events and their occurrences; reminders on those events |
 | `tasks:read` | task list ids or `*` | task lists (filtered), tasks in a list in scope |
 | `tasks:write` | task list ids or `*` | create, update, complete, delete and reorder tasks, and add or remove list membership, all within lists in scope |
@@ -71,7 +73,13 @@ Rules:
 * `drive:read` implies `drive:list`. `drive:write` implies nothing more: an agent that writes
   reports but never reads anything back gets only `drive:write`.
 * `*` is not allowed for Drive scopes. A Drive scope names folders.
-* Standalone reminders (no linked event) and tasks in no list are reachable only with resources `*`.
+* A reminder is reached through what it belongs to. One linked to an event follows the event's
+  calendar. One linked to a task follows the task's lists under `tasks:read` / `tasks:write`. A
+  standalone reminder needs `calendar:*` with resources `*`.
+* A task is reached when **any** of its lists is in scope. A task in no list needs resources `*`.
+* Creating an event or a task with a token must name the target: `calendarId`, or `listId` (an
+  additive field on `POST /calendar/tasks`), unless the scope is `*`. "The default calendar" is
+  whichever one the owner picked, which may not be one the token can write to.
 * Creating or editing calendars and task lists, sharing, share links, keys, sessions, the account,
   admin and PATs are **never** grantable.
 * Every scoped id must belong to the owner when the token is created. A folder or calendar deleted
@@ -106,15 +114,18 @@ pub enum Principal { User(AuthenticatedUser), Token(TokenPrincipal) }
 
 ### The route registry and its test
 
-`src/auth/access_tokens/routes.rs` holds `PAT_ROUTES: &[(method, path, Permission)]`, the list of
-every opted-in endpoint. Three things use it:
+`src/auth/access_tokens/routes.rs` holds `PAT_ROUTES` (handler, method, path, permission), the list
+of every opted-in endpoint. Three things use it:
 
-1. **`pat_routes_are_declared`** scans `src/**/api.rs` for handlers whose arguments include
+1. **`every_route_open_to_tokens_is_declared_and_documented`** scans `src/**/api.rs` for handlers whose arguments include
    `Principal`. The test fails if one is missing from `PAT_ROUTES`, or if `PAT_ROUTES` names a route
    no handler takes a `Principal` on. This plays the role `noPlaintextWrites.test.ts` plays for E2EE.
-2. OpenAPI: each opted-in path gets the `pat_auth` security scheme with its permission as the
-   scope, and the description says "Personal access tokens: `calendar:read`".
-3. Audit: the route pattern is recorded as matched.
+   The same test checks that each listed handler's `#[utoipa::path]` declares
+   `("pat_auth" = ["<permission>"])`.
+2. OpenAPI: so each opted-in path shows the `pat_auth` scheme with its permission as the scope.
+3. `GET /auth/access-tokens/routes`, for the UI.
+
+Calendar and task resource lookups live in `calendar::token_scope`.
 
 ### Rate limit
 
@@ -180,10 +191,17 @@ Settings page picks it up.
 `/dav` accepts a PAT as the Basic password, told apart from an app password by its `ntp_` prefix.
 The email must be the token owner's. The token then:
 
-* sees only calendars in its `calendar:*` scopes and task lists in its `tasks:*` scopes, in the
-  home listing, `PROPFIND`, `REPORT` and the sync collection. Any other collection is `404`;
-* is refused `PUT`, `DELETE`, `MOVE` and `PROPPATCH` on a collection it can only read, with `403`;
-* is always refused `MKCALENDAR` (`403`), since creating calendars is never grantable.
+* sees only calendars in its `calendar:read` scope and task lists in its `tasks:read` scope, in the
+  home listing, `PROPFIND`, `REPORT` and the sync collection. Any other collection is `404`. The
+  inbox (tasks in no list) needs `tasks:read` with `*`. A sync report doesn't mention objects last
+  seen in a collection the token can't reach;
+* is refused `PUT`, `DELETE` and `MOVE` (source or destination) on a collection it can only read,
+  with `403`;
+* is always refused `MKCALENDAR`, `PROPPATCH` and `DELETE` of a collection (`403`). Making,
+  renaming and deleting calendars and lists is never grantable, as on REST.
+
+A write-only token sees nothing over CalDAV: a client has to list a collection before it writes
+to it. Every token request writes an audit row with action `DAV <METHOD>`.
 
 App passwords are unchanged.
 
@@ -205,9 +223,10 @@ A platform-wide table. PATs are its first writer; other actors can follow.
 | `ip` | client address (through `ClientIpSource`) |
 | `created_at` | |
 
-A middleware on `/api/v1` writes a row after every request a `TokenPrincipal` made. The handler's
-`allows(...)` calls record the resource. Rows are kept 90 days (`AUDIT_RETENTION_DAYS`), and a
-worker job purges older ones. `GET /auth/access-tokens/{id}/activity` pages through a token's
+A middleware on `/api/v1` (`audit::record_token_requests`) writes a row after every request that
+carried a token, including refused ones. The handler's checks (`ensure`, `record`) name the
+resource. Rows are kept 90 days (`AUDIT_RETENTION_DAYS`), and a daily task in the server purges
+older ones. `GET /auth/access-tokens/{id}/activity` pages through a token's
 rows for its Settings view.
 
 Drive activity: an upload by a token records `pat:{id}` as the actor, and the activity feed shows
