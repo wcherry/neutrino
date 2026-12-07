@@ -28,6 +28,12 @@ import {
   ChunkedAuthError,
   NEB1_MIN_CHUNK_SIZE,
   NEB1_MAX_CHUNK_SIZE,
+  NEB1_ALG_SEQUENTIAL,
+  NEB1_ALG_SEEKABLE,
+  parseNeb1Header,
+  neb1ChunkRange,
+  decryptNeb1Chunk,
+  neb1AlgForMimeType,
 } from '../crypto';
 import vectors from './fixtures/chunked_file_vectors.json';
 
@@ -114,6 +120,68 @@ describe('NEB1', () => {
     const tampered = encryptFileNeb1(plaintextOf(10000), key, 4096);
     tampered[tampered.length - 1] ^= 0x01;
     expect(() => decryptFile(tampered, key)).toThrow(ChunkedAuthError);
+  });
+});
+
+describe('NEB1 alg 0x02 (seekable)', () => {
+  const sizesFor = (C: number) => [0, 1, C - 1, C, C + 1, 2 * C, 2 * C + 1];
+
+  for (const C of [NEB1_MIN_CHUNK_SIZE, 65536]) {
+    for (const size of sizesFor(C)) {
+      it(`round-trips ${size} bytes at chunkSize ${C}`, () => {
+        const key = generateFileKey();
+        const plain = plaintextOf(size);
+        const blob = encryptFileNeb1(plain, key, C, NEB1_ALG_SEEKABLE);
+        expect(blob[5]).toBe(0x02);
+        expect(blob.length).toBe(44 + size + 16 * Math.max(1, Math.ceil(size / C)));
+        expect(decryptFile(blob, key)).toEqual(plain);
+      });
+    }
+  }
+
+  it('decrypts any one chunk from the header and that chunk alone', () => {
+    const c = vectors.cases.find((x) => x.name === 'neb1-seek-multi')!;
+    const blob = fromB64(c.ciphertext);
+    const header = blob.subarray(0, 44);
+    const layout = parseNeb1Header(header, blob.length);
+    expect(layout).toMatchObject({ alg: 2, chunkSize: 4096, plaintextLength: 10000, chunkCount: 3, tagBytes: 16 });
+    const plain = plaintextOf(10000);
+    for (const i of [2, 0, 1]) {
+      const { offset, length } = neb1ChunkRange(layout, i);
+      expect(offset).toBe(44 + i * (4096 + 16));
+      const chunk = decryptNeb1Chunk(header, layout, i, blob.subarray(offset, offset + length), dek);
+      expect(chunk).toEqual(plain.subarray(i * 4096, Math.min(10000, (i + 1) * 4096)));
+    }
+  });
+
+  it('refuses a chunk presented at another index', () => {
+    const key = generateFileKey();
+    const blob = encryptFileNeb1(plaintextOf(4096 * 3), key, 4096, NEB1_ALG_SEEKABLE);
+    const header = blob.subarray(0, 44);
+    const layout = parseNeb1Header(header, blob.length);
+    const { offset, length } = neb1ChunkRange(layout, 0);
+    expect(() => decryptNeb1Chunk(header, layout, 1, blob.subarray(offset, offset + length), key)).toThrow(ChunkedAuthError);
+  });
+
+  it('refuses a header whose length does not match the blob a seeking reader was told about', () => {
+    const blob = encryptFileNeb1(plaintextOf(10000), generateFileKey(), 4096, NEB1_ALG_SEEKABLE);
+    expect(() => parseNeb1Header(blob.subarray(0, 44), blob.length - 16)).toThrow(ChunkedHeaderError);
+  });
+
+  it('never falls through to v0 after an authentication failure', () => {
+    const key = generateFileKey();
+    const tampered = encryptFileNeb1(plaintextOf(10000), key, 4096, NEB1_ALG_SEEKABLE);
+    tampered[tampered.length - 1] ^= 0x01;
+    expect(() => decryptFile(tampered, key)).toThrow(ChunkedAuthError);
+  });
+
+  it('is what a writer picks for video and audio, and only those', () => {
+    expect(neb1AlgForMimeType('video/mp4')).toBe(NEB1_ALG_SEEKABLE);
+    expect(neb1AlgForMimeType('Video/QuickTime')).toBe(NEB1_ALG_SEEKABLE);
+    expect(neb1AlgForMimeType('audio/mpeg')).toBe(NEB1_ALG_SEEKABLE);
+    expect(neb1AlgForMimeType('image/jpeg')).toBe(NEB1_ALG_SEQUENTIAL);
+    expect(neb1AlgForMimeType('application/octet-stream')).toBe(NEB1_ALG_SEQUENTIAL);
+    expect(neb1AlgForMimeType(undefined)).toBe(NEB1_ALG_SEQUENTIAL);
   });
 });
 

@@ -1,7 +1,7 @@
 # Chunked File Encryption Format (NEB1)
 
 **Date:** 2026-08-13 (accepted 2026-11-13, #318)
-**Status:** Accepted and live — every client reads NEB1, and every Drive and Photos upload writes it (rounds 1–3, last 2026-11-29); see §10
+**Status:** Accepted and live — every client reads NEB1, and every Drive and Photos upload writes it (rounds 1–3, last 2026-11-29); video and audio are written seekable, `alg 0x02`, since round 4 (#352, 2026-12-03); see §10
 **Owner:** William Cherry
 **Affects:** `neutrino` (web, vectors), `neutrino_shared_ios` (every iOS app and the Mac Drive client), `neutrino_drive_ios_mobile` (its own encrypt and decrypt paths), `neutrino_photos_ios_mobile` (`MediaCrypto`), `neutrino_docs_ios_mobile`, `neutrino_notes_ios_mobile`, `neutrino_sheets_ios_mobile`, `neutrino_slides_ios_mobile` (their content services), `neutrino_drive_windows_desktop`, `neutrino_drive_mac_desktop` (its uploads), `neutrino_shared_android` (every Android app: Drive, Docs, Notes, Sheets, Photos, Calendar), `neutrino_drive_android_mobile` (its streaming downloader). The server is unaffected.
 
@@ -116,18 +116,19 @@ All multi-byte integers are **big-endian**. All offsets are in bytes.
 |---:|---:|---|---|
 | 0 | 4 | `magic` | ASCII `NEB1` = `0x4E 0x45 0x42 0x31` |
 | 4 | 1 | `version` | `0x01` |
-| 5 | 1 | `alg` | `0x01` = XChaCha20-Poly1305 secretstream, sequential |
+| 5 | 1 | `alg` | `0x01` = XChaCha20-Poly1305 secretstream, sequential; `0x02` = independent XChaCha20-Poly1305-IETF per chunk, seekable (§3.7) |
 | 6 | 2 | `reserved` | `0x0000` |
 | 8 | 4 | `chunkSize` | plaintext bytes per chunk, uint32 |
 | 12 | 8 | `plaintextLength` | total plaintext bytes, uint64 |
-| 20 | 24 | `ssHeader` | `crypto_secretstream_xchacha20poly1305_init_push` header |
+| 20 | 24 | `ssHeader` | `crypto_secretstream_xchacha20poly1305_init_push` header (`alg 0x01`); 24 random bytes, `nonceBase` (`alg 0x02`) |
 
 **`magic`** — "Neutrino Encrypted Blob, format 1". The legacy format has no magic (it opens with
 24 bytes of random header), so this is what distinguishes them. §3.5 covers the collision case.
 
-**`alg`** — reserved for a future seekable mode (§7) so that adding one needs no new magic and no
-second detection path. Readers MUST reject an `alg` they do not implement, with an error that
-names the value.
+**`alg`** — how the chunks are sealed. `0x01` is the sequential secretstream of §3.3; `0x02` is the
+seekable mode of §3.7, which needed no new magic and no second detection path because this byte
+was reserved for it. Readers MUST reject an `alg` they do not implement, with an error that names
+the value; that rejection is structural (§3.5).
 
 **`reserved`** — MUST be written as zero and MUST be rejected if non-zero. Strict now so that a
 later version can define these bits and know exactly which writers could have produced them.
@@ -144,6 +145,9 @@ without inference, and because it gives decryption a cheap consistency check (§
 **`ssHeader`** — 24 bytes, `crypto_secretstream_xchacha20poly1305_HEADERBYTES`.
 
 ### 3.3 Chunks
+
+This section is `alg 0x01`. `alg 0x02` keeps the chunk count and the plaintext per chunk, and
+changes how each chunk is sealed (§3.7).
 
 Let `P = plaintextLength`, `C = chunkSize`, `A = 17`
 (`crypto_secretstream_xchacha20poly1305_ABYTES`).
@@ -177,7 +181,7 @@ Let `P = plaintextLength`, `C = chunkSize`, `A = 17`
 ### 3.4 Size
 
 ```
-ciphertextLength = 44 + P + 17·n     where n = max(1, ceil(P / C))
+ciphertextLength = 44 + P + A·n     where n = max(1, ceil(P / C)),  A = 17 (alg 0x01) or 16 (alg 0x02)
 ```
 
 With `C = 1 MiB`, overhead is 44 bytes plus 0.0016% — 477 chunks and 8.1 KB of tags on a 500 MB
@@ -250,6 +254,44 @@ a body that fails as v0 at `C = 1 MiB` (§3.5). New writers MUST NOT produce thi
 forever. **Nothing writes it any more:** Photos adopted NEB1 in round 3 (2026-11-29); its
 `MediaCrypto.encryptStream` survives only so its tests can make bodies in this shape.
 
+### 3.7 `alg 0x02`: seekable chunks (#352)
+
+Every chunk is its own XChaCha20-Poly1305-IETF message under the file's DEK
+(`crypto_aead_xchacha20poly1305_ietf_encrypt`), so chunk `k` decrypts from the 44-byte header and its
+own bytes, and nothing else. The header is byte for byte the §3.2 layout with `alg = 0x02`; the
+24 bytes that hold `ssHeader` under `alg 0x01` are `nonceBase`, fresh random bytes per blob.
+
+Let `P`, `C` and `n` be as in §3.3, and `A = 16` (`crypto_aead_xchacha20poly1305_ietf_ABYTES`).
+
+- **Nonce.** `nonce_i = nonceBase` with `be64(i)` XORed into its last 8 bytes (offsets 16–23). Every
+  chunk of a blob therefore shares the 16 bytes XChaCha20 derives its subkey from, and differs in the
+  8 that become the ChaCha20 nonce: no two chunks of a blob share a nonce, and chunk `i` cannot
+  verify at any other position.
+- **AD.** `AD_i = prefix ‖ final_i`, 21 bytes: the same 20-byte prefix as §3.3 (now with `alg =
+  0x02`), then `0x01` for `i = n-1` and `0x00` for every other chunk. The prefix authenticates
+  `chunkSize` and `plaintextLength` on every chunk, so verifying any one chunk verifies the header;
+  the final byte is what a secretstream `TAG_FINAL` was, so a chunk sealed as the last cannot be
+  served as a middle one or the reverse.
+- **Chunks.** Chunk `i` carries the same plaintext as under `alg 0x01` — `C` bytes, the last
+  `P - (n-1)·C`, one empty chunk when `P = 0` — and is `plaintext_len + 16` bytes on the wire, so
+  `offsetOf(i) = 44 + i·(C + 16)`. (§7 used to say `C + 17`; the AEAD has no tag byte.)
+
+**Random access.** A reader that wants plaintext byte `x` fetches the header, checks it (§4.2 steps
+1–8, with the blob's total length taken from the server's `Content-Length` or `Content-Range`),
+computes `k = floor(x / C)`, fetches `[offsetOf(k), offsetOf(k) + len_k)` with an HTTP Range
+request and decrypts it with `nonce_k` and `AD_k`. Every byte it hands on has been authenticated.
+The length check is not optional here: it is what makes `n`, and with it which chunk carries
+`final = 0x01`, the server's claim about the same blob the header describes.
+
+**Why the DEK directly, with no derived subkey.** XChaCha20-Poly1305-IETF already derives a subkey,
+from the DEK and the nonce's first 16 bytes; secretstream (v0, `alg 0x01`, encrypted metadata) does
+the same from its header's first 16 bytes. Every one of those 16-byte values is random and
+per-blob, so two constructions sharing a DEK collide only if two of them draw the same 128 bits —
+the margin XChaCha20 is designed around, and the one revisions sharing a DEK already rely on. A KDF
+step would add a primitive to four implementations to defend against nothing.
+
+**Which bodies are written this way** is a writer's choice and changes nothing for readers: §4.3.
+
 ---
 
 ## 4. Algorithms
@@ -278,6 +320,22 @@ A conforming writer holds at most one plaintext chunk and one ciphertext chunk a
 (line 11 is the whole point of the exercise; an implementation that accumulates `plain` into an
 array has implemented nothing).
 
+`alg 0x02` replaces lines 3, 5 and 9–11:
+
+```
+encryptV2(source, dek, chunkSize = 1 MiB) -> sink:
+     3  nonceBase ← randombytes(24)
+     4  prefix ← "NEB1" ‖ 0x01 ‖ 0x02 ‖ 0x0000 ‖ be32(chunkSize) ‖ be64(P)
+     5  write(sink, prefix ‖ nonceBase)
+     6  n ← max(1, ceil(P / chunkSize))
+     7  for i in 0 .. n-1:
+     8      plain ← read(source, i · chunkSize, min(chunkSize, P - i · chunkSize))
+     9      nonce ← nonceBase;  nonce[16..24] ← nonce[16..24] XOR be64(i)
+    10      ad    ← prefix ‖ (i == n-1 ? 0x01 : 0x00)
+    11      write(sink, crypto_aead_xchacha20poly1305_ietf_encrypt(plain, ad, nonce, dek))
+    12      release(plain)
+```
+
 ### 4.2 Decrypt
 
 ```
@@ -303,6 +361,17 @@ decryptV1(source, dek) -> sink:
     18      write(sink, plain);  release(plain)
 ```
 
+For `alg 0x02`, step 4 accepts `0x02`, step 8 uses `16·n`, and steps 10–17 become, for each chunk
+`i` (in any order, and for any subset — this is the point):
+
+```
+    12      want   ← min(C, P - i·C)
+    13      cipher ← read(source, 44 + i·(C+16), want + 16)
+    14      nonce  ← hdr[20..44];  nonce[16..24] ← nonce[16..24] XOR be64(i)
+    15      plain  ← crypto_aead_xchacha20poly1305_ietf_decrypt(cipher, prefix ‖ (i == n-1 ? 0x01 : 0x00), nonce, dek)
+    16      if decrypt failed or length(plain) ≠ want: raise AuthenticationFailure
+```
+
 Step 8 is what makes a truncated or extended blob fail before a single byte is decrypted.
 Step 17 is what makes a *re-framed* blob fail — an attacker who deletes trailing chunks and
 rewrites `plaintextLength` gets past step 8, and is caught here by the missing FINAL, or by the
@@ -311,18 +380,32 @@ AD mismatch at step 14 because `plaintextLength` is authenticated.
 ### 4.3 Choosing the writer
 
 ```
-writeEncrypted(bytes, dek):
-    if isFileBody and chunkedWritesEnabled:  return encryptV1(bytes, dek)
-    else:                                    return encryptV0(bytes, dek)   # metadata, or pre-rollout
+writeEncrypted(bytes, dek, mimeType):
+    if not isFileBody:                       return encryptV0(bytes, dek)   # metadata
+    if mimeType is video/* or audio/*:       return encryptV2(bytes, dek)   # §3.7, since #352
+    else:                                    return encryptV1(bytes, dek)
 ```
 
-`chunkedWritesEnabled` is the rollout gate; see §10.
+The MIME type is the one the writer records in the file's metadata; the comparison is on the
+lowercased type. Each platform's shared crypto exposes this rule once (`neb1AlgForMimeType` on the
+web, `DriveFileCrypto.neb1Alg(forMimeType:)` in Swift, `neb1_alg_for_mime_type` in Rust,
+`FileCrypto.neb1AlgFor` in Kotlin) and the writers call it rather than repeating it. Readers never
+look at the MIME type: the `alg` byte says what a blob is.
+
+**Why only media.** `alg 0x01` has been read and written by every client since round 1; scrubbing
+is the only thing `0x02` adds, and only a player scrubs. Nothing stops a writer choosing `0x02` for
+anything — every reader opens both — but the rule keeps the newer construction on the bodies that
+need it.
 
 ---
 
 ## 5. Security properties
 
 What v1 gives, and what each rests on:
+
+`alg 0x02` provides every row the same way except reordering (the chunk index in the nonce,
+§3.7) and the FINAL tag (the final byte in the AD). It adds **random access**: any chunk verifies
+on its own.
 
 | Property | Mechanism |
 |---|---|
@@ -418,10 +501,13 @@ first chunks; one with its index at the end waits for the download to get there;
 the download waits for it. Unlike v0 streaming, which hands the player unauthenticated bytes, every
 byte served this way is verified. A v0 body still streams by random access as before.
 
-If scrubbing becomes a requirement, `alg = 0x02` is a per-chunk-independent AEAD (§6.1) with the
-same 44-byte header. Chunk `k` is then addressable directly by HTTP Range at
-`44 + k·(C+17)`, which is what makes a `MediaSource`-backed player possible. Everything in this
-spec other than §4.1 line 10 and §4.2 lines 10–17 stays as written.
+**Seeking (#352, round 4).** Scrubbing became a requirement, and `alg = 0x02` (§3.7) is the
+per-chunk-independent AEAD §6.1 deferred, with the same 44-byte header. Chunk `k` is addressable
+directly by HTTP Range at `44 + k·(C+16)`. Drive iOS plays an `alg 0x02` body by random access:
+each of the player's range requests becomes the chunks covering it, fetched by Range and decrypted
+alone (`SeekableDecryptSource`), so scrubbing past the download costs one chunk rather than the
+download. Video and audio are written this way (§4.3); a body written before round 4, or written
+sequentially, still plays progressively as above.
 
 ---
 
@@ -522,7 +608,7 @@ Updated 2026-12-01, after the editor writers (#350). Every body reader below goe
 | Codebase | File | Reads | Writes |
 |---|---|---|---|
 | `neutrino_shared_ios` | `Sources/NeutrinoCrypto/DriveFileCrypto.swift`, `ChunkedStreamDecryptor.swift` — every iOS app and the Mac Drive client | v0, NEB1, Photos-chunked: in memory, file to file, and incrementally as a download arrives | NEB1: in memory, from a file, chunk by chunk to a closure |
-| `neutrino_drive_ios_mobile` | `Services/E2EEUploader.swift`; `DownloadService.swift`, `E2EEDownloader.swift` (Files app), `EncryptedMediaStream.swift` + `ProgressiveDecryptBuffer.swift` (streaming playback) | every shape, through `DriveFileCrypto`; streaming playback is progressive for chunked bodies (§7) | NEB1 from disk — videos and, since round 3, pictures |
+| `neutrino_drive_ios_mobile` | `Services/E2EEUploader.swift`; `DownloadService.swift`, `E2EEDownloader.swift` (Files app), `EncryptedMediaStream.swift` + `ProgressiveDecryptBuffer.swift` + `SeekableDecryptSource.swift` (streaming playback) | every shape, through `DriveFileCrypto`; streaming playback is progressive for sequential chunked bodies and random access for `alg 0x02` (§7) | NEB1 from disk — videos and, since round 3, pictures; video and audio `alg 0x02` since round 4 |
 | `neutrino_photos_ios_mobile` | `Services/MediaContentService.swift`, `MediaCrypto.swift` | every shape, through `DriveFileCrypto` | NEB1 for every body, in memory and from disk (round 3) |
 | `neutrino_drive_mac_desktop` | `NeutrinoDriveCore/Services/SyncEngine.swift`, `DriveAPIService.swift` | every shape, through `DriveFileCrypto`; sync downloads stream to disk and decrypt file to file (#353) | NEB1, encrypted from the file into a request body file and streamed (round 3) |
 | `neutrino_drive_windows_desktop` | `crates/neutrino-core/src/crypto.rs`, `api.rs` (`EncryptedBody`) | every shape, downloads streamed file to file | NEB1, encrypted from the file into a body file and streamed (round 3; v0 before) |
@@ -635,6 +721,40 @@ the cap remained; it is now the app's (`PhotoSyncRules.maxAssetBytes`, 10 GiB). 
 being prepared when iOS ends the run is released rather than left claimed for the handoff lease.
 The Drive share extension's 25 MB cap is separate: it still reads each item into memory.
 
+**Round 4 — seekable media (#352, 2026-12-03).** Branch `feature/neb1-seekable` in `neutrino`
+(spec, vectors, web reader), `neutrino_shared_ios`, `neutrino_drive_ios_mobile`,
+`neutrino_photos_ios_mobile`, `neutrino_drive_mac_desktop`, `neutrino_drive_windows_desktop`,
+`neutrino_shared_android`, `neutrino_drive_android_mobile` and `neutrino_photos_android_mobile`.
+Merge the two shared libraries first; the rest in any order.
+
+- **Readers and writers ship together, by decision.** Every reader learns `alg 0x02` (§3.7) and
+  every Drive and Photos writer writes it for video and audio (§4.3) in the same round, rather
+  than readers a release ahead as rounds 2a/2b did. The consequence was accepted on #352: until a
+  device updates, a video or audio file uploaded from an updated client fails to open on it — an
+  older reader rejects `alg 0x02` structurally, falls through to v0, and reports a failed
+  decryption. Pictures, documents and every other body are unaffected; they stay `alg 0x01`.
+- **Readers.** The web (`decryptFile`, plus `parseNeb1Header`/`neb1ChunkRange`/`decryptNeb1Chunk`
+  for random access), `DriveFileCrypto` in memory, file to file and incrementally
+  (`ChunkedStreamDecryptor`), plus `DriveFileCrypto.SeekableChunkDecryptor` for random access;
+  Windows' `decrypt_file*` and `decrypt_file_to`; Android's `FileCrypto.decryptFile`, in memory and
+  streamed. `neutrino/decrypt` names an `alg 0x02` blob as NEB1, as it does `0x01`; it decrypts
+  neither.
+- **Seeking.** Drive iOS plays `alg 0x02` by authenticated random access (`SeekableDecryptSource`,
+  §7). Android plays video from a downloaded file and the web decrypts previews whole, so neither
+  has a seek path to change; both read `0x02` through their shared readers.
+- **Writers.** Drive iOS (`E2EEUploader`), Photos iOS (`MediaContentService`), the Mac client
+  (`DriveAPIService`, uploads and content replacements), Windows (`EncryptedBody`, typed by
+  extension), Android Drive (`Transfers`) and Android Photos (`Uploader`). The editor apps,
+  Calendar attachments and Atlas pages are not media and keep writing `alg 0x01`.
+- **Found on the way: Android Drive never wrote NEB1.** Its round-2b writer (PR
+  `neutrino_drive_android_mobile#4`, "Write uploads as NEB1") merged into
+  `feature/neb1-chunked-writes` after that branch had already merged to `main`, so the commit never
+  reached `main` and Android Drive kept uploading v0. Round 4 carries that commit forward and builds
+  the `alg` choice on it.
+- **Cross-checks.** Windows' and Android's `crosscheck-web-crypto` scripts now include an `alg
+  0x02` body in each direction they cover, so the nonce derivation and per-chunk AD are proven
+  against the web's code, not only the shared decrypt vectors.
+
 **Phase 4 — default on.** Flip the default once telemetry shows no v1-decrypt failures. Keep the
 flag for one release cycle as a kill switch.
 
@@ -668,7 +788,14 @@ over libsodium independent of `crypto.ts`, so the package's own code is checked 
 one. `cases` must decrypt (with `chunkSize` as the file metadata where given) and match `sha256`;
 `rejected` must fail. It adds four Photos-chunked cases (§3.6) — including `photos-1mib`, which must
 also open with no metadata — and three Photos negatives. `v1-1mib` is `1 MiB + 7` bytes rather than
-`3 MiB + 7`, to keep a file every client vendors under 3 MB; it still crosses a full chunk. **This
+`3 MiB + 7`, to keep the file every client vendors small; it still crosses a full chunk.
+
+**`alg 0x02` (#352).** Five more cases, `neb1-seek-empty`, `-single`, `-exact`, `-multi` and
+`-1mib`, mirror the `alg 0x01` ones (shape `neb1-seekable`); the generator implements §3.7 again,
+separately from `crypto.ts`. Their negatives: truncated, a chunk removed with `plaintextLength`
+rewritten, chunks swapped, a byte flipped, `nonceBase` altered, `chunkSize` altered, relabelled
+`alg 0x01`, the final byte on the wrong chunk, the wrong DEK. `neb1-alg-relabelled` is an `alg 0x01`
+blob relabelled `0x02`, and `neb1-alg-unimplemented` now carries `0x03`. The file is about 4.5 MB. **This
 copy in `neutrino` is the only editable one**; every other client vendors it unchanged.
 
 ### 11.2 Negative vectors — every one MUST fail to decrypt
@@ -702,9 +829,10 @@ wrongly.
    has measured.
 
 2. **Version history and DEK reuse.** Revisions of one file share a DEK. That is fine for
-   confidentiality (each revision has its own random `ssHeader`), but it is the thing that makes
-   binding the file id into the AD (§5) less obvious than it looks. Decide before, not during,
-   any future `alg = 0x02` work.
+   confidentiality (each revision has its own random `ssHeader` or `nonceBase`), but it is the
+   thing that makes binding the file id into the AD (§5) less obvious than it looks. **Decided for
+   `alg 0x02` (#352): not bound.** `0x02` changes how chunks are sealed and nothing else; binding
+   the id needs it at encrypt time and breaks a server-side copy, and is its own change.
 
 3. ~~Fallback if a Swift binding lacks AEAD additional data.~~ **Resolved (2026-11-13):** every
    Swift, Rust and JS binding has it (§3.3). Android's own Kotlin secretstream gains it.

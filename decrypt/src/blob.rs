@@ -16,9 +16,9 @@ use dryoc::constants::{
 const HEADER_BYTES: usize = CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES;
 const A_BYTES: usize = CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_ABYTES;
 
-/// The chunked format's magic, `NEB1`. Nothing writes it yet — the format is
-/// specified in `agent_docs/chunked-file-encryption.md` and unimplemented in
-/// every client — but a blob carrying it must be named rather than mangled.
+/// The chunked format's magic, `NEB1` (`agent_docs/chunked-file-encryption.md`).
+/// This tool does not decrypt it, but a blob carrying it must be named rather
+/// than mangled.
 const NEB1_MAGIC: &[u8; 4] = b"NEB1";
 const NEB1_HEADER_BYTES: usize = 44;
 
@@ -76,7 +76,8 @@ fn looks_like_neb1(bytes: &[u8]) -> bool {
     if bytes.len() < NEB1_HEADER_BYTES || &bytes[0..4] != NEB1_MAGIC {
         return false;
     }
-    if bytes[4] != 0x01 || bytes[5] != 0x01 || bytes[6] != 0 || bytes[7] != 0 {
+    // alg 0x01 is sequential secretstream chunks, 0x02 the seekable per-chunk AEAD (§3.7).
+    if bytes[4] != 0x01 || !matches!(bytes[5], 0x01 | 0x02) || bytes[6] != 0 || bytes[7] != 0 {
         return false;
     }
     let chunk_size = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);

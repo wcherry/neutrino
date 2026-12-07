@@ -68,6 +68,36 @@ const neb1 = (plain, dek, chunkSize) => {
   return concat([prefix, header, ...chunks]);
 };
 
+/**
+ * NEB1 `alg 0x02` (§3.7) as chunks: each an independent XChaCha20-Poly1305-IETF message, nonce =
+ * the header's 24 random bytes with be64(i) XORed into the last 8, AD = prefix ‖ final byte.
+ * `finalAt` lets a negative case mark a different chunk as the last one.
+ */
+function seekNonce(base, i) {
+  const nonce = base.slice();
+  const view = new DataView(nonce.buffer, nonce.byteOffset, 24);
+  view.setBigUint64(16, view.getBigUint64(16) ^ BigInt(i));
+  return nonce;
+}
+function seekParts(plain, dek, chunkSize, { finalAt = null } = {}) {
+  const P = plain.length;
+  const n = Math.max(1, Math.ceil(P / chunkSize));
+  const last = finalAt ?? n - 1;
+  const prefix = prefixFor(chunkSize, P, { alg: 2 });
+  const nonceBase = sodium.randombytes_buf(24);
+  const chunks = [];
+  for (let i = 0; i < n; i++) {
+    const part = plain.subarray(i * chunkSize, Math.min(P, (i + 1) * chunkSize));
+    const ad = concat([prefix, new Uint8Array([i === last ? 1 : 0])]);
+    chunks.push(sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(part, ad, null, seekNonce(nonceBase, i), dek));
+  }
+  return { prefix, nonceBase, chunks };
+}
+const seek = (plain, dek, chunkSize) => {
+  const { prefix, nonceBase, chunks } = seekParts(plain, dek, chunkSize);
+  return concat([prefix, nonceBase, ...chunks]);
+};
+
 /** Photos iOS's `MediaCrypto.encryptStream`: no prefix, no AD. */
 function photosParts(plain, dek, chunkSize) {
   const n = Math.max(1, Math.ceil(plain.length / chunkSize));
@@ -110,6 +140,11 @@ add('neb1-single', 'neb1', 100, neb1(plaintextOf(100), dek, 4096));
 add('neb1-exact', 'neb1', 8192, neb1(plaintextOf(8192), dek, 4096));
 add('neb1-multi', 'neb1', 10000, neb1(plaintextOf(10000), dek, 4096));
 add('neb1-1mib', 'neb1', MiB + 7, neb1(plaintextOf(MiB + 7), dek, MiB));
+add('neb1-seek-empty', 'neb1-seekable', 0, seek(plaintextOf(0), dek, 4096));
+add('neb1-seek-single', 'neb1-seekable', 100, seek(plaintextOf(100), dek, 4096));
+add('neb1-seek-exact', 'neb1-seekable', 8192, seek(plaintextOf(8192), dek, 4096));
+add('neb1-seek-multi', 'neb1-seekable', 10000, seek(plaintextOf(10000), dek, 4096));
+add('neb1-seek-1mib', 'neb1-seekable', MiB + 7, seek(plaintextOf(MiB + 7), dek, MiB));
 // `chunkSize` here is the metadata a reader would be given. Photos writes 1 MiB; the small sizes
 // are what a reader with the metadata must honour.
 add('photos-multi', 'photos-chunked', 1000, photos(plaintextOf(1000), dek, 256), 256);
@@ -140,12 +175,38 @@ const reject = (name, ciphertext, extra = {}) => rejected.push({ name, ciphertex
   reject('neb1-chunksize-altered', altered);
   const reserved = whole.slice(); reserved[7] = 0x01;
   reject('neb1-reserved-nonzero', reserved);
+  // A sequential blob relabelled seekable: the tag arithmetic no longer fits, and nothing falls back.
   const alg2 = whole.slice(); alg2[5] = 0x02;
-  reject('neb1-alg-unimplemented', alg2);
+  reject('neb1-alg-relabelled', alg2);
+  const alg3 = whole.slice(); alg3[5] = 0x03;
+  reject('neb1-alg-unimplemented', alg3);
   reject('neb1-chunksize-below-floor', neb1Small(plaintextOf(3000)));
   const huge = whole.slice(); new DataView(huge.buffer).setUint32(8, 0x40000000);
   reject('neb1-chunksize-above-ceiling', huge);
   reject('neb1-wrong-dek', whole, { dek: b64(otherDek) });
+}
+{
+  const plain = plaintextOf(10000);
+  const { prefix, nonceBase, chunks } = seekParts(plain, dek, 4096);
+  const whole = concat([prefix, nonceBase, ...chunks]);
+  reject('neb1-seek-truncated-final-chunk', whole.subarray(0, whole.length - 5));
+  // Chunks 0 and 1 are untouched, so only the length check and the AD stop this one.
+  reject('neb1-seek-chunk-removed-length-rewritten',
+    concat([prefixFor(4096, 8192, { alg: 2 }), nonceBase, chunks[0], chunks[1]]));
+  reject('neb1-seek-chunks-swapped', concat([prefix, nonceBase, chunks[1], chunks[0], chunks[2]]));
+  const flipped = whole.slice(); flipped[100] ^= 0x01;
+  reject('neb1-seek-byte-flipped', flipped);
+  const nonce = whole.slice(); nonce[30] ^= 0x01;
+  reject('neb1-seek-nonce-altered', nonce);
+  const altered = whole.slice(); new DataView(altered.buffer).setUint32(8, 8192);
+  reject('neb1-seek-chunksize-altered', altered);
+  // A sequential reader's view of it: relabelled alg 1, the arithmetic is off by a byte per chunk.
+  const alg1 = whole.slice(); alg1[5] = 0x01;
+  reject('neb1-seek-alg-relabelled', alg1);
+  // Every chunk authentic, but a middle one sealed as final and the real last one not.
+  const { prefix: p2, nonceBase: b2, chunks: c2 } = seekParts(plain, dek, 4096, { finalAt: 1 });
+  reject('neb1-seek-final-flag-misplaced', concat([p2, b2, ...c2]));
+  reject('neb1-seek-wrong-dek', whole, { dek: b64(otherDek) });
 }
 {
   const plain = plaintextOf(1000);
