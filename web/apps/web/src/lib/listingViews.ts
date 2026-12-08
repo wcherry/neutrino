@@ -15,7 +15,7 @@ import type { SortDir, SortField, ViewMode } from '@neutrino/ui';
 
 export type ListingId =
   | 'drive' | 'recent' | 'starred' | 'shared' | 'tag' | 'trash'
-  | 'docs' | 'sheets' | 'slides' | 'drawings' | 'diagrams' | 'notes';
+  | 'docs' | 'sheets' | 'slides' | 'drawings' | 'diagrams' | 'notes' | 'lists';
 
 export interface ListingDefaults {
   view: ViewMode;

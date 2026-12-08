@@ -129,6 +129,8 @@ pub enum DriveFileType {
     Diagram,
     Drawing,
     Note,
+    /// A list (`agent_docs/lists-app.md`).
+    List,
 
     // ── Categories ────────────────────────────────────────────────────────────
     /// Anything you look at or play: pictures, clips and sound.
@@ -223,6 +225,7 @@ impl DriveFileType {
             ],
             DriveFileType::Diagram => &["application/x-neutrino-diagram"],
             DriveFileType::Drawing => &["application/x-neutrino-drawing"],
+            DriveFileType::List => &["application/x-neutrino-list"],
             // A note is a Markdown file and carries the standard MIME type, so
             // `type=note` answers with every `.md` in the drive — one uploaded
             // to Drive opens in the note editor like one the editor wrote.
@@ -242,6 +245,8 @@ impl DriveFileType {
                 "text/markdown",
                 "text/csv",
                 "text/tab-separated-values",
+                // A list is a document in the office sense, like a note.
+                "application/x-neutrino-list",
             ],
             DriveFileType::Canvas => &[
                 "application/x-neutrino-diagram",
@@ -603,7 +608,7 @@ mod tests {
 
     /// Every type the enum has, so a new variant cannot be added without the
     /// tests below covering it.
-    const ALL_TYPES: [DriveFileType; 16] = [
+    const ALL_TYPES: [DriveFileType; 17] = [
         DriveFileType::Photo,
         DriveFileType::Video,
         DriveFileType::Audio,
@@ -614,6 +619,7 @@ mod tests {
         DriveFileType::Diagram,
         DriveFileType::Drawing,
         DriveFileType::Note,
+        DriveFileType::List,
         DriveFileType::Media,
         DriveFileType::Office,
         DriveFileType::Canvas,
@@ -712,6 +718,20 @@ mod tests {
         assert!(DriveFileType::Canvas.matches("application/x-neutrino-diagram"));
         assert!(DriveFileType::Canvas.matches("application/x-neutrino-drawing"));
         assert!(!DriveFileType::Canvas.matches("application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+    }
+
+    /// A list is office, like a note — and only office, so the chips still
+    /// partition a drive. `application/x-neutrino-list` has no substring Code or
+    /// Archive claims, but the check keeps it that way if one is ever added.
+    #[test]
+    fn lists_are_office_and_nothing_else() {
+        const LIST: &str = "application/x-neutrino-list";
+        assert!(DriveFileType::List.matches(LIST));
+        assert!(DriveFileType::Office.matches(LIST));
+        for other in [DriveFileType::Media, DriveFileType::Canvas, DriveFileType::Pdf, DriveFileType::Archive, DriveFileType::Code] {
+            assert!(!other.matches(LIST), "{other:?} should not claim a list");
+        }
+        assert!(!DriveFileType::List.matches("application/x-neutrino-drawing"));
     }
 
     /// The precedence the `exclude` half of a [`MimeFilter`] exists for: both of
@@ -865,6 +885,7 @@ mod tests {
             (r#"{"type":"diagram"}"#, DriveFileType::Diagram),
             (r#"{"type":"drawing"}"#, DriveFileType::Drawing),
             (r#"{"type":"note"}"#, DriveFileType::Note),
+            (r#"{"type":"list"}"#, DriveFileType::List),
         ] {
             let q: FolderContentsQuery = serde_json::from_str(json_val).unwrap();
             assert_eq!(q.file_type, Some(expected));

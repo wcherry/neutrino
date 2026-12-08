@@ -26,6 +26,7 @@ fn file_type_label(mime_type: Option<&str>) -> String {
         Some("application/vnd.openxmlformats-officedocument.presentationml.template") => "slide",
         Some("application/x-neutrino-diagram") => "diagram",
         Some("application/x-neutrino-drawing") => "drawing",
+        Some("application/x-neutrino-list") => "list",
         _ => "file",
     }
     .to_string()

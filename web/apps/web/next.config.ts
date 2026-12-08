@@ -148,6 +148,7 @@ const nextConfig: NextConfig = {
     '@neutrino/api-photos',
     '@neutrino/api-diagrams',
     '@neutrino/api-drawing',
+    '@neutrino/api-lists',
     '@neutrino/atlas',
     '@neutrino/hooks',
     '@neutrino/offline',

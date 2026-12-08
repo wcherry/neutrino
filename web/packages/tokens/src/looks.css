@@ -554,6 +554,7 @@
   --file-color-diagram: var(--color-cyan, #0891b2);
   --file-color-drawing: var(--color-lime, #65a30d);
   --file-color-note: var(--color-amber, #d97706);
+  --file-color-list: var(--color-sky, #0284c7);
   /* A folder without a colour of its own. */
   --folder-color: var(--color-amber, #d97706);
   /* Drive's sections, and the page drawn on a preview card (new looks only). */
@@ -612,6 +613,7 @@
   --file-color-diagram: var(--app-color-diagrams);
   --file-color-drawing: var(--app-color-drawing);
   --file-color-note: var(--app-color-notes);
+  --file-color-list: var(--app-color-lists);
   --folder-color: var(--text-3);
   --drive-section-pad: calc(6px * var(--density)) calc(12px * var(--density)) calc(10px * var(--density));
   --paper-card-bg: #ffffff;

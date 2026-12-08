@@ -219,6 +219,34 @@ export const NOTES_TOUR: TourDefinition = {
   ],
 };
 
+/** Lists' tour, in the editor: typing items, the settings that change what a list is, and sharing. */
+export const LISTS_TOUR: TourDefinition = {
+  id: 'lists',
+  appName: 'Lists',
+  startsOn: editorRoute('lists'),
+  waitFor: 'lists-items',
+  steps: [
+    {
+      target: 'lists-items',
+      title: 'Just type',
+      body: 'Type an item and press Enter for the next. Open an item for its description, due date and owner.',
+      placement: 'bottom',
+    },
+    {
+      target: 'lists-settings',
+      title: 'Make it yours',
+      body: 'Switch between a checklist, a numbered or bulleted list and a board, and pick its colour, icon and density.',
+      placement: 'bottom',
+    },
+    {
+      target: 'lists-share',
+      title: 'Share it',
+      body: 'Share a list to work on it together. It is encrypted end to end, so only the people you share it with can read it.',
+      placement: 'bottom',
+    },
+  ],
+};
+
 /** Atlas's tour, in an open vault: its pages, the editor, backlinks and sync. */
 export const ATLAS_TOUR: TourDefinition = {
   id: 'atlas',
@@ -417,6 +445,7 @@ export const TOURS: readonly TourDefinition[] = [
   SHEETS_TOUR,
   SLIDES_TOUR,
   NOTES_TOUR,
+  LISTS_TOUR,
   ATLAS_TOUR,
   PHOTOS_TOUR,
   CALENDAR_TOUR,

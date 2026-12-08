@@ -23,6 +23,7 @@ describe('getNavSections', () => {
       ['Sheets', '/sheets'],
       ['Slides', '/slides'],
       ['Notes', '/notes'],
+      ['Lists', '/lists'],
       ['Atlas', '/atlas'],
       ['Diagrams', '/diagrams'],
       ['Drawings', '/drawing'],

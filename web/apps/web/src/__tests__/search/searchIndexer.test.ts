@@ -10,6 +10,7 @@ const {
   slidesApi,
   diagramsApi,
   drawingApi,
+  listsApi,
   calendarApi,
   storageApi,
   readDocumentText,
@@ -23,6 +24,7 @@ const {
   slidesApi: { listSlides: vi.fn() },
   diagramsApi: { listDiagrams: vi.fn() },
   drawingApi: { listDrawings: vi.fn() },
+  listsApi: { listLists: vi.fn() },
   calendarApi: { listEvents: vi.fn(), listReminders: vi.fn() },
   storageApi: { listFiles: vi.fn() },
   readDocumentText: vi.fn(),
@@ -42,12 +44,13 @@ vi.mock('@neutrino/search', () => ({
 // stubbing them is what hid the bug where every encrypted document indexed as
 // empty content.
 vi.mock('@/lib/api', async () => {
-  const [docs, sheets, slides, diagrams, drawing] = await Promise.all([
+  const [docs, sheets, slides, diagrams, drawing, lists] = await Promise.all([
     import('@neutrino/api-docs'),
     import('@neutrino/api-sheets'),
     import('@neutrino/api-slides'),
     import('@neutrino/api-diagrams'),
     import('@neutrino/api-drawing'),
+    import('@neutrino/api-lists'),
   ]);
   return {
     docsApi,
@@ -62,6 +65,8 @@ vi.mock('@/lib/api', async () => {
     extractSlideText: slides.extractSlideText,
     extractDiagramText: diagrams.extractDiagramText,
     extractDrawingText: drawing.extractDrawingText,
+    extractListText: lists.extractListText,
+    listsApi,
   };
 });
 
@@ -121,6 +126,7 @@ describe('searchIndexer', () => {
     slidesApi.listSlides.mockResolvedValue({ slides: [] });
     diagramsApi.listDiagrams.mockResolvedValue({ diagrams: [] });
     drawingApi.listDrawings.mockResolvedValue({ drawings: [] });
+    listsApi.listLists.mockResolvedValue([]);
     calendarApi.listEvents.mockResolvedValue({ events: [] });
     calendarApi.listReminders.mockResolvedValue({ reminders: [] });
     storageApi.listFiles.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 200, totalPages: 0 });

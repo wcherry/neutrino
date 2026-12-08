@@ -115,7 +115,7 @@ const FILTER_CHIPS: { key: FilterType; label: string }[] = [
 
 /** Neutrino's own file types, which are all `application/x-neutrino-<app>`. */
 const NEUTRINO_PREFIX = 'application/x-neutrino-';
-const OFFICE_APPS = ['doc', 'sheet', 'slide', 'note'];
+const OFFICE_APPS = ['doc', 'sheet', 'slide', 'note', 'list'];
 const CANVAS_APPS = ['diagram', 'drawing'];
 
 /**

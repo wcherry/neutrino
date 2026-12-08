@@ -79,6 +79,16 @@ files with no per-page code.
   and a settings popover. The board type renders columns with drag between them.
 - Saving reuses the Notes path: `encryptionApi` file keys, version guard, autosave.
 
+As built: `@neutrino/api-lists` holds the model (`model.ts`, pure, with tests) and the Drive
+adapter. The editor is `app/(apps)/lists/editor/`. `useListDocument` owns load, decrypt, autosave
+and undo, so Phase 3 changes only that hook. `lists` is in `apps.enabled`, `onboarding.toursSeen`
+(it has a tour), the command catalog (`lists.undo` / `lists.redo`), search, the New menu and
+`?type=list` (Office chip).
+
+An organisation that already saved an `apps.enabled` value does not get Lists until an admin turns
+it on in Admin › Organisation. The stored set is the admin's choice, and adding an app to it
+silently would override that.
+
 ## Phase 3: encrypted live relay (backend + web)
 
 The design sketch in `end-to-end-encryption.md` ("Real-time editing"), built for real:

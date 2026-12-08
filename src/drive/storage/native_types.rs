@@ -66,6 +66,10 @@ pub struct NativeType {
 
 pub const DRAWING: &str = "application/x-neutrino-drawing";
 pub const DIAGRAM: &str = "application/x-neutrino-diagram";
+/// A list (`agent_docs/lists-app.md`): JSON, end-to-end encrypted, unseeded like
+/// [`DRAWING`] and for the same reason — every item carries a generated id, and a
+/// server seed would sit in storage in the clear until the first save sealed it.
+pub const LIST: &str = "application/x-neutrino-list";
 
 pub const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 pub const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -127,6 +131,11 @@ pub const NATIVE_TYPES: &[NativeType] = &[
         mime_type: DIAGRAM,
         default_content: EMPTY_DIAGRAM_CONTENT,
     },
+    // ── Lists: JSON, written first (and encrypted) by the editor ─────────
+    NativeType {
+        mime_type: LIST,
+        default_content: "",
+    },
 ];
 
 pub fn lookup(mime_type: &str) -> Option<&'static NativeType> {
@@ -166,6 +175,12 @@ mod tests {
     #[test]
     fn drawings_are_seeded_by_the_client() {
         assert_eq!(lookup(DRAWING).unwrap().default_content, "");
+    }
+
+    /// A list is native, and like a drawing its first body is the client's.
+    #[test]
+    fn lists_are_native_and_seeded_by_the_client() {
+        assert_eq!(lookup(LIST).unwrap().default_content, "");
     }
 
     /// OpenRaster is what a drawing *exports* to, not what it is stored as.

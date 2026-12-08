@@ -5,6 +5,7 @@ export type SearchableDocType =
   | 'slide'
   | 'diagram'
   | 'drawing'
+  | 'list'
   | 'event'
   | 'reminder'
   /** A Drive file with no in-app text — indexed by name only. */
