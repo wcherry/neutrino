@@ -21,13 +21,15 @@ interface ListBoardProps {
   doc: ListDocument;
   people: ListPersonOption[];
   selectedId: string | null;
+  /** Items someone else has open, and the name to show on them. */
+  editingBy?: Record<string, string>;
   onOpen: (id: string) => void;
   onAddToColumn: (columnId: string) => void;
   /** Move `id` into `columnId`, before the item `beforeId` (or to the column's end). */
   onDropCard: (id: string, columnId: string, beforeId: string | null) => void;
 }
 
-export function ListBoard({ doc, people, selectedId, onOpen, onAddToColumn, onDropCard }: ListBoardProps) {
+export function ListBoard({ doc, people, selectedId, editingBy, onOpen, onAddToColumn, onDropCard }: ListBoardProps) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [target, setTarget] = useState<{ column: string; beforeId: string | null } | null>(null);
   const hideDone = doc.settings.completed === 'hidden';
@@ -81,7 +83,9 @@ export function ListBoard({ doc, people, selectedId, onOpen, onAddToColumn, onDr
                       selectedId === item.id ? styles.cardSelected : '',
                       isTarget ? styles.cardDropBefore : '',
                       dragId === item.id ? styles.cardDragging : '',
+                      editingBy?.[item.id] ? styles.peerHere : '',
                     ].filter(Boolean).join(' ')}
+                    data-peer={editingBy?.[item.id]}
                     draggable
                     tabIndex={0}
                     aria-label={item.name || 'Untitled item'}

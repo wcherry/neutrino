@@ -5,11 +5,13 @@
   "main": "./src/index.ts",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./live": "./src/live.ts"
   },
   "dependencies": {
     "@neutrino/api-core": "workspace:*",
-    "@neutrino/e2e-crypto": "workspace:*"
+    "@neutrino/e2e-crypto": "workspace:*",
+    "yjs": "^13.6.31"
   },
   "devDependencies": {
     "typescript": "^5.4.0"

@@ -7,7 +7,7 @@
  * layout, and the detail panel for the selected item.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Redo2, Settings2, Share2, Tags, Undo2 } from 'lucide-react';
 import { Button, Popover, Spinner } from '@neutrino/ui';
@@ -40,13 +40,16 @@ import { ListBoard } from './ListBoard';
 import { ItemDetail } from './ItemDetail';
 import { ListSettingsPanel } from './ListSettingsPanel';
 import { ListProperties } from './ListProperties';
+import { PeerList } from './PeerList';
 import styles from './ListEditor.module.css';
 
 export function ListEditor() {
   const listId = useSearchParams().get('id');
   const exitEditor = useEditorExit('/lists');
   const me = useUser();
-  const { loading, error, title, rename, doc, apply, undo, redo, canUndo, canRedo, saveState } = useListDocument(listId);
+  const {
+    loading, error, title, rename, doc, apply, undo, redo, canUndo, canRedo, saveState, liveStatus, peers, setFocus,
+  } = useListDocument(listId);
   const people = useListPeople(listId);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -61,6 +64,14 @@ export function ListEditor() {
     [me],
   );
   const selected = doc.items.find((i) => i.id === selectedId) ?? null;
+
+  // Others see which item this person has open, and this person sees theirs.
+  useEffect(() => { setFocus(selectedId); }, [selectedId, setFocus]);
+  const editingBy = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const p of peers) if (p.focus && !out[p.focus]) out[p.focus] = p.name;
+    return out;
+  }, [peers]);
   const propertiesVisible = showProperties || Object.keys(doc.frontMatter).length > 0;
 
   // Undo/redo for the list's structure. The dispatcher leaves these keys alone in a text
@@ -146,6 +157,7 @@ export function ListEditor() {
           }}
         />
         <EditorSaveState store={saveState} className={styles.saveState} />
+        <PeerList peers={peers} status={liveStatus} />
         <span className={styles.spacer} />
         {settings.type !== 'bulleted' && doc.items.length > 0 && (
           <span className={styles.progress} aria-label={`${doneCount} of ${doc.items.length} done`}>
@@ -193,6 +205,7 @@ export function ListEditor() {
               doc={doc}
               people={people}
               selectedId={selectedId}
+              editingBy={editingBy}
               onOpen={setSelectedId}
               onAddToColumn={addToColumn}
               onDropCard={(id, columnId, beforeId) => apply((d) => placeCard(d, id, columnId, beforeId, by))}
@@ -202,6 +215,7 @@ export function ListEditor() {
               doc={doc}
               people={people}
               selectedId={selectedId}
+              editingBy={editingBy}
               focusId={focusId}
               onFocused={onFocused}
               onRename={(id, name) => apply((d) => updateItem(d, id, { name }))}

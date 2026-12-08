@@ -486,7 +486,7 @@
     inset: 0 0 0 auto;
     width: min(22rem, 100%);
     box-shadow: var(--shadow-lg);
-    z-index: 2;
+    z-index: var(--z-sticky);
   }
 }
 
@@ -560,7 +560,7 @@
   top: 100%;
   left: 0;
   right: 0;
-  z-index: 5;
+  z-index: var(--z-dropdown);
   list-style: none;
   margin: var(--space-1) 0 0;
   padding: var(--space-1);
@@ -824,4 +824,56 @@
 
 @media (prefers-reduced-motion: reduce) {
   .handle { transition: none; }
+}
+
+/* ── Live presence ───────────────────────────────────────────────────────── */
+
+.peers {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.peer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 var(--space-1);
+  margin-left: calc(var(--space-1) * -1);
+  border-radius: var(--radius-full);
+  border: 2px solid var(--color-bg);
+  background: var(--list-accent);
+  color: var(--color-text-on-accent);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.peer:first-child {
+  margin-left: 0;
+}
+
+.liveStatus {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* Someone else has this item open: their name sits on its top edge. */
+.peerHere {
+  box-shadow: inset 2px 0 0 var(--list-accent);
+}
+
+.peerHere::after {
+  content: attr(data-peer);
+  position: absolute;
+  top: calc(var(--space-2) * -1);
+  right: var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--list-accent);
+  color: var(--color-text-on-accent);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  pointer-events: none;
 }

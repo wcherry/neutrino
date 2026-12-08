@@ -23,6 +23,8 @@ interface ListItemsProps {
   doc: ListDocument;
   people: ListPersonOption[];
   selectedId: string | null;
+  /** Items someone else has open, and the name to show on them. */
+  editingBy?: Record<string, string>;
   /** The row whose name field should take focus (a just-created item). */
   focusId: string | null;
   onFocused: () => void;
@@ -100,7 +102,7 @@ interface ItemRowProps extends ListItemsProps {
 }
 
 function ItemRow({
-  doc, item, index, people, selectedId, focusId, onFocused, dropBefore,
+  doc, item, index, people, selectedId, editingBy, focusId, onFocused, dropBefore,
   onRename, onToggle, onAddAfter, onRemove, onOpen, onDragStart, onDragEnd, onDragOverRow,
 }: ItemRowProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -123,7 +125,9 @@ function ItemRow({
         completed && type !== 'bulleted' ? styles.rowDone : '',
         selectedId === item.id ? styles.rowSelected : '',
         dropBefore ? styles.rowDropBefore : '',
+        editingBy?.[item.id] ? styles.peerHere : '',
       ].filter(Boolean).join(' ')}
+      data-peer={editingBy?.[item.id]}
       onDragOver={(e) => {
         const rect = e.currentTarget.getBoundingClientRect();
         onDragOverRow(e.clientY > rect.top + rect.height / 2);

@@ -1,8 +1,8 @@
 # Lists app
 
 A simple list-making app on the web. A list is a native Drive file. It is end-to-end
-encrypted like Notes and edited live by everyone it is shared with, using an encrypted Yjs
-relay that does not exist yet and that this work adds (see "Phase 3").
+encrypted like Notes and edited live by everyone it is shared with, through an encrypted Yjs
+relay the server cannot read (see "Phase 3").
 
 Decisions (2026-12-08):
 
@@ -91,24 +91,92 @@ silently would override that.
 
 ## Phase 3: encrypted live relay (backend + web)
 
-The design sketch in `end-to-end-encryption.md` ("Real-time editing"), built for real:
+The design sketch in `end-to-end-encryption.md` ("Real-time editing"), built for real.
 
-1. The client keeps the list in a `Y.Doc` that mirrors the JSON body. Each local update is
-   encrypted with the file's DEK (XChaCha20-Poly1305, the same AEAD as file chunks) and sent.
-2. The server (`src/relay/`) stores opaque `(file_id, seq, sender, ciphertext)` rows in an
-   append-only `encrypted_updates` table, forwards them over a WebSocket to the file's other
-   subscribers, and never decodes them. Access is the file's own ACL: read to subscribe,
-   write to send.
-3. On join, a client loads the encrypted file body (the snapshot), then the updates after its
-   `snapshot_seq`, and decrypts and applies them.
-4. Compaction is client-side, because only clients can read state. When the log passes N
-   updates, a writer saves the merged state as the file body with `snapshot_seq`, and the
-   server deletes updates at or below it.
-5. Awareness (cursors, who is here) goes through the relay encrypted too, and is never stored.
+### The list as a Y.Doc (`packages/api-lists/src/live.ts`)
 
-The relay is deliberately not list-specific, so Notes can move onto it later. The format of
-an encrypted update is a wire-format change in the sense of rule 5 of the root `CLAUDE.md`. iOS
-and Android do not edit lists yet, but they must use this envelope when they do.
+The editor keeps working on plain `ListDocument`s. `writeList` folds each change into a `Y.Doc`
+as field-level writes, and `readList` reads the doc back. The layout is:
+
+- `meta`: `version`, and `extra` (unknown top-level fields).
+- `settings` and `frontMatter`: one key per setting or property.
+- `items`: a map from item id to a map of that item's fields, plus `pos`.
+
+Every field is last-writer-wins on its own. Two people editing different items, or different
+fields of one item, both keep their change. Two people retyping the same item name concurrently
+get one of the two names; text is not merged character by character. Order is a fractional
+index (`pos`, base-62, ties broken by id). A move rewrites only the moved items' positions, so it
+merges with concurrent edits.
+
+A list that has never been live has no Yjs state. Its state is built from the JSON under the
+fixed client id `1`. Two people opening such a list at once therefore build byte-identical
+histories, which merge into one copy rather than two.
+
+### The saved body
+
+The body keeps the plain JSON above, which every reader can use, and gains one top-level field:
+
+```jsonc
+"relay": { "seq": 41, "state": "<base64 of Y.encodeStateAsUpdate>" }
+```
+
+`seq` is the highest relay number whose updates (and every earlier one) the state contains. A
+body whose plain fields disagree with its own `state` was written by something that does not keep
+the state. On load the plain fields win: the correction is worked out against the saved state
+alone and sent on as an edit, so it never undoes anyone's unsaved work.
+
+A version conflict on save is merged, not reported: both copies are CRDT states. The client
+reads the newer body, merges it in, and saves the union. Only the user's own edits mark the list
+dirty, so an open list does not save on every keystroke someone else makes.
+
+### The relay (`src/relay/`, migration `00164`)
+
+`GET /api/v1/relay/{fileId}?token=<jwt>` upgrades to a WebSocket of JSON text frames. Every
+`data` field is base64 of `encryptFile(kind ‖ payload, fileKey)`, the existing v0 secretstream
+format with a fresh header per frame. The first plaintext byte is the kind: `1` for a Yjs update,
+`2` for presence. Because no new primitive is involved, the other crypto implementations need no
+change to read these frames. They must use this envelope when they edit lists.
+
+| Client → server | Answer |
+|---|---|
+| `{"t":"hello","since":N}` | `sync` (every update after N, and `head`) or `gap` |
+| `{"t":"update","id":"c1","data":…}` | `ack` with its `seq`; the other sockets get `update` |
+| `{"t":"compact","through":N}` | `compacted`; updates ≤ N are deleted |
+| `{"t":"awareness","data":…}` | relayed to the other sockets as `awareness` with `conn` and `from`; never stored |
+
+The server's `relay_updates` table stores `(file_id, seq, sender_id, ciphertext)`, and
+`relay_heads` stores `(last_seq, compacted_through)` per file. Updates are numbered and broadcast
+under one per-file lock, so every socket sees them in log order. A socket that falls behind the
+broadcast channel is resent from the log.
+
+- **Access** is Drive's: owners and editors write, and anyone else who can open the file follows
+  read-only. A socket re-reads access every minute, and before a write if its last check is more
+  than 5 s old. Losing access closes the socket with code 1008. Only `application/x-neutrino-list`
+  files are relayed. Another kind joins through `RELAYED_MIME_TYPES` in `src/relay/state.rs`.
+- **Limits**: 1 MiB per update and 16 KiB per presence message. Writes are refused (`LOG_FULL`)
+  at 5,000 updates that have not been compacted, until a client compacts.
+- **Gaps**: a `hello` from below `compacted_through` gets `gap`. The client reloads the body,
+  merges it in, and resumes from `max(body seq, compacted_through)`. After three gaps in a row it
+  stops and asks for a reload.
+- **Compaction** is client-side, because only clients can read state. A client compacts through
+  `seq` after every successful save, since the body it just saved holds every update up to `seq`.
+
+Rows of a deleted file are inert, because every socket checks access to a live file first. Like
+`doc_yjs_state`, they are not yet removed when a file is purged; that cleanup belongs with the
+purge, for all of these tables.
+
+### The client (`apps/web/src/lib/relayClient.ts`)
+
+`RelayClient` tracks `seq`, which only moves over numbers it holds contiguously, since an `ack`
+can beat an earlier broadcast. It keeps an outbox of unacknowledged updates, resent after a
+reconnect; a CRDT ignores duplicates. It reconnects with backoff, reading the access token again
+on each connect. The list editor's undo is a `Y.UndoManager` over the user's own origin, so
+undoing never takes back someone else's edit. Presence shows who else is here and which item each
+person has open.
+
+Not yet covered by an automated test: the WebSocket handler itself. The repository, protocol and
+access rules have unit tests, and the client and the binding have tests against fakes. A
+Playwright test with two browser contexts is the next step.
 
 ## Not yet
 
