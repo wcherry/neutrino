@@ -87,7 +87,7 @@ export interface PreferenceValues {
   'keyboard.bindings': Record<string, string[]> | null;
   'ai.provider': 'gemini' | 'claude' | 'openai';
   'apps.enabled': AppKey[];
-  'teamSpace.view': 'large' | 'small' | 'list';
+  'teamSpace.view': 'large' | 'small' | 'collage' | 'list';
   'teamSpace.sort': 'name' | 'size' | 'createdAt' | 'updatedAt';
   'teamSpace.sortDirection': 'asc' | 'desc';
   /** Listing id → its remembered view and order; see `useListingView` in the web app. */

@@ -98,7 +98,7 @@ pub const PLAIN: &[Spec] = &[
     Spec { key: "keyboard.bindings", kind: Kind::Object { max_bytes: 8192 }, scopes: USER },
     Spec { key: "ai.provider", kind: Kind::Enum(&["gemini", "claude", "openai"]), scopes: USER_ORG },
     Spec { key: "apps.enabled", kind: Kind::Set(APPS), scopes: ORG },
-    Spec { key: "teamSpace.view", kind: Kind::Enum(&["large", "small", "list"]), scopes: USER_TEAM },
+    Spec { key: "teamSpace.view", kind: Kind::Enum(&["large", "small", "collage", "list"]), scopes: USER_TEAM },
     Spec { key: "teamSpace.sort", kind: Kind::Enum(&["name", "size", "createdAt", "updatedAt"]), scopes: USER_TEAM },
     Spec { key: "teamSpace.sortDirection", kind: Kind::Enum(&["asc", "desc"]), scopes: USER_TEAM },
     Spec { key: "listing.views", kind: Kind::Object { max_bytes: 4096 }, scopes: USER },

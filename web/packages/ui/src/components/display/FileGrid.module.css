@@ -314,7 +314,9 @@
 }
 
 .card-large:hover .star-badge,
-.card-small:hover .star-badge {
+.card-small:hover .star-badge,
+.card-collage:hover .star-badge,
+.card-collage:focus-within .star-badge {
   opacity: 1;
 }
 
@@ -344,6 +346,8 @@
 
 .card-large:hover .item-menu-btn,
 .card-small:hover .item-menu-btn,
+.card-collage:hover .item-menu-btn,
+.card-collage:focus-within .item-menu-btn,
 .list-row:hover .item-menu-btn {
   opacity: 1;
 }
@@ -458,4 +462,130 @@
 
 .list-col-active span {
   color: var(--color-text-primary);
+}
+
+/* ── Collage (masonry) ──────────────────────────────────────────────────────
+   Columns are laid out by FileGrid's `Collage`, which deals items into them; the
+   CSS only stacks each column. COLLAGE_MIN_COLUMN / COLLAGE_GAP in FileGrid.tsx
+   mirror the 200px minimum and the --space-3 gap here. */
+.collage {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.collage-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.card-collage {
+  position: relative;
+  cursor: pointer;
+  overflow: hidden;
+  background-color: var(--card-frame-bg);
+  border-color: var(--card-frame-border);
+  border-radius: var(--card-frame-radius);
+}
+
+.card-collage:hover {
+  border-color: var(--card-frame-border-hover);
+  box-shadow: var(--card-frame-shadow-hover);
+  transform: translateY(var(--card-frame-lift));
+}
+
+.card-collage:active {
+  transform: translateY(0);
+}
+
+.card-collage:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.collage-picture {
+  position: relative;
+  background-color: var(--card-preview-bg);
+}
+
+/* The picture's own aspect ratio sets the tile's height — the point of a collage. */
+.collage-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 48px;
+}
+
+/* Live media and previews have no intrinsic height, so they get a fixed box. */
+.collage-media {
+  aspect-ratio: 4 / 3;
+  width: 100%;
+}
+
+.collage-preview {
+  height: 180px;
+  overflow: hidden;
+}
+
+/* Name over the bottom of the picture, on a scrim so it reads over any image. */
+.collage-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--space-4) var(--space-2) var(--space-2);
+  /* Fixed, not themed: the caption sits over a photo, whose colours no look controls. */
+  background: linear-gradient(to top, rgb(0 0 0 / 0.6), transparent);
+  color: rgb(255 255 255);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-default);
+  pointer-events: none;
+}
+
+.collage-caption :global(*) {
+  color: inherit;
+}
+
+.card-collage:hover .collage-caption,
+.card-collage:focus-within .collage-caption,
+.card-collage:focus-visible .collage-caption {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .collage-caption { opacity: 1; }
+}
+
+/* A tile with no picture: icon and name in a compact row. */
+.collage-plain {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  padding-right: calc(var(--space-3) + 1.75rem);
+}
+
+.collage-plain .star-badge {
+  top: auto;
+  left: auto;
+  right: calc(var(--space-2) + 2rem);
+}
+
+.collage-plain-icon {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.collage-plain-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-collage:hover { transform: none; }
 }

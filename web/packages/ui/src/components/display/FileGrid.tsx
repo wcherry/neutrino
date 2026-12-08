@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useLayoutEffect, useRef } from 'react';
 import {
   LayoutGrid,
   Grid3x3,
+  LayoutDashboard,
   AlignJustify,
   MoreVertical,
   Star,
@@ -16,7 +17,10 @@ import { ZoomablePreview } from './ZoomablePreview';
 import styles from './FileGrid.module.css';
 import { useWindowedItems } from './useWindowedItems';
 
-export type ViewMode = 'large' | 'small' | 'list';
+export type ViewMode = 'large' | 'small' | 'collage' | 'list';
+
+/** Every view mode, in toggle order — for callers that validate a stored one. */
+export const VIEW_MODES: readonly ViewMode[] = ['large', 'small', 'collage', 'list'];
 export type SortField = 'name' | 'size' | 'createdAt' | 'updatedAt';
 export type SortDir = 'asc' | 'desc';
 
@@ -160,6 +164,7 @@ function matchesFilter(item: GridItem, filter: FilterType): boolean {
 const VIEW_BUTTONS: { mode: ViewMode; icon: React.ReactNode; label: string }[] = [
   { mode: 'large', icon: <LayoutGrid size={15} />, label: 'Large grid' },
   { mode: 'small', icon: <Grid3x3 size={15} />, label: 'Small grid' },
+  { mode: 'collage', icon: <LayoutDashboard size={15} />, label: 'Collage' },
   { mode: 'list',  icon: <AlignJustify size={15} />, label: 'Detailed list' },
 ];
 
@@ -373,6 +378,107 @@ const ListRow = React.memo(function ListRow(props: ItemProps & { listCols: strin
   );
 });
 
+/**
+ * A collage tile: the picture at its own aspect ratio, so tiles in a column are as tall as their
+ * pictures and a column of photos has no letterboxing. An item with a live preview gets a fixed
+ * box (the preview has no natural height), and one with nothing to show is a compact icon card —
+ * a collage of mostly-documents should still be dense rather than a wall of empty squares.
+ */
+const CollageCard = React.memo(function CollageCard(props: ItemProps) {
+  const { item, isSelected, onItemClick, onItemMenuOpen, onToggleStar } = props;
+  const thumbSrc = item.thumbnailUrl ?? null;
+  const picture = item.media
+    ? <div className={styles['collage-media']}>{item.media}</div>
+    : thumbSrc
+      ? <img src={thumbSrc} alt={item.name} className={styles['collage-thumb']} loading="lazy" />
+      : item.preview
+        ? <div className={styles['collage-preview']}><ZoomablePreview label={item.name}>{item.preview}</ZoomablePreview></div>
+        : null;
+  return (
+    <Card
+      hoverable
+      padding="none"
+      className={[styles['card-collage'], isSelected ? styles['card--selected'] : ''].filter(Boolean).join(' ')}
+      role="listitem"
+      aria-posinset={props.position}
+      aria-setsize={props.setSize}
+      tabIndex={0}
+      aria-label={item.name}
+      aria-selected={isSelected}
+      onClick={itemClickHandler(props)}
+      onKeyDown={(e) => handleItemKeyDown(e, () => onItemClick(item))}
+    >
+      {picture ? (
+        <div className={styles['collage-picture']} style={{ color: item.iconColor }}>
+          {picture}
+          <StarBadge item={item} onToggleStar={onToggleStar} size={14} />
+          <div className={styles['collage-caption']}>
+            <Text size="xs" weight="medium" truncate>{item.name}</Text>
+          </div>
+        </div>
+      ) : (
+        <div className={styles['collage-plain']}>
+          <span className={styles['collage-plain-icon']} style={{ color: item.iconColor }}>
+            <item.icon size={22} strokeWidth={1.5} />
+          </span>
+          <div className={styles['collage-plain-body']}>
+            <Text size="sm" weight="medium" truncate>{item.name}</Text>
+            <CardMeta subtitle={item.subtitle} updatedAt={item.updatedAt} />
+          </div>
+          <StarBadge item={item} onToggleStar={onToggleStar} size={12} />
+        </div>
+      )}
+      {onItemMenuOpen && <ItemMenuButton item={item} onItemMenuOpen={onItemMenuOpen} size={14} />}
+    </Card>
+  );
+});
+
+/** Narrowest a collage column gets, and the gap between columns — mirrors `.collage` in the CSS. */
+const COLLAGE_MIN_COLUMN = 200;
+const COLLAGE_GAP = 12;
+
+/**
+ * Masonry columns. Items are dealt round-robin (item i into column i mod n), not into the shortest
+ * column: the heights are not known until each picture loads, and dealing by height would reshuffle
+ * the tiles under the reader as they arrive. Round-robin keeps the listing's order reading left to
+ * right, top to bottom, which is the order the sort control promises.
+ *
+ * Not windowed. `useWindowedItems` is arithmetic over a fixed row height, which a masonry layout
+ * does not have; the listing pages in from the server and the images load lazily, which keeps a
+ * long collage affordable.
+ */
+function Collage({ items, itemProps }: { items: GridItem[]; itemProps: (item: GridItem, offset: number) => ItemProps }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [columns, setColumns] = useState(3);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const width = el.clientWidth;
+      // jsdom and a detached container read 0: keep the default rather than collapse to one.
+      if (width > 0) setColumns(Math.max(1, Math.floor((width + COLLAGE_GAP) / (COLLAGE_MIN_COLUMN + COLLAGE_GAP))));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const cols: { item: GridItem; index: number }[][] = Array.from({ length: columns }, () => []);
+  items.forEach((item, index) => cols[index % columns].push({ item, index }));
+  return (
+    <div ref={ref} className={styles.collage} role="list" data-columns={columns}>
+      {cols.map((col, c) => (
+        // role=none: the columns are layout only, so the list's items stay its direct children for AT.
+        <div key={c} className={styles['collage-column']} role="none">
+          {col.map(({ item, index }) => <CollageCard key={item.id} {...itemProps(item, index)} />)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** The `minmax()` minimums in FileGrid.module.css — kept beside the CSS they mirror. */
 const LARGE_MIN_COLUMN = 180;
 const SMALL_MIN_COLUMN = 110;
@@ -477,7 +583,8 @@ export function FileGrid({
 
   // Only the rows on screen are rendered; see useWindowedItems.
   const { ref: windowRef, range } = useWindowedItems({
-    count: filteredItems.length,
+    // Collage is not windowed (see `Collage`), so the hook is handed nothing to window.
+    count: viewMode === 'collage' ? 0 : filteredItems.length,
     minColumnWidth: viewMode === 'large' ? LARGE_MIN_COLUMN : viewMode === 'small' ? SMALL_MIN_COLUMN : undefined,
     layoutKey: viewMode,
   });
@@ -594,6 +701,12 @@ export function FileGrid({
           {/* After the grid, not inside it: the rows below the window are
               padding, and an infinite-scroll sentinel inside the grid would sit
               above that padding — always near the viewport, loading every page. */}
+          {footer && <div className={styles['grid-footer']}>{footer}</div>}
+        </>
+      ) : viewMode === 'collage' ? (
+        /* ── Collage ── */
+        <>
+          <Collage items={filteredItems} itemProps={itemProps} />
           {footer && <div className={styles['grid-footer']}>{footer}</div>}
         </>
       ) : viewMode === 'small' ? (

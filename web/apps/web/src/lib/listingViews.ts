@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from 'react';
 import { preferences, usePreference } from '@neutrino/preferences';
+import { VIEW_MODES } from '@neutrino/ui';
 import type { SortDir, SortField, ViewMode } from '@neutrino/ui';
 
 /**
@@ -27,7 +28,7 @@ export interface ListingDefaults {
   flowView?: ViewMode;
 }
 
-const VIEWS: readonly ViewMode[] = ['large', 'small', 'list'];
+const VIEWS: readonly ViewMode[] = VIEW_MODES;
 const SORTS: readonly SortField[] = ['name', 'size', 'createdAt', 'updatedAt'];
 const DIRS: readonly SortDir[] = ['asc', 'desc'];
 

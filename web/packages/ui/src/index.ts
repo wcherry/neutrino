@@ -176,7 +176,7 @@ export { Dropdown } from './components/navigation/Dropdown';
 export type { DropdownProps, DropdownPlacement } from './components/navigation/Dropdown';
 
 // Display
-export { FileGrid, categorizeMime } from './components/display/FileGrid';
+export { FileGrid, categorizeMime, VIEW_MODES } from './components/display/FileGrid';
 export { ZoomablePreview } from './components/display/ZoomablePreview';
 export type { ZoomablePreviewProps } from './components/display/ZoomablePreview';
 export type { FileGridProps, GridItem, ViewMode, SortField, SortDir, FilterType, FileCategory } from './components/display/FileGrid';

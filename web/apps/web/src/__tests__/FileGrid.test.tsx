@@ -13,6 +13,9 @@
  *   - Space key on a focused list-view row calls onItemClick
  *   - Pressing Space on a card prevents default (no page scroll)
  *   - Other keys (e.g. Tab, ArrowDown) do not call onItemClick
+ *   - Collage: click/Enter activate, a thumbnail keeps its natural aspect ratio,
+ *     items are dealt round-robin into columns so the order reads left to right,
+ *     and the toggle offers the mode
  *
  * Plus the type-filter chips, which group by what a file is rather than by
  * which app owns it (the sidebar already cuts it that way):
@@ -82,6 +85,7 @@ import {
   type GridItem,
   type SortField,
   type SortDir,
+  type ViewMode,
 } from '@neutrino/ui';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -102,7 +106,7 @@ function makeItem(overrides: Partial<GridItem> = {}): GridItem {
 
 function renderGrid(
   onItemClick: (item: GridItem) => void,
-  defaultViewMode: 'large' | 'small' | 'list' = 'large',
+  defaultViewMode: ViewMode = 'large',
 ) {
   const sortBy: SortField = 'updatedAt';
   const sortDir: SortDir = 'desc';
@@ -456,5 +460,64 @@ describe('categorizeMime', () => {
   it('leaves anything it does not recognise out of every chip', () => {
     expect(categorizeMime('application/octet-stream')).toBe('other');
     expect(categorizeMime('')).toBe('other');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('FileGrid — collage view', () => {
+  function renderCollage(items: GridItem[], onItemClick = vi.fn()) {
+    return render(
+      <FileGrid
+        items={items}
+        onItemClick={onItemClick}
+        sortBy="updatedAt"
+        sortDir="desc"
+        onSortChange={vi.fn()}
+        defaultViewMode="collage"
+      />,
+    );
+  }
+
+  it('offers Collage on the view toggle, beside the other modes', () => {
+    renderGrid(vi.fn(), 'large');
+    const labels = screen.getAllByRole('button', { pressed: false }).map((b) => b.getAttribute('aria-label'));
+    expect(labels).toEqual(expect.arrayContaining(['Small grid', 'Collage', 'Detailed list']));
+  });
+
+  it('activates a tile on click and on Enter', () => {
+    const onItemClick = vi.fn();
+    renderCollage([makeItem()], onItemClick);
+    const tile = screen.getByRole('listitem', { name: 'My Spreadsheet' });
+    fireEvent.click(tile);
+    fireEvent.keyDown(tile, { key: 'Enter' });
+    expect(onItemClick).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a thumbnail at its own aspect ratio, and an icon card without one', () => {
+    renderCollage([
+      makeItem({ id: 'p', name: 'Photo', thumbnailUrl: '/t/p.jpg' }),
+      makeItem({ id: 'd', name: 'Doc' }),
+    ]);
+    const img = screen.getByRole('img', { name: 'Photo' });
+    expect(img.className).toBe('collage-thumb');
+    expect(screen.getByRole('listitem', { name: 'Doc' }).querySelector('.collage-plain')).not.toBeNull();
+  });
+
+  it('deals items round-robin into columns, so the sort order reads left to right', () => {
+    const items = ['a', 'b', 'c', 'd', 'e'].map((id) => makeItem({ id, name: id }));
+    const { container } = renderCollage(items);
+    const list = container.querySelector('.collage')!;
+    // jsdom has no layout, so the default three columns apply.
+    expect(list.getAttribute('data-columns')).toBe('3');
+    const columns = Array.from(list.children).map((col) =>
+      Array.from(col.querySelectorAll('[role="listitem"]')).map((el) => el.getAttribute('aria-label')),
+    );
+    expect(columns).toEqual([['a', 'd'], ['b', 'e'], ['c']]);
+  });
+
+  it('renders every item — collage is not windowed', () => {
+    const items = Array.from({ length: 120 }, (_, i) => makeItem({ id: `i${i}`, name: `Item ${i}` }));
+    renderCollage(items);
+    expect(screen.getAllByRole('listitem')).toHaveLength(120);
   });
 });

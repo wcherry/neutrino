@@ -439,6 +439,7 @@
         "options": [
           "large",
           "small",
+          "collage",
           "list"
         ]
       },
