@@ -268,6 +268,26 @@ diesel::table! {
 
 // ── Docs ─────────────────────────────────────────────────────────────────────
 
+// ── Relay (encrypted live editing) ───────────────────────────────────────────
+
+diesel::table! {
+    relay_updates (file_id, seq) {
+        file_id -> Text,
+        seq -> BigInt,
+        sender_id -> Text,
+        ciphertext -> Binary,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    relay_heads (file_id) {
+        file_id -> Text,
+        last_seq -> BigInt,
+        compacted_through -> BigInt,
+    }
+}
+
 diesel::table! {
     doc_yjs_state (file_id) {
         file_id -> Text,
@@ -1479,6 +1499,9 @@ diesel::allow_tables_to_appear_in_same_query!(
     task_list_memberships,
     task_tags,
     task_places,
+    // Relay
+    relay_updates,
+    relay_heads,
     // Docs
     doc_yjs_state,
     // Notes

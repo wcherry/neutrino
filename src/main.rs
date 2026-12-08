@@ -35,6 +35,7 @@ mod schema;
 mod search;
 mod shared;
 mod preferences;
+mod relay;
 mod branding;
 mod sheets;
 mod slides;
@@ -1016,6 +1017,13 @@ async fn main() -> std::io::Result<()> {
 
     let docs_collab_repo = web::Data::new(Arc::new(CollabRepository::new(pool.clone())));
     let docs_collab_state = web::Data::new(Arc::new(CollabState::new()));
+    // The encrypted relay (live Lists): Drive's own access rules decide who may join a file.
+    let relay_state = web::Data::new(Arc::new(relay::state::RelayState::new()));
+    let relay_repo = web::Data::new(Arc::new(relay::repository::RelayRepository::new(pool.clone())));
+    let relay_access = web::Data::new(Arc::new(relay::state::RelayAccess::new(
+        drive_permissions_service.clone(),
+        drive_storage_service.clone(),
+    )));
 
     // ── Shared file events (WS "this file changed" relay) ───────────────────────
     // Was three copies of this exact primitive (notes/sheets/slides presence);
@@ -1445,6 +1453,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(calendar::connections::api::ConnectionsApiDoc::openapi());
         doc.merge(calendar::tasks::api::TasksApiDoc::openapi());
         doc.merge(docs::collab::api::CollabApiDoc::openapi());
+        doc.merge(relay::api::RelayApiDoc::openapi());
         doc.merge(drive::access_requests::api::AccessRequestsApiDoc::openapi());
         doc.merge(drive::admin::api::AdminApiDoc::openapi());
         doc.merge(drive::version_retention::api::VersionRetentionApiDoc::openapi());
@@ -1543,6 +1552,10 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             // Docs
             .app_data(docs_collab_repo.clone())
             .app_data(docs_collab_state.clone())
+            // Relay
+            .app_data(relay_state.clone())
+            .app_data(relay_repo.clone())
+            .app_data(relay_access.clone())
             // Drive
             .app_data(drive_storage_state.clone())
             .app_data(drive_fs_state.clone())
@@ -1646,6 +1659,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     .configure(search::api::configure)
                     .configure(calendar::configure)
                     .configure(docs::configure)
+                    .configure(relay::api::configure)
                     .configure(drive::configure)
                     // Drive public sharing. The folder-link guest routes go first: their literal
                     // `/share/folder/...` segments must win over `/share/{token}/...`.
