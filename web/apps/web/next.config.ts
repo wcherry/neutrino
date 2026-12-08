@@ -156,7 +156,33 @@ const nextConfig: NextConfig = {
     '@neutrino/e2e-crypto',
     '@neutrino/sheet-embed',
   ],
-  webpack(config) {
+  webpack(config, { isServer }) {
+    // `@neutrino/preferences` (its registry is ~10 KB of JSON) and TanStack Query are used by
+    // the app shell and by most pages. The app router makes layouts and pages separate entries,
+    // and splitChunks was copying each into two chunks on the same page whenever the sets of
+    // pages sharing them differed, so one new consumer could add ~20 KB to unrelated routes.
+    // One named chunk each holds them once; every signed-in route already loads both.
+    if (!isServer && config.optimization?.splitChunks) {
+      const split = config.optimization.splitChunks;
+      split.cacheGroups = {
+        ...(split.cacheGroups ?? {}),
+        neutrinoPreferences: {
+          test: /[\\/]packages[\\/]preferences[\\/]/,
+          name: 'neutrino-preferences',
+          chunks: 'all',
+          priority: 40,
+          enforce: true,
+        },
+        tanstackQuery: {
+          test: /[\\/]node_modules[\\/](\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?@tanstack[\\/](query-core|react-query)[\\/]/,
+          name: 'tanstack-query',
+          chunks: 'all',
+          priority: 40,
+          enforce: true,
+        },
+      };
+    }
+
     // libsodium-wrappers@0.7.16 has a broken ESM entry that imports
     // ./libsodium.mjs from the wrappers package instead of the libsodium package.
     // Point webpack at the CommonJS build until that upstream packaging issue is fixed.
