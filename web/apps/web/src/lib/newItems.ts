@@ -6,7 +6,7 @@
  * copy of the create call and the editor route it lands on.
  */
 
-import { docsApi, sheetsApi, slidesApi, diagramsApi, drawingApi, listsApi } from '@/lib/api';
+import { docsApi, sheetsApi, slidesApi, diagramsApi, drawingApi } from '@/lib/api';
 import { createNote } from '@/lib/noteFiles';
 
 export type NewItemKind = 'doc' | 'sheet' | 'slide' | 'note' | 'list' | 'diagram' | 'drawing';
@@ -16,7 +16,12 @@ const CREATORS: Record<NewItemKind, () => Promise<string>> = {
   sheet: async () => `/sheets/editor?id=${(await sheetsApi.createSheet({ title: 'Untitled spreadsheet' })).id}`,
   slide: async () => `/slides/editor?id=${(await slidesApi.createSlide({ title: 'Untitled presentation' })).id}`,
   note: async () => `/notes/editor?id=${(await createNote('Untitled note')).id}`,
-  list: async () => `/lists/editor?id=${(await listsApi.createList({ title: 'Untitled list' })).id}`,
+  // Loaded on demand: this table is in the app shell's bundle, and a static import here put the
+  // list document model on every route (~7 KB) for one menu item.
+  list: async () => {
+    const { listsApi } = await import('@neutrino/api-lists');
+    return `/lists/editor?id=${(await listsApi.createList({ title: 'Untitled list' })).id}`;
+  },
   diagram: async () => `/diagrams/editor?id=${(await diagramsApi.createDiagram({ title: 'Untitled diagram' })).id}`,
   drawing: async () => `/drawing/editor?id=${(await drawingApi.createDrawing({ title: 'Untitled drawing' })).id}`,
 };

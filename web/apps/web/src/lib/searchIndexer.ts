@@ -19,8 +19,6 @@ import {
   diagramsApi,
   docsApi,
   drawingApi,
-  listsApi,
-  extractListText,
   extractDiagramText,
   extractDocText,
   extractDrawingText,
@@ -176,7 +174,13 @@ const DOCUMENT_SOURCES: DocumentSource[] = [
   { type: 'slide', list: async () => (await slidesApi.listSlides()).slides, extract: extractSlideText, ooxmlApp: 'slides' },
   { type: 'diagram', list: async () => (await diagramsApi.listDiagrams()).diagrams, extract: extractDiagramText },
   { type: 'drawing', list: async () => (await drawingApi.listDrawings()).drawings, extract: extractDrawingText },
-  { type: 'list', list: () => listsApi.listLists(), extract: extractListText },
+  // Loaded on demand, unlike the others: the indexer is in the app shell's bundle, and the list
+  // model would otherwise ride along on every route. A null title keeps the listed one.
+  {
+    type: 'list',
+    list: async () => (await import('@neutrino/api-lists')).listsApi.listLists(),
+    extract: async (raw) => ({ text: (await import('@neutrino/api-lists')).extractListText(raw), title: null }),
+  },
 ];
 
 /**
