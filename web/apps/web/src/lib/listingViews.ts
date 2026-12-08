@@ -2,7 +2,6 @@
 
 import { useCallback, useState } from 'react';
 import { preferences, usePreference } from '@neutrino/preferences';
-import { VIEW_MODES } from '@neutrino/ui';
 import type { SortDir, SortField, ViewMode } from '@neutrino/ui';
 
 /**
@@ -28,7 +27,14 @@ export interface ListingDefaults {
   flowView?: ViewMode;
 }
 
-const VIEWS: readonly ViewMode[] = VIEW_MODES;
+// Spelled out rather than imported as `VIEW_MODES`: this module is only allowed *types* from
+// `@neutrino/ui`. A value import pulls in `FileGrid`, which imports the package barrel, and put
+// ~180 KB on /settings (which reads listing views but draws no file grid). The `satisfies` keeps
+// the two lists in step: a mode added to `ViewMode` and not here fails to compile.
+const VIEWS = ['large', 'small', 'collage', 'list'] as const satisfies readonly ViewMode[];
+type Missing = Exclude<ViewMode, (typeof VIEWS)[number]>;
+const _everyViewListed: [Missing] extends [never] ? true : never = true;
+void _everyViewListed;
 const SORTS: readonly SortField[] = ['name', 'size', 'createdAt', 'updatedAt'];
 const DIRS: readonly SortDir[] = ['asc', 'desc'];
 
