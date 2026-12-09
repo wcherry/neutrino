@@ -93,6 +93,12 @@ export class RelayClient {
   private nextId = 1;
   private synced = false;
   private attempts = 0;
+  /**
+   * Server-side failures in a row (an `INTERNAL` error, or a snapshot reload that failed). Unlike
+   * `attempts` a sync does not reset it, only an acknowledged update does, so a server that keeps
+   * failing is retried ever more slowly rather than in a tight loop.
+   */
+  private failures = 0;
   private gaps = 0;
   private timer: unknown = null;
   private stopped = false;
@@ -180,12 +186,25 @@ export class RelayClient {
   private reconnectLater() {
     if (this.stopped) return;
     this.setStatus('offline');
-    const delay = BACKOFF_MS[Math.min(this.attempts, BACKOFF_MS.length - 1)];
+    const delay = BACKOFF_MS[Math.min(Math.max(this.attempts, this.failures), BACKOFF_MS.length - 1)];
     this.attempts++;
     this.timer = (this.opts.setTimer ?? setTimeout)(() => {
       this.timer = null;
       this.connect();
     }, delay);
+  }
+
+  /**
+   * Drop this socket and connect again after a backoff. The outbox survives and is resent once the
+   * new socket has synced, so nothing waiting on the server is lost.
+   */
+  private retryLater() {
+    this.failures++;
+    const socket = this.socket;
+    this.socket = null; // so its onclose, when it comes, is ignored
+    this.synced = false;
+    socket?.close();
+    this.reconnectLater();
   }
 
   /** Mark `seq` as held, and move `seq` up past every number now contiguous. */
@@ -239,7 +258,17 @@ export class RelayClient {
           this.opts.onRefused?.('The live copy could not be brought up to date. Reload the list.');
           return;
         }
-        const snapshotSeq = await this.opts.onGap();
+        const socket = this.socket;
+        let snapshotSeq: number;
+        try {
+          snapshotSeq = await this.opts.onGap();
+        } catch {
+          // The snapshot could not be read (offline, a server error). Start over rather than sit on
+          // an open socket that never syncs.
+          if (this.socket === socket && !this.stopped) this.retryLater();
+          return;
+        }
+        if (this.socket !== socket || this.stopped) return;
         // Everything up to the compaction point is in the snapshot by construction; resume from
         // the later of the two, so a snapshot saved by something that kept no number still works.
         this.seqValue = Math.max(snapshotSeq, msg.compactedThrough as number);
@@ -252,6 +281,7 @@ export class RelayClient {
         this.hold(msg.seq as number);
         return;
       case 'ack': {
+        this.failures = 0;
         this.outbox = this.outbox.filter((p) => p.id !== msg.id);
         this.hold(msg.seq as number);
         return;
@@ -263,7 +293,12 @@ export class RelayClient {
       }
       case 'error':
         // A refusal for a full log is temporary: keep the update, and resend it after compaction.
-        // Any other refusal of an update is final, so it leaves the outbox.
+        // A storage failure is temporary too, and may have been the reply to `hello`: reconnect,
+        // which resends the outbox. Any other refusal of an update is final, so it leaves the outbox.
+        if (msg.code === 'INTERNAL') {
+          this.retryLater();
+          return;
+        }
         if (msg.code === 'LOG_FULL') {
           if (typeof msg.id === 'string') this.blocked.add(msg.id);
           this.opts.onLogFull?.();

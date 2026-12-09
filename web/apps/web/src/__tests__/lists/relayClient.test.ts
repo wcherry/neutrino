@@ -133,6 +133,58 @@ describe('RelayClient', () => {
     expect(client.seq).toBe(9);
   });
 
+  it('when the snapshot reload for a gap fails, starts over instead of sitting unsynced', async () => {
+    const onGap = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(9);
+    const { client, sockets, socket, timers } = setup({ since: 2, onGap });
+    client.send(enc('kept'));
+    socket().open();
+    socket().receive({ t: 'gap', compactedThrough: 8, head: 12 });
+    await flush();
+    expect(sockets[0].readyState).toBe(3);
+    expect(timers).toHaveLength(1);
+    timers[0]();
+    socket().open();
+    socket().receive({ t: 'gap', compactedThrough: 8, head: 12 });
+    await flush();
+    expect(socket().last()).toEqual({ t: 'hello', since: 9 });
+    socket().receive({ t: 'sync', updates: [], head: 12 });
+    await flush();
+    expect(socket().last()).toMatchObject({ t: 'update' });
+    expect(client.pending).toBe(1);
+  });
+
+  it('keeps an update the server failed to store, reconnects, and resends it', async () => {
+    const { client, sockets, socket, timers } = setup();
+    socket().open();
+    socket().receive({ t: 'sync', updates: [], head: 0 });
+    client.send(enc('retry me'));
+    await flush();
+    const { id } = socket().last() as { id: string };
+    socket().receive({ t: 'error', code: 'INTERNAL', message: 'x', id });
+    await flush();
+    expect(client.pending).toBe(1);
+    expect(sockets[0].readyState).toBe(3);
+    timers[0]();
+    socket().open();
+    socket().receive({ t: 'sync', updates: [], head: 0 });
+    await flush();
+    expect(socket().last()).toMatchObject({ t: 'update', id });
+  });
+
+  it('backs off further each time the server keeps failing, even across syncs', async () => {
+    const delays: number[] = [];
+    const timers: (() => void)[] = [];
+    const { socket } = setup({ setTimer: (fn, ms) => { delays.push(ms); timers.push(fn); } });
+    for (let i = 0; i < 3; i++) {
+      socket().open();
+      socket().receive({ t: 'sync', updates: [], head: 0 });
+      socket().receive({ t: 'error', code: 'INTERNAL', message: 'x' });
+      await flush();
+      timers[i]();
+    }
+    expect(delays).toEqual([1000, 2000, 5000]);
+  });
+
   it('stops for good when access ends', async () => {
     const onRefused = vi.fn();
     const { socket, timers } = setup({ onRefused });
