@@ -373,7 +373,7 @@ export function FilesView({ team }: { team: Team }) {
       setKeyAsk({ fileId: file.id, name: file.name });
       return;
     }
-    if (file) openTeamFile({ id: file.id, name: file.name, mimeType: file.mimeType });
+    if (file) openTeamFile({ id: file.id, name: file.name, mimeType: file.mimeType, sizeBytes: file.sizeBytes });
   }
 
   /**
@@ -381,11 +381,17 @@ export function FilesView({ team }: { team: Team }) {
    * fallback otherwise: `PreviewModal` takes a `FileItem`, which a team row is not, and a file
    * with no editor is reached from the team's Drive listing like any other.
    */
-  function openTeamFile(file: { id: string; name: string; mimeType: string }) {
+  function openTeamFile(file: { id: string; name: string; mimeType: string; sizeBytes: number }) {
     if (isLinkFile(file)) {
       openLinkFileInNewWindow(() => readTeamFileBytes(file.id, currentUser?.id), {
         onBlocked: (url) => setBlockedLink({ name: file.name, url }),
-        onUnreadable: () => toastError(`${file.name} has no link Neutrino can open.`),
+        // A read that failed (offline, signed out, no key) is not a bookmark without a link.
+        onUnreadable: (err) =>
+          toastError(
+            err
+              ? `Could not open ${file.name}${err instanceof Error && err.message ? `: ${err.message}` : '.'}`
+              : `${file.name} has no link Neutrino can open.`,
+          ),
       });
       return;
     }
@@ -398,7 +404,7 @@ export function FilesView({ team }: { team: Team }) {
       setKeyAsk({ fileId: file.fileId, name: file.name });
       return;
     }
-    if (file) openTeamFile({ id: file.fileId, name: file.name, mimeType: file.mimeType });
+    if (file) openTeamFile({ id: file.fileId, name: file.name, mimeType: file.mimeType, sizeBytes: file.sizeBytes });
   }
 
   function openMenu(source: 'library' | 'shared', item: GridItem, e: React.MouseEvent) {

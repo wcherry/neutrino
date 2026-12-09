@@ -14,7 +14,9 @@
  * `javascript:` or `data:` URL opened from it would run with this app's origin.
  */
 
-export { isLinkFile } from './linkFileKind';
+import { MAX_LINK_FILE_BYTES } from './linkFileKind';
+
+export { isLinkFile, MAX_LINK_FILE_BYTES } from './linkFileKind';
 
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
@@ -35,6 +37,7 @@ export function safeLinkUrl(raw: string): string | null {
  * The format is read from the bytes, not the name.
  */
 export function parseLinkFile(bytes: Uint8Array): string | null {
+  if (bytes.length > MAX_LINK_FILE_BYTES) return null;
   let raw: string | null;
   if (startsWith(bytes, 'bplist00')) {
     raw = readBinaryPlistUrl(bytes);
@@ -61,8 +64,9 @@ export function linkFileTitle(name: string): string {
  * sent to the address once it is known.
  *
  * `onBlocked` gets the address when the browser refused the window anyway, so
- * the caller can offer it as a link to click. `onUnreadable` is called when
- * the file couldn't be read or holds no address Neutrino will open.
+ * the caller can offer it as a link to click. `onUnreadable` is called with no
+ * argument when the file holds no address Neutrino will open, and with the
+ * error when it couldn't be read at all.
  */
 export function openLinkFileInNewWindow(
   read: () => Promise<Uint8Array | null>,
@@ -71,24 +75,30 @@ export function openLinkFileInNewWindow(
   // Not `noopener`: that makes `open` return null, and the window is needed to
   // send it on. The opener is cut below, before the address loads.
   const win = window.open('', '_blank');
-  read().then(
-    (bytes) => {
+  read()
+    .then((bytes) => {
       const url = bytes ? parseLinkFile(bytes) : null;
       if (!url) {
         win?.close();
         handlers.onUnreadable();
+      } else if (url.startsWith('mailto:')) {
+        // Handed to the mail app, which loads nothing in a window: the empty
+        // one would be left behind. From this page it starts the mail app
+        // without leaving the page.
+        win?.close();
+        window.location.href = url;
       } else if (!win || win.closed) {
         handlers.onBlocked(url);
       } else {
         win.opener = null;
         win.location.replace(url);
       }
-    },
-    (err: unknown) => {
+    })
+    // Also what the step above throws: an empty window is never left open.
+    .catch((err: unknown) => {
       win?.close();
-      handlers.onUnreadable(err);
-    },
-  );
+      handlers.onUnreadable(err ?? new Error('Could not read the file.'));
+    });
 }
 
 function startsWith(bytes: Uint8Array, ascii: string): boolean {
@@ -189,7 +199,7 @@ function readBinaryPlistUrl(bytes: Uint8Array): string | null {
     if (!h) return null;
     if (type === 0x5) {
       if (h.start + h.count > tableOffset) return null;
-      return String.fromCharCode(...bytes.subarray(h.start, h.start + h.count));
+      return new TextDecoder('latin1').decode(bytes.subarray(h.start, h.start + h.count));
     }
     if (type === 0x6) {
       if (h.start + h.count * 2 > tableOffset) return null;

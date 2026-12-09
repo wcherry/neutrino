@@ -231,6 +231,27 @@ describe('FilesView', () => {
     }
   });
 
+  it('says a bookmark could not be read, rather than that it has no link, when the read fails', async () => {
+    listLibrary.mockResolvedValue({
+      folders: [],
+      files: [{
+        id: 'f9', name: 'Launch brief.url', sizeBytes: 64, mimeType: 'application/octet-stream', folderId: null,
+        uploadedBy: 'u1', createdAt: ISO, updatedAt: ISO,
+      }],
+      storageUsedBytes: 64,
+    });
+    readTeamFileBytes.mockRejectedValue(new Error('Session expired'));
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      const user = renderView();
+      await user.click(await screen.findByText('Launch brief.url'));
+      expect(await screen.findByText(/Could not open Launch brief\.url: Session expired/)).toBeTruthy();
+      expect(screen.queryByText(/has no link/)).toBeNull();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it('asks for the key to a file the caller cannot open instead of opening it', async () => {
     listLibrary.mockResolvedValue({
       folders: [],

@@ -22,10 +22,22 @@ vi.mock('@/lib/api', () => ({
   downloadAndDecryptFile: (...a: unknown[]) => downloadAndDecryptFile(...a),
 }));
 
-vi.mock('@neutrino/auth', () => ({ useUser: () => ({ id: 'user-1' }) }));
+const getFileKey = vi.fn();
+// `openLinkFile` imports from the packages, `PreviewModal` from `@/lib/api`: both reach the same fakes.
+vi.mock('@neutrino/api-drive', () => ({
+  storageApi: { fetchPreviewBlob: (...a: unknown[]) => fetchPreviewBlob(...a) },
+  downloadAndDecryptFile: (...a: unknown[]) => downloadAndDecryptFile(...a),
+  encryptionApi: { getFileKey: (...a: unknown[]) => getFileKey(...a) },
+}));
+
+vi.mock('@neutrino/auth', () => ({
+  useUser: () => ({ id: 'user-1' }),
+  authApi: { getProfile: vi.fn(async () => ({ id: 'user-1' })) },
+}));
+const loadKeyPair = vi.fn((): unknown => ({ publicKey: 'pk', privateKey: 'sk' }));
 vi.mock('@neutrino/e2e-crypto', () => ({
   initSodium: vi.fn(async () => {}),
-  loadKeyPair: vi.fn(() => ({ publicKey: 'pk', privateKey: 'sk' })),
+  loadKeyPair: () => loadKeyPair(),
 }));
 vi.mock('@neutrino/ui', () => ({
   Text: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
@@ -38,6 +50,7 @@ vi.mock('../../app/(apps)/drive/PreviewModal.module.css', () => ({
 
 import { PreviewModal } from '../../app/(apps)/drive/PreviewModal';
 import { openLinkFileInNewWindow } from '@/lib/linkFile';
+import { readTeamFileBytes } from '../../app/(apps)/drive/openLinkFile';
 import type { FileItem } from '@/lib/api';
 
 const URL_ = 'https://chatgpt.com/share/6b199f94-5284-83e8-8cdf-91bb5e4af3d9';
@@ -51,6 +64,8 @@ function file(over: Partial<FileItem> = {}): FileItem {
 beforeEach(() => {
   fetchPreviewBlob.mockReset();
   downloadAndDecryptFile.mockReset();
+  getFileKey.mockReset();
+  loadKeyPair.mockReturnValue({ publicKey: 'pk', privateKey: 'sk' });
 });
 
 describe('bookmark preview', () => {
@@ -129,10 +144,53 @@ describe('openLinkFileInNewWindow', () => {
     expect(win.close).toHaveBeenCalledTimes(2);
   });
 
+  it('closes the window and reports the error when sending it on throws', async () => {
+    win.location.replace.mockImplementation(() => {
+      throw new Error('navigation refused');
+    });
+    const h = handlers();
+    openLinkFileInNewWindow(bytes(xml(URL_)), h);
+    await waitFor(() => expect(h.onUnreadable).toHaveBeenCalledWith(expect.any(Error)));
+    expect(win.close).toHaveBeenCalled();
+  });
+
+  it('hands a mailto address to the mail app and leaves no empty window', async () => {
+    const h = handlers();
+    openLinkFileInNewWindow(bytes('[InternetShortcut]\nURL=mailto:a@example.com\n'), h);
+    await waitFor(() => expect(win.close).toHaveBeenCalled());
+    expect(win.location.replace).not.toHaveBeenCalled();
+    expect(h.onUnreadable).not.toHaveBeenCalled();
+  });
+
+  it('tells a failed read apart from a file with no address', async () => {
+    const h = handlers();
+    openLinkFileInNewWindow(bytes('hello'), h);
+    await waitFor(() => expect(h.onUnreadable).toHaveBeenCalledWith());
+    openLinkFileInNewWindow(async () => Promise.reject(new Error('offline')), h);
+    await waitFor(() => expect(h.onUnreadable).toHaveBeenLastCalledWith(new Error('offline')));
+  });
+
   it('hands over the address when the pop-up was blocked', async () => {
     openSpy.mockReturnValue(null);
     const h = handlers();
     openLinkFileInNewWindow(bytes(`[InternetShortcut]\nURL=${URL_}\n`), h);
     await waitFor(() => expect(h.onBlocked).toHaveBeenCalledWith(URL_));
+  });
+});
+
+describe('readTeamFileBytes', () => {
+  it('reads a plain team file on a device with no keypair', async () => {
+    loadKeyPair.mockReturnValue(null);
+    getFileKey.mockResolvedValue(null);
+    fetchPreviewBlob.mockResolvedValue(new Blob(['plain']));
+    expect(new TextDecoder().decode(await readTeamFileBytes('f1', 'user-1'))).toBe('plain');
+    expect(downloadAndDecryptFile).not.toHaveBeenCalled();
+  });
+
+  it('decrypts a team file that has a key', async () => {
+    getFileKey.mockResolvedValue({ encryptedDek: 'x' });
+    downloadAndDecryptFile.mockResolvedValue(new TextEncoder().encode('secret'));
+    expect(new TextDecoder().decode(await readTeamFileBytes('f1', 'user-1'))).toBe('secret');
+    expect(fetchPreviewBlob).not.toHaveBeenCalled();
   });
 });

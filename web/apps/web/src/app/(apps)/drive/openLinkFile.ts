@@ -4,7 +4,8 @@
  */
 
 import { initSodium, loadKeyPair } from '@neutrino/e2e-crypto';
-import { authApi, downloadAndDecryptFile, storageApi, type FileItem } from '@/lib/api';
+import { authApi } from '@neutrino/auth';
+import { downloadAndDecryptFile, encryptionApi, storageApi, type FileItem } from '@neutrino/api-drive';
 import { parseLinkFile } from '@/lib/linkFile';
 
 async function plainBytes(fileId: string): Promise<Uint8Array> {
@@ -32,7 +33,12 @@ export async function readDriveFileBytes(file: FileItem, userId: string | null |
  * (One whose key the caller lacks is `keyMissing`, and never reaches here.)
  */
 export async function readTeamFileBytes(fileId: string, userId: string | null | undefined): Promise<Uint8Array> {
-  return (await decrypt(fileId, userId)) ?? plainBytes(fileId);
+  // Asked before anything needs this device's keypair: a plain file opens on a
+  // device that has none.
+  if (!(await encryptionApi.getFileKey(fileId))) return plainBytes(fileId);
+  const bytes = await decrypt(fileId, userId);
+  if (!bytes) throw new Error('Failed to decrypt file');
+  return bytes;
 }
 
 /** The address a Drive bookmark holds, or null when it has none Neutrino will open. */

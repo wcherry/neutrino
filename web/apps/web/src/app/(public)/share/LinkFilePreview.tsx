@@ -29,7 +29,7 @@ const APP_EXTS = ['docx', 'dotx', 'xlsx', 'xltx', 'pptx', 'potx', 'md', 'markdow
 const APP_MIME = /wordprocessingml|spreadsheetml|presentationml|^text\/markdown$|^application\/x-neutrino-(diagram|drawing)$/;
 
 /** What the browser can be asked to show for a file. Name as a fallback for a blank mime type. */
-export function previewKind(file: Pick<FileItem, 'mimeType' | 'name'>): Kind {
+export function previewKind(file: Pick<FileItem, 'mimeType' | 'name'> & { sizeBytes?: number }): Kind {
   const mime = (file.mimeType || '').toLowerCase();
   const ext = file.name.toLowerCase().split('.').pop() ?? '';
   // Before text: a `.webloc` is XML and a `.url` is INI, and neither is what to show.

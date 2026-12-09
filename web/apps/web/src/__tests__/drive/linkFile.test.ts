@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { isLinkFile, parseLinkFile, safeLinkUrl, linkFileTitle } from '@/lib/linkFile';
+import { isLinkFile, parseLinkFile, safeLinkUrl, linkFileTitle, MAX_LINK_FILE_BYTES } from '@/lib/linkFile';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
@@ -30,7 +30,9 @@ function binaryWebloc(url: string, utf16 = false): Uint8Array {
   offsets.push(out.length);
   out.push(0x53, ...enc('URL'));
   offsets.push(out.length);
-  out.push(utf16 ? 0x6f : 0x5f, 0x10, url.length); // count in a one-byte int object
+  // The count as an int object: one byte, or two for a long address.
+  if (url.length < 256) out.push(utf16 ? 0x6f : 0x5f, 0x10, url.length);
+  else out.push(utf16 ? 0x6f : 0x5f, 0x11, url.length >> 8, url.length & 0xff);
   for (const ch of url) {
     const code = ch.charCodeAt(0);
     if (utf16) out.push(code >> 8, code & 0xff);
@@ -38,7 +40,7 @@ function binaryWebloc(url: string, utf16 = false): Uint8Array {
   }
   const tableOffset = out.length;
   out.push(...offsets);
-  const be8 = (n: number) => [0, 0, 0, 0, 0, 0, 0, n];
+  const be8 = (n: number) => [0, 0, 0, 0, 0, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
   out.push(0, 0, 0, 0, 0, 0, 1, 1, ...be8(3), ...be8(0), ...be8(tableOffset));
   return new Uint8Array(out);
 }
@@ -61,6 +63,11 @@ describe('parseLinkFile: webloc', () => {
   it('reads a binary webloc, ASCII and UTF-16', () => {
     expect(parseLinkFile(binaryWebloc(SHARE))).toBe(SHARE);
     expect(parseLinkFile(binaryWebloc(SHARE, true))).toBe(SHARE);
+  });
+
+  it('reads a long address without blowing the stack', () => {
+    const long = `https://example.com/${'a'.repeat(40_000)}`;
+    expect(parseLinkFile(binaryWebloc(long))).toBe(long);
   });
 
   it('refuses addresses that would run code', () => {
@@ -106,6 +113,13 @@ describe('link file helpers', () => {
     expect(isLinkFile({ name: 'site', mimeType: 'application/internet-shortcut' })).toBe(true);
     expect(isLinkFile({ name: 'chat.xml', mimeType: 'application/xml' })).toBe(false);
     expect(isLinkFile({ name: 'url.txt', mimeType: 'text/plain' })).toBe(false);
+  });
+
+  it('is not a bookmark, or read as one, over the size cap', () => {
+    expect(isLinkFile({ name: 'movie.url', mimeType: '', sizeBytes: 2_000_000_000 })).toBe(false);
+    expect(isLinkFile({ name: 'site.url', mimeType: '', sizeBytes: 120 })).toBe(true);
+    const padded = enc(`[InternetShortcut]\nURL=${SHARE}\n${' '.repeat(MAX_LINK_FILE_BYTES)}`);
+    expect(parseLinkFile(padded)).toBeNull();
   });
 
   it('allows only http, https and mailto', () => {
