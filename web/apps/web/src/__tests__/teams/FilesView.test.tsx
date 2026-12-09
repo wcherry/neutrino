@@ -48,6 +48,11 @@ vi.mock('@/lib/teamKeyRequests', () => ({
 vi.mock('@neutrino/auth', () => ({ useUser: () => ({ id: 'u1', name: 'Owner' }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 
+const readTeamFileBytes = vi.fn();
+vi.mock('@/app/(apps)/drive/openLinkFile', () => ({
+  readTeamFileBytes: (...a: unknown[]) => readTeamFileBytes(...a),
+}));
+
 import { FilesView } from '@/app/(apps)/teams/space/FilesView';
 
 const ISO = '2026-01-15T10:00:00Z';
@@ -200,6 +205,30 @@ describe('FilesView', () => {
     const menu = await screen.findByRole('menu');
     await user.click(within(menu).getByRole('menuitem', { name: /Stop sharing/ }));
     expect(unshareFileFromTeam).toHaveBeenCalledWith('t1', 'f9');
+  });
+
+  it('opens a bookmark’s address, and offers the link when the pop-up is blocked', async () => {
+    listLibrary.mockResolvedValue({
+      folders: [],
+      files: [{
+        id: 'f9', name: 'Launch brief.url', sizeBytes: 64, mimeType: 'application/octet-stream', folderId: null,
+        uploadedBy: 'u1', createdAt: ISO, updatedAt: ISO,
+      }],
+      storageUsedBytes: 64,
+    });
+    readTeamFileBytes.mockResolvedValue(new TextEncoder().encode('[InternetShortcut]\r\nURL=https://example.com/brief\r\n'));
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      const user = renderView();
+      await user.click(await screen.findByText('Launch brief.url'));
+      expect(open).toHaveBeenCalledWith('', '_blank');
+      expect(readTeamFileBytes).toHaveBeenCalledWith('f9', 'u1');
+      const dialog = await screen.findByRole('dialog');
+      const link = within(dialog).getByRole('link', { name: /open link/i });
+      expect(link.getAttribute('href')).toBe('https://example.com/brief');
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it('asks for the key to a file the caller cannot open instead of opening it', async () => {

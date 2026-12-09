@@ -14,6 +14,10 @@ import {
   type LinkSession,
 } from '@neutrino/api-drive';
 import dynamic from 'next/dynamic';
+import { isLinkFile } from '@/lib/linkFileKind';
+
+// A shared bookmark's card and parser, loaded only for a bookmark: `/share` has a tight route budget.
+const LinkCard = dynamic(() => import('@/components/LinkCard').then((m) => m.LinkCard), { ssr: false });
 
 // Only a folder link needs the browser (and its crypto), and `/share` is a signed-out page with a
 // tight route budget, so it is loaded when a folder link opens rather than for every visitor.
@@ -179,6 +183,31 @@ export default function ShareTokenClient() {
     },
   });
 
+  // A shared bookmark (`.webloc`, `.url`) shows the address it opens, read from the file itself.
+  // A file link's bytes are plaintext: only folder links carry a key.
+  const bookmarkName = unlocked?.resourceName ?? data?.resourceName ?? '';
+  const isBookmark =
+    data?.resourceType === 'file' &&
+    !(data.passwordRequired && !unlocked) &&
+    isLinkFile({ name: bookmarkName, mimeType: data.mimeType ?? '' });
+  const bookmarkToken = unlocked?.accessToken;
+  const [bookmark, setBookmark] = React.useState<{ url: string | null } | null>(null);
+  React.useEffect(() => {
+    if (!isBookmark) return;
+    let cancelled = false;
+    const query = bookmarkToken ? `?token=${encodeURIComponent(bookmarkToken)}` : '';
+    fetch(getShareDownloadUrl(token) + query)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then(async (buf) => {
+        const { parseLinkFile } = await import('@/lib/linkFile');
+        if (!cancelled) setBookmark({ url: parseLinkFile(new Uint8Array(buf)) });
+      })
+      .catch(() => !cancelled && setBookmark({ url: null }));
+    return () => {
+      cancelled = true;
+    };
+  }, [isBookmark, token, bookmarkToken]);
+
   if (!token) {
     return (
       <div className={styles.page}>
@@ -299,8 +328,17 @@ export default function ShareTokenClient() {
           )}
         </div>
 
+        {isBookmark && bookmark?.url && <LinkCard name={resourceName} url={bookmark.url} />}
+        {isBookmark && bookmark && !bookmark.url && (
+          <Text size="sm" color="muted">This bookmark has no link Neutrino can open.</Text>
+        )}
+
         <div className={styles.actions}>
-          {isPlainFile ? (
+          {isBookmark ? (
+            <Button variant="secondary" onClick={() => window.location.assign(downloadUrl)}>
+              Download
+            </Button>
+          ) : isPlainFile ? (
             <>
               <Button onClick={() => window.location.assign(previewUrl)}>
                 View

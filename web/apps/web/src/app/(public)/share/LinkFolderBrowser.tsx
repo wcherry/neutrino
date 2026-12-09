@@ -42,6 +42,7 @@ import {
   type LinkSession,
 } from '@neutrino/api-drive';
 import { LinkFilePreview } from './LinkFilePreview';
+import { isLinkFile, openLinkFileInNewWindow } from '@/lib/linkFile';
 import { useDismiss } from '@neutrino/commands';
 import styles from './page.module.css';
 
@@ -395,7 +396,13 @@ export function LinkFolderBrowser({ token, initial, renew }: Props) {
       setSelected(new Set());
       setConfirmBulkDelete(false);
     }
-    if (entry.file) {
+    if (entry.file && isLinkFile(entry.file)) {
+      // A bookmark opens its address. The preview, which shows the link to click or what went
+      // wrong, is where it lands when the browser blocks the window or the file can't be read.
+      const file = entry.file;
+      const preview = () => setPreviewIndex(previewFiles.findIndex((f) => f.id === file.id));
+      openLinkFileInNewWindow(() => read(file), { onBlocked: preview, onUnreadable: preview });
+    } else if (entry.file) {
       setPreviewIndex(previewFiles.findIndex((f) => f.id === entry.key));
     } else {
       entry.onOpen();

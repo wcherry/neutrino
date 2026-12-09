@@ -49,6 +49,8 @@ import type { DocumentKind } from '@/components/DocumentPreviewModal';
 import { FileContextMenu } from './FileContextMenu';
 import { FolderContextMenu } from './FolderContextMenu';
 import { routeForFile, previewKindForMime } from './routeForFile';
+import { readDriveFileBytes } from './openLinkFile';
+import { isLinkFile, openLinkFileInNewWindow } from '@/lib/linkFile';
 import { appLinkKindForMime, copyAppLink } from '../open/copyAppLink';
 import styles from './fileActions.module.css';
 
@@ -355,8 +357,17 @@ export function useFileActions({
   // ── Single-item actions ───────────────────────────────────────────────────
 
   const openFile = useCallback((file: FileItem) => {
+    // A bookmark opens what it points to, not the file.
+    // The preview says why when it can't be read, and offers the link when a pop-up was blocked.
+    if (isLinkFile(file)) {
+      openLinkFileInNewWindow(() => readDriveFileBytes(file, currentUser?.id), {
+        onBlocked: () => setPreviewFile(file),
+        onUnreadable: () => setPreviewFile(file),
+      });
+      return;
+    }
     routeForFile(file, router, { onPreviewFallback: () => setPreviewFile(file) });
-  }, [router]);
+  }, [router, currentUser?.id]);
 
   const handleStar = useCallback((file: FileItem) => {
     updateMutation.mutate(
@@ -414,7 +425,7 @@ export function useFileActions({
    */
   function previewFileAction(file: FileItem) {
     const kind = previewKindForMime(file.mimeType);
-    if (kind === 'image') setPreviewFile(file);
+    if (kind === 'image' || isLinkFile(file)) setPreviewFile(file);
     else if (kind) setDocPreview({ id: file.id, kind });
     else openFile(file);
   }
