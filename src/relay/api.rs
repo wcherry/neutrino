@@ -76,10 +76,20 @@ pub async fn relay_ws(
     // One answer for "no file", "not a list" and "not yours", as the file endpoints give.
     let checker = access.get_ref().clone();
     let (u, f) = (user_id.clone(), file_id.clone());
-    let Some(initial) = web::block(move || checker.check(&u, &f)).await? else {
-        return Ok(HttpResponse::NotFound().json(serde_json::json!({
-            "error": {"code": "NOT_FOUND", "message": "File not found"}
-        })));
+    let initial = match web::block(move || checker.check(&u, &f)).await? {
+        Ok(Some(access)) => access,
+        Ok(None) => {
+            return Ok(HttpResponse::NotFound().json(serde_json::json!({
+                "error": {"code": "NOT_FOUND", "message": "File not found"}
+            })));
+        }
+        // Not an answer: the client's handshake fails and it tries again after its backoff.
+        Err(e) => {
+            warn!("relay access check failed for {}: {:?}", file_id, e);
+            return Ok(HttpResponse::ServiceUnavailable().json(serde_json::json!({
+                "error": {"code": "UNAVAILABLE", "message": "Try again shortly"}
+            })));
+        }
     };
 
     let (response, session, msg_stream) = actix_ws::handle(&req, stream)?;
@@ -382,21 +392,17 @@ impl Connection {
     async fn recheck(&mut self) -> Result<(), End> {
         let checker = self.checker.clone();
         let (u, f) = (self.user_id.clone(), self.file_id.clone());
-        let now = web::block(move || checker.check(&u, &f))
-            .await
-            .ok()
-            .flatten();
-        self.checked_at = Instant::now();
-        match now {
-            Some(a) => {
-                self.access = a;
-                Ok(())
-            }
-            None => Err(End::Close(CloseReason {
-                code: CloseCode::Policy,
-                description: Some("Access to this file has ended".into()),
-            })),
+        let now = match web::block(move || checker.check(&u, &f)).await {
+            Ok(result) => result.map_err(|e| format!("{e:?}")),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = &now {
+            warn!("relay access recheck failed for {}: {}", self.file_id, e);
         }
+        let access = recheck_outcome(now).map_err(End::Close)?;
+        self.checked_at = Instant::now();
+        self.access = access;
+        Ok(())
     }
 
     async fn may_write(&mut self) -> Result<bool, End> {
@@ -404,6 +410,25 @@ impl Connection {
             self.recheck().await?;
         }
         Ok(self.access == Access::Write)
+    }
+}
+
+/// What a periodic access check means for an open socket: keep it with this access, or close it.
+///
+/// A failed check is not a revoked one. It closes as an error rather than a policy refusal: the
+/// client treats a policy close (1008) as final and stops, but reconnects after an error, and its
+/// connect asks the question again.
+fn recheck_outcome(now: Result<Option<Access>, String>) -> Result<Access, CloseReason> {
+    match now {
+        Ok(Some(access)) => Ok(access),
+        Ok(None) => Err(CloseReason {
+            code: CloseCode::Policy,
+            description: Some("Access to this file has ended".into()),
+        }),
+        Err(_) => Err(CloseReason {
+            code: CloseCode::Error,
+            description: Some("Try again shortly".into()),
+        }),
     }
 }
 
@@ -429,3 +454,20 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     ))
 )]
 pub struct RelayApiDoc;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_access_check_asks_the_client_to_reconnect_rather_than_ending_access() {
+        assert_eq!(
+            recheck_outcome(Ok(Some(Access::Write))).unwrap(),
+            Access::Write
+        );
+        let revoked = recheck_outcome(Ok(None)).unwrap_err();
+        assert!(matches!(revoked.code, CloseCode::Policy));
+        let failed = recheck_outcome(Err("database is locked".into())).unwrap_err();
+        assert!(matches!(failed.code, CloseCode::Error));
+    }
+}
