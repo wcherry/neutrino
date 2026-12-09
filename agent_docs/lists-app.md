@@ -147,7 +147,10 @@ change to read these frames. They must use this envelope when they edit lists.
 The server's `relay_updates` table stores `(file_id, seq, sender_id, ciphertext)`, and
 `relay_heads` stores `(last_seq, compacted_through)` per file. Updates are numbered and broadcast
 under one per-file lock, so every socket sees them in log order. A socket that falls behind the
-broadcast channel is resent from the log.
+broadcast channel is resent from the log. Every database call runs on the blocking pool, the
+per-file lock included, so a write waiting on SQLite's busy timeout never stalls an async worker.
+A catch-up reads the head and the updates in one transaction, so a compaction between them cannot
+leave a hole that should have been a `gap`.
 
 - **Access** is Drive's: owners and editors write, and anyone else who can open the file follows
   read-only. A socket re-reads access every minute, and before a write if its last check is more
@@ -157,7 +160,11 @@ broadcast channel is resent from the log.
   at 5,000 updates that have not been compacted, until a client compacts.
 - **Gaps**: a `hello` from below `compacted_through` gets `gap`. The client reloads the body,
   merges it in, and resumes from `max(body seq, compacted_through)`. After three gaps in a row it
-  stops and asks for a reload.
+  stops and asks for a reload. If the reload itself fails, the client drops the socket and
+  reconnects with backoff.
+- **Errors**: `INTERNAL` (the server could not read or store) is temporary. The client keeps the
+  update, reconnects with a backoff that a sync does not reset, and resends the outbox once synced.
+  `LOG_FULL` keeps the update until `compacted`. Any other refusal of an update is final.
 - **Compaction** is client-side, because only clients can read state. A client compacts through
   `seq` after every successful save, since the body it just saved holds every update up to `seq`.
 
@@ -172,11 +179,16 @@ can beat an earlier broadcast. It keeps an outbox of unacknowledged updates, res
 reconnect; a CRDT ignores duplicates. It reconnects with backoff, reading the access token again
 on each connect. The list editor's undo is a `Y.UndoManager` over the user's own origin, so
 undoing never takes back someone else's edit. Presence shows who else is here and which item each
-person has open.
+person has open. A window answers a connection's first presence message with its own, so someone
+who opens the list sees who is already there at once rather than at the next 20 s heartbeat.
 
-Not yet covered by an automated test: the WebSocket handler itself. The repository, protocol and
-access rules have unit tests, and the client and the binding have tests against fakes. A
-Playwright test with two browser contexts is the next step.
+A viewer or commenter (`canEdit` false, from the `/info` role) gets the list read-only: edits,
+undo and saving are off, nothing is sent to the relay, and item details open with their fields
+disabled. Others' edits still arrive live.
+
+`e2e/tests/lists/list-live-editing.spec.ts` runs the whole path in a browser: one account in two
+browser contexts, with presence, edits both ways, concurrent adds converging, merge on save, and
+no typed text in relay frames or the stored file.
 
 ## Not yet
 
