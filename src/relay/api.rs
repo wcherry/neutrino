@@ -120,8 +120,7 @@ enum End {
 
 impl Connection {
     async fn run(mut self, msg_stream: actix_ws::MessageStream) {
-        let (conn_id, room) = self.state.join(&self.file_id);
-        let mut rx = room.tx.subscribe();
+        let (conn_id, room, mut rx) = self.state.join(&self.file_id);
         let mut stream = msg_stream
             .max_frame_size(2 * 1024 * 1024)
             .aggregate_continuations()
@@ -187,7 +186,8 @@ impl Connection {
         };
         match msg {
             ClientMessage::Hello { since } => {
-                let reply = match self.repo.since(&self.file_id, since.max(0)) {
+                let since = since.max(0);
+                let reply = match self.db(move |r, f| r.since(f, since)).await {
                     Ok(Catchup::Updates { updates, head }) => {
                         self.delivered = Some(head);
                         ServerMessage::Sync {
@@ -225,7 +225,7 @@ impl Connection {
                         ))
                         .await;
                 }
-                match self.repo.pending(&self.file_id) {
+                match self.db(|r, f| r.pending(f)).await {
                     Ok(n) if n >= MAX_PENDING => {
                         return self
                             .send(&ServerMessage::error(
@@ -238,15 +238,18 @@ impl Connection {
                     Ok(_) => {}
                     Err(e) => return self.internal(e, Some(id)).await,
                 }
-                // Number and broadcast under the room's lock, so sockets see the log's order.
-                let appended = {
-                    let _order = room.order.lock().unwrap_or_else(|p| p.into_inner());
-                    self.repo
-                        .append(&self.file_id, &self.user_id, data.as_bytes())
-                        .map(|seq| {
+                // Number and broadcast under the room's lock, so sockets see the log's order. Both
+                // run on the blocking pool: the append can wait on SQLite's busy timeout, and the
+                // lock is held for as long, so neither may sit on an async worker.
+                let room = room.clone();
+                let user = self.user_id.clone();
+                let appended = self
+                    .db(move |r, f| {
+                        let _order = room.order.lock().unwrap_or_else(|p| p.into_inner());
+                        r.append(f, &user, data.as_bytes()).map(|seq| {
                             let text = ServerMessage::Update(WireUpdate {
                                 seq,
-                                from: self.user_id.clone(),
+                                from: user.clone(),
                                 data,
                             })
                             .to_text();
@@ -257,7 +260,8 @@ impl Connection {
                             });
                             seq
                         })
-                };
+                    })
+                    .await;
                 match appended {
                     Ok(seq) => self.send(&ServerMessage::Ack { id, seq }).await,
                     Err(e) => self.internal(e, Some(id)).await,
@@ -273,7 +277,7 @@ impl Connection {
                         ))
                         .await;
                 }
-                match self.repo.compact(&self.file_id, through) {
+                match self.db(move |r, f| r.compact(f, through)).await {
                     Ok(through) => self.send(&ServerMessage::Compacted { through }).await,
                     Err(e) => self.internal(e, None).await,
                 }
@@ -302,6 +306,21 @@ impl Connection {
                 Ok(())
             }
         }
+    }
+
+    /// Run a repository call on the blocking pool. Diesel and SQLite are synchronous, and a write
+    /// can wait out the busy timeout; on an async worker that would stall every other socket and
+    /// request scheduled there.
+    async fn db<T, F>(&self, f: F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce(&RelayRepository, &str) -> Result<T, String> + Send + 'static,
+    {
+        let repo = self.repo.clone();
+        let file_id = self.file_id.clone();
+        web::block(move || f(&repo, &file_id))
+            .await
+            .map_err(|e| e.to_string())?
     }
 
     async fn internal(&mut self, e: String, id: Option<String>) -> Result<(), End> {
@@ -337,7 +356,7 @@ impl Connection {
         let Some(since) = self.delivered else {
             return Ok(());
         };
-        match self.repo.since(&self.file_id, since) {
+        match self.db(move |r, f| r.since(f, since)).await {
             Ok(Catchup::Updates { updates, .. }) => {
                 for u in updates {
                     self.delivered = Some(u.seq);

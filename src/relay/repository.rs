@@ -92,27 +92,38 @@ impl RelayRepository {
     }
 
     /// Everything after `since`, or a [`Catchup::Gap`] when part of it is gone.
+    ///
+    /// The head and the updates are read in one transaction: a compaction landing between two
+    /// separate reads could delete updates the head said were still there, and the client would
+    /// be sent a `Sync` with a hole in it instead of a `Gap`.
     pub fn since(&self, file_id: &str, since: i64) -> Result<Catchup, String> {
-        let (head, compacted_through) = self.head(file_id)?;
-        if since < compacted_through {
-            return Ok(Catchup::Gap {
-                compacted_through,
-                head,
-            });
-        }
         let mut conn = self.pool.get().map_err(|e| e.to_string())?;
-        let updates = relay_updates::table
-            .filter(relay_updates::file_id.eq(file_id))
-            .filter(relay_updates::seq.gt(since))
-            .order(relay_updates::seq.asc())
-            .select((
-                relay_updates::seq,
-                relay_updates::sender_id,
-                relay_updates::ciphertext,
-            ))
-            .load::<StoredUpdate>(&mut conn)
-            .map_err(|e| e.to_string())?;
-        Ok(Catchup::Updates { updates, head })
+        conn.transaction::<Catchup, diesel::result::Error, _>(|conn| {
+            let (head, compacted_through) = relay_heads::table
+                .find(file_id)
+                .select((relay_heads::last_seq, relay_heads::compacted_through))
+                .first::<(i64, i64)>(conn)
+                .optional()?
+                .unwrap_or((0, 0));
+            if since < compacted_through {
+                return Ok(Catchup::Gap {
+                    compacted_through,
+                    head,
+                });
+            }
+            let updates = relay_updates::table
+                .filter(relay_updates::file_id.eq(file_id))
+                .filter(relay_updates::seq.gt(since))
+                .order(relay_updates::seq.asc())
+                .select((
+                    relay_updates::seq,
+                    relay_updates::sender_id,
+                    relay_updates::ciphertext,
+                ))
+                .load::<StoredUpdate>(conn)?;
+            Ok(Catchup::Updates { updates, head })
+        })
+        .map_err(|e| e.to_string())
     }
 
     /// Drop every update at or below `through`, which a client has just saved into a snapshot.

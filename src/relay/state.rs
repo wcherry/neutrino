@@ -45,19 +45,21 @@ impl RelayState {
         }
     }
 
-    pub fn join(&self, file_id: &str) -> (u64, Arc<Room>) {
-        let room = self
-            .rooms
-            .entry(file_id.to_string())
-            .or_insert_with(|| {
-                let (tx, _) = broadcast::channel(512);
-                Arc::new(Room {
-                    tx,
-                    order: Mutex::new(()),
-                })
+    /// Join a file's room, already subscribed to it. The subscription is taken while the map entry
+    /// is locked, so a `leave` racing this one cannot see the room empty and drop it from under a
+    /// socket that has just been handed it.
+    pub fn join(&self, file_id: &str) -> (u64, Arc<Room>, broadcast::Receiver<Broadcast>) {
+        let entry = self.rooms.entry(file_id.to_string()).or_insert_with(|| {
+            let (tx, _) = broadcast::channel(512);
+            Arc::new(Room {
+                tx,
+                order: Mutex::new(()),
             })
-            .clone();
-        (self.next_conn.fetch_add(1, Ordering::Relaxed), room)
+        });
+        let rx = entry.tx.subscribe();
+        let room = entry.clone();
+        drop(entry);
+        (self.next_conn.fetch_add(1, Ordering::Relaxed), room, rx)
     }
 
     /// Drop the room once its last socket has gone. The caller has dropped its receiver.
@@ -131,16 +133,28 @@ mod tests {
     #[test]
     fn a_room_lives_while_someone_is_in_it() {
         let state = RelayState::new();
-        let (a, room) = state.join("f");
-        let (b, same) = state.join("f");
+        let (a, room, rx_a) = state.join("f");
+        let (b, same, rx_b) = state.join("f");
         assert_ne!(a, b);
         assert!(Arc::ptr_eq(&room, &same));
-        let rx = room.tx.subscribe();
-        drop(same);
+        drop((same, rx_b));
         state.leave("f");
         assert!(state.rooms.contains_key("f"), "a subscriber is still there");
-        drop(rx);
+        drop(rx_a);
         state.leave("f");
         assert!(!state.rooms.contains_key("f"));
+    }
+
+    #[test]
+    fn a_socket_that_has_joined_keeps_the_room_before_it_reads_anything() {
+        let state = RelayState::new();
+        let (_, first, rx_first) = state.join("f");
+        // The second socket has joined but not yet run; the first leaves.
+        let (_, second, _rx_second) = state.join("f");
+        drop((first, rx_first));
+        state.leave("f");
+        // A third must land in the second's room, or the two would never hear each other.
+        let (_, third, _rx_third) = state.join("f");
+        assert!(Arc::ptr_eq(&second, &third));
     }
 }
