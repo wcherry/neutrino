@@ -117,6 +117,12 @@ export function useListDocument(listId: string | null) {
   const [canRedo, setCanRedo] = useState(false);
   const [liveStatus, setLiveStatus] = useState<RelayStatus | 'off'>('off');
   const [peers, setPeers] = useState<ListPeer[]>([]);
+  /**
+   * False for a viewer or commenter: the list is shown, and others' edits still arrive live, but
+   * nothing here changes it, sends to the relay or saves. A ref too, for the callbacks.
+   */
+  const [canEdit, setCanEdit] = useState(true);
+  const canEditRef = useRef(true);
   const saveStateRef = useRef(createSaveStateStore());
 
   const docRef = useRef(doc);
@@ -143,7 +149,7 @@ export function useListDocument(listId: string | null) {
   // (and corrections made on load) also go to the relay and mark the list dirty.
   useEffect(() => {
     const onUpdate = (update: Uint8Array, origin: unknown) => {
-      if (origin !== REMOTE && origin !== SNAPSHOT) {
+      if (origin !== REMOTE && origin !== SNAPSHOT && canEditRef.current) {
         isDirtyRef.current = true;
         relayRef.current?.send(update);
       }
@@ -171,14 +177,15 @@ export function useListDocument(listId: string | null) {
 
   /** The single entry point for changing the list. Takes a function of the latest document. */
   const apply = useCallback((change: (prev: ListDocument) => ListDocument) => {
+    if (!canEditRef.current) return;
     const prev = docRef.current;
     const next = change(prev);
     if (next === prev) return;
     writeList(ydoc, next, LOCAL);
   }, [ydoc]);
 
-  const undo = useCallback(() => { undoManager.undo(); }, [undoManager]);
-  const redo = useCallback(() => { undoManager.redo(); }, [undoManager]);
+  const undo = useCallback(() => { if (canEditRef.current) undoManager.undo(); }, [undoManager]);
+  const redo = useCallback(() => { if (canEditRef.current) undoManager.redo(); }, [undoManager]);
 
   // ── Load ────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -202,6 +209,8 @@ export function useListDocument(listId: string | null) {
         if (cancelled) return;
         setTitleState(meta.title);
         versionGuard.observe(meta.contentVersion);
+        canEditRef.current = meta.canEdit;
+        setCanEdit(meta.canEdit);
 
         const { raw, wasPlaintext, unreadable } = dekRef.current
           ? await readStoredList(listId, dekRef.current)
@@ -233,7 +242,7 @@ export function useListDocument(listId: string | null) {
         }
         // Corrections made while loading are not the user's to undo.
         undoManager.clear();
-        if (!raw || wasPlaintext) isDirtyRef.current = true;
+        if ((!raw || wasPlaintext) && canEditRef.current) isDirtyRef.current = true;
         loadedRef.current = true;
         docRef.current = readList(ydoc, docRef.current);
         setDoc(docRef.current);
@@ -296,6 +305,7 @@ export function useListDocument(listId: string | null) {
     const key = dekRef.current;
     if (!key || !accessToken()) return;
 
+    const refusalsShown = new Set<string>();
     const client = new RelayClient({
       url: () => {
         const token = accessToken();
@@ -336,7 +346,12 @@ export function useListDocument(listId: string | null) {
       },
       // Compaction follows a save, so a full log is answered by saving now.
       onLogFull: () => { isDirtyRef.current = true; void saveNowRef.current(); },
-      onRefused: (reason) => toast.warning(reason),
+      // Once per reason: a refusal can come back for every update in flight.
+      onRefused: (reason) => {
+        if (refusalsShown.has(reason)) return;
+        refusalsShown.add(reason);
+        toast.warning(reason);
+      },
     });
     relayRef.current = client;
     const known = peersRef.current;
@@ -363,7 +378,7 @@ export function useListDocument(listId: string | null) {
   saveDepsRef.current = { awaitDek, versionGuard, toast, userId: currentUser?.id, title };
 
   const saveNow = useCallback((): Promise<void> | void => {
-    if (!listId || !isDirtyRef.current || !loadedRef.current) return;
+    if (!listId || !isDirtyRef.current || !loadedRef.current || !canEditRef.current) return;
     if (saveInProgress.current) return;
     isDirtyRef.current = false;
     saveInProgress.current = true;
@@ -462,5 +477,6 @@ export function useListDocument(listId: string | null) {
     liveStatus,
     peers,
     setFocus,
+    canEdit,
   };
 }

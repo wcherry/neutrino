@@ -23,13 +23,15 @@ interface ListBoardProps {
   selectedId: string | null;
   /** Items someone else has open, and the name to show on them. */
   editingBy?: Record<string, string>;
+  /** A viewer's board: cards open, but do not move and none are added. */
+  readOnly?: boolean;
   onOpen: (id: string) => void;
   onAddToColumn: (columnId: string) => void;
   /** Move `id` into `columnId`, before the item `beforeId` (or to the column's end). */
   onDropCard: (id: string, columnId: string, beforeId: string | null) => void;
 }
 
-export function ListBoard({ doc, people, selectedId, editingBy, onOpen, onAddToColumn, onDropCard }: ListBoardProps) {
+export function ListBoard({ doc, people, selectedId, editingBy, readOnly, onOpen, onAddToColumn, onDropCard }: ListBoardProps) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [target, setTarget] = useState<{ column: string; beforeId: string | null } | null>(null);
   const hideDone = doc.settings.completed === 'hidden';
@@ -86,7 +88,7 @@ export function ListBoard({ doc, people, selectedId, editingBy, onOpen, onAddToC
                       editingBy?.[item.id] ? styles.peerHere : '',
                     ].filter(Boolean).join(' ')}
                     data-peer={editingBy?.[item.id]}
-                    draggable
+                    draggable={!readOnly}
                     tabIndex={0}
                     aria-label={item.name || 'Untitled item'}
                     onClick={() => onOpen(item.id)}
@@ -120,9 +122,11 @@ export function ListBoard({ doc, people, selectedId, editingBy, onOpen, onAddToC
               })}
             </ul>
             {hiddenDone > 0 && <p className={styles.muted}>{hiddenDone} completed hidden</p>}
-            <button type="button" className={styles.addRow} onClick={() => onAddToColumn(column.id)}>
-              <Plus size={16} /> Add card
-            </button>
+            {!readOnly && (
+              <button type="button" className={styles.addRow} onClick={() => onAddToColumn(column.id)}>
+                <Plus size={16} /> Add card
+              </button>
+            )}
           </section>
         );
       })}

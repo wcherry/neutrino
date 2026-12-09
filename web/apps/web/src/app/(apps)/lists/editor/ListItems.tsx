@@ -25,6 +25,8 @@ interface ListItemsProps {
   selectedId: string | null;
   /** Items someone else has open, and the name to show on them. */
   editingBy?: Record<string, string>;
+  /** A viewer's list: rows are read, and opened for their details, but not changed. */
+  readOnly?: boolean;
   /** The row whose name field should take focus (a just-created item). */
   focusId: string | null;
   onFocused: () => void;
@@ -82,9 +84,11 @@ export function ListItems(props: ListItemsProps) {
           {dropIndex === items.length && <li className={styles.dropMarker} aria-hidden="true" />}
         </ListTag>
       )}
-      <button type="button" className={styles.addRow} onClick={() => onAddAfter(doc.items[doc.items.length - 1]?.id ?? null)}>
-        <Plus size={16} /> Add item
-      </button>
+      {!props.readOnly && (
+        <button type="button" className={styles.addRow} onClick={() => onAddAfter(doc.items[doc.items.length - 1]?.id ?? null)}>
+          <Plus size={16} /> Add item
+        </button>
+      )}
       {hiddenCount > 0 && items.length > 0 && (
         <p className={styles.muted}>{hiddenCount} completed {hiddenCount === 1 ? 'item' : 'items'} hidden</p>
       )}
@@ -102,7 +106,7 @@ interface ItemRowProps extends ListItemsProps {
 }
 
 function ItemRow({
-  doc, item, index, people, selectedId, editingBy, focusId, onFocused, dropBefore,
+  doc, item, index, people, selectedId, editingBy, readOnly, focusId, onFocused, dropBefore,
   onRename, onToggle, onAddAfter, onRemove, onOpen, onDragStart, onDragEnd, onDragOverRow,
 }: ItemRowProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -135,7 +139,7 @@ function ItemRow({
     >
       <span
         className={styles.handle}
-        draggable
+        draggable={!readOnly}
         onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', item.id); onDragStart(); }}
         onDragEnd={onDragEnd}
         aria-hidden="true"
@@ -150,6 +154,7 @@ function ItemRow({
             type="checkbox"
             className={styles.check}
             checked={completed}
+            disabled={readOnly}
             aria-label={completed ? `Mark “${item.name || 'item'}” not done` : `Mark “${item.name || 'item'}” done`}
             onChange={(e) => onToggle(item.id, e.target.checked)}
           />
@@ -166,16 +171,20 @@ function ItemRow({
         value={item.name}
         placeholder="New item"
         aria-label="Item name"
+        readOnly={readOnly}
         onChange={(e) => onRename(item.id, e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            onOpen(item.id);
+          } else if (readOnly) {
+            // Nothing else a key does here is allowed: it would add or remove an item.
+          } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
             e.preventDefault();
             onAddAfter(item.id);
           } else if (e.key === 'Backspace' && item.name === '') {
             e.preventDefault();
             onRemove(item.id, true);
-          } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-            onOpen(item.id);
           }
         }}
       />

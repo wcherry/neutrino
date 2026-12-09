@@ -108,7 +108,7 @@ beforeEach(() => {
   guard.handleError.mockImplementation(() => false);
   Object.assign(relay, { options: null, sent: [], announced: [], compacted: [], seq: 0 });
   localStorage.removeItem('access_token');
-  getList.mockResolvedValue({ id: LIST_ID, title: 'Groceries', contentVersion: 3 });
+  getList.mockResolvedValue({ id: LIST_ID, title: 'Groceries', contentVersion: 3, canEdit: true });
   saveEncryptedContent.mockResolvedValue({ id: LIST_ID, title: 'Groceries', contentVersion: 4 });
 });
 
@@ -179,6 +179,22 @@ describe('useListDocument', () => {
     await flushAutosave();
     expect(saveEncryptedContent).not.toHaveBeenCalled();
     expect(readBytes).not.toHaveBeenCalled();
+  });
+
+  it('for a viewer, shows the list but changes, sends and saves nothing', async () => {
+    localStorage.setItem('access_token', 'jwt');
+    getList.mockResolvedValue({ id: LIST_ID, title: 'Groceries', contentVersion: 3, canEdit: false });
+    // Even an empty body, which an editor would write at once, is left alone.
+    readBytes.mockResolvedValue(new Uint8Array());
+    const { result } = renderHook(() => useListDocument(LIST_ID));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.canEdit).toBe(false);
+
+    act(() => result.current.apply((d) => insertItem(d, createItem({ name: 'Milk' }))));
+    expect(result.current.doc.items).toHaveLength(0);
+    await flushAutosave();
+    expect(saveEncryptedContent).not.toHaveBeenCalled();
+    expect(relay.sent).toHaveLength(0);
   });
 
   it('undo and redo step through edits', async () => {

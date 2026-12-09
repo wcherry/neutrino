@@ -465,6 +465,15 @@
   font-weight: var(--font-semibold);
 }
 
+/* A fieldset that only exists to disable its controls for a viewer: no box of its own.
+   Before .detailBody, so the detail panel's own padding wins. */
+.readOnlyGroup {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
 .detailBody {
   flex: 1;
   overflow: auto;

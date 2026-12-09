@@ -13,6 +13,8 @@ interface ItemDetailProps {
   doc: ListDocument;
   item: ListItem;
   people: ListPersonOption[];
+  /** Shown for reading: every field disabled, and no delete. */
+  readOnly?: boolean;
   onChange: (patch: Partial<Omit<ListItem, 'id'>>) => void;
   onToggleComplete: (completed: boolean) => void;
   onMoveToColumn: (columnId: string) => void;
@@ -25,7 +27,7 @@ interface ItemDetailProps {
  * long description, the due date and the people are edited. Completed-by is shown,
  * not edited — it is whoever checked the item off, set by the act of checking.
  */
-export function ItemDetail({ doc, item, people, onChange, onToggleComplete, onMoveToColumn, onDelete, onClose }: ItemDetailProps) {
+export function ItemDetail({ doc, item, people, readOnly = false, onChange, onToggleComplete, onMoveToColumn, onDelete, onClose }: ItemDetailProps) {
   const completed = isCompleted(item);
   const showsCompletion = doc.settings.type !== 'bulleted';
   const hasTime = !!item.due && item.due.length > 10;
@@ -39,7 +41,7 @@ export function ItemDetail({ doc, item, people, onChange, onToggleComplete, onMo
         </button>
       </div>
 
-      <div className={styles.detailBody}>
+      <fieldset className={`${styles.detailBody} ${styles.readOnlyGroup}`} disabled={readOnly}>
         <div className={styles.field}>
           <label className={styles.fieldLabel} htmlFor="list-item-name">Name</label>
           <input
@@ -111,13 +113,15 @@ export function ItemDetail({ doc, item, people, onChange, onToggleComplete, onMo
             )}
           </div>
         )}
-      </div>
+      </fieldset>
 
-      <div className={styles.detailFooter}>
-        <Button variant="danger" size="sm" icon={<Trash2 size={14} />} onClick={onDelete}>
-          Delete item
-        </Button>
-      </div>
+      {!readOnly && (
+        <div className={styles.detailFooter}>
+          <Button variant="danger" size="sm" icon={<Trash2 size={14} />} onClick={onDelete}>
+            Delete item
+          </Button>
+        </div>
+      )}
     </aside>
   );
 }

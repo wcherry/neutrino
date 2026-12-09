@@ -24,7 +24,12 @@ export interface ListMetaResponse {
 
 export interface ListResponse extends ListMetaResponse {
   contentUrl: string;
+  /** Whether the caller may change the list: its owner or an editor. */
+  canEdit: boolean;
 }
+
+/** Drive roles that may write a file; the relay and the autosave endpoint allow the same. */
+const EDIT_ROLES = new Set(['owner', 'editor']);
 
 /** The subset of drive's file DTOs these adapters read. */
 interface DriveFileDto {
@@ -35,6 +40,8 @@ interface DriveFileDto {
   createdAt: string;
   updatedAt: string;
   contentVersion: number;
+  /** Only on `/info`, which is permission-checked. */
+  yourRole?: string;
 }
 
 /** Drive's timestamps are naive UTC; say so, or `new Date()` reads them as local. */
@@ -79,13 +86,17 @@ export const listsApi = {
         folderId: body.folderId ?? null,
       }),
     });
-    return { ...toMeta(file), contentUrl: `/api/v1/drive/files/${file.id}` };
+    return { ...toMeta(file), contentUrl: `/api/v1/drive/files/${file.id}`, canEdit: true };
   },
 
   async getList(listId: string): Promise<ListResponse> {
     const file = await request<DriveFileDto>(`/api/v1/drive/files/${listId}/info`);
     if (file.mimeType !== LIST_MIME_TYPE) throw new ApiClientError(404, 'NOT_FOUND', 'List not found');
-    return { ...toMeta(file), contentUrl: `/api/v1/drive/files/${file.id}` };
+    return {
+      ...toMeta(file),
+      contentUrl: `/api/v1/drive/files/${file.id}`,
+      canEdit: EDIT_ROLES.has(file.yourRole ?? 'owner'),
+    };
   },
 
   async renameList(listId: string, title: string): Promise<ListMetaResponse> {

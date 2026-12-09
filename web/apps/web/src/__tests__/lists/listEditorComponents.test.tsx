@@ -43,7 +43,7 @@ function seed(names: string[], patch: Partial<ListDocument['settings']> = {}): L
   return names.reduce((d, name) => insertItem(d, createItem({ name })), updateSettings(createList(), patch));
 }
 
-function RowsHarness({ initial, onDoc }: { initial: ListDocument; onDoc: (d: ListDocument) => void }) {
+function RowsHarness({ initial, onDoc, onOpen, readOnly }: { initial: ListDocument; onDoc: (d: ListDocument) => void; onOpen?: (id: string) => void; readOnly?: boolean }) {
   const [doc, setDoc] = useState(initial);
   const [focusId, setFocusId] = useState<string | null>(null);
   const apply = (f: (d: ListDocument) => ListDocument) => setDoc((d) => { const n = f(d); onDoc(n); return n; });
@@ -59,14 +59,15 @@ function RowsHarness({ initial, onDoc }: { initial: ListDocument; onDoc: (d: Lis
       onAddAfter={(after) => { const item = createItem(); apply((d) => insertItem(d, item, after)); setFocusId(item.id); }}
       onRemove={(id) => apply((d) => removeItem(d, id))}
       onMove={vi.fn()}
-      onOpen={vi.fn()}
+      onOpen={onOpen ?? vi.fn()}
+      readOnly={readOnly}
     />
   );
 }
 
-function renderRows(initial: ListDocument) {
+function renderRows(initial: ListDocument, onOpen: (id: string) => void = vi.fn()) {
   let latest = initial;
-  render(<RowsHarness initial={initial} onDoc={(d) => { latest = d; }} />);
+  render(<RowsHarness initial={initial} onDoc={(d) => { latest = d; }} onOpen={onOpen} />);
   return () => latest;
 }
 
@@ -79,6 +80,34 @@ describe('ListItems', () => {
     expect(current().items.map((i) => i.name)).toEqual(['Oat milk', '']);
     const inputs = screen.getAllByRole('textbox', { name: 'Item name' });
     expect(document.activeElement).toBe(inputs[1]);
+  });
+
+  it('Cmd/Ctrl+Enter opens the item’s details instead of adding one', () => {
+    const onOpen = vi.fn();
+    const doc = seed(['Milk']);
+    const current = renderRows(doc, onOpen);
+    const input = screen.getByRole('textbox', { name: 'Item name' });
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    expect(onOpen).toHaveBeenCalledTimes(2);
+    expect(onOpen).toHaveBeenCalledWith(doc.items[0].id);
+    expect(current().items).toHaveLength(1);
+  });
+
+  it('read-only rows can be read and opened, but not changed', () => {
+    const onOpen = vi.fn();
+    let latest: ListDocument | null = null;
+    const doc = seed(['Milk', '']);
+    render(<RowsHarness initial={doc} onDoc={(d) => { latest = d; }} onOpen={onOpen} readOnly />);
+    const inputs = screen.getAllByRole('textbox', { name: 'Item name' });
+    expect(inputs[0]).toHaveAttribute('readonly');
+    expect(screen.getByRole('checkbox', { name: 'Mark “Milk” done' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Add item/ })).toBeNull();
+    fireEvent.keyDown(inputs[0], { key: 'Enter' });
+    fireEvent.keyDown(inputs[1], { key: 'Backspace' });
+    expect(latest).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Details for Milk' }));
+    expect(onOpen).toHaveBeenCalledWith(doc.items[0].id);
   });
 
   it('Backspace on an empty item removes it', () => {

@@ -48,7 +48,7 @@ export function ListEditor() {
   const exitEditor = useEditorExit('/lists');
   const me = useUser();
   const {
-    loading, error, title, rename, doc, apply, undo, redo, canUndo, canRedo, saveState, liveStatus, peers, setFocus,
+    loading, error, title, rename, doc, apply, undo, redo, canUndo, canRedo, saveState, liveStatus, peers, setFocus, canEdit,
   } = useListDocument(listId);
   const people = useListPeople(listId);
 
@@ -145,6 +145,7 @@ export function ListEditor() {
         <input
           className={styles.titleInput}
           aria-label="List name"
+          readOnly={!canEdit}
           value={titleDraft ?? title}
           onChange={(e) => setTitleDraft(e.target.value)}
           onBlur={() => {
@@ -156,7 +157,9 @@ export function ListEditor() {
             if (e.key === 'Escape') { setTitleDraft(null); (e.target as HTMLInputElement).blur(); }
           }}
         />
-        <EditorSaveState store={saveState} className={styles.saveState} />
+        {canEdit
+          ? <EditorSaveState store={saveState} className={styles.saveState} />
+          : <span className={styles.liveStatus}>View only</span>}
         <PeerList peers={peers} status={liveStatus} />
         <span className={styles.spacer} />
         {settings.type !== 'bulleted' && doc.items.length > 0 && (
@@ -164,8 +167,12 @@ export function ListEditor() {
             {doneCount}/{doc.items.length}
           </span>
         )}
-        <button type="button" className={styles.iconBtn} aria-label="Undo" disabled={!canUndo} onClick={undo}><Undo2 size={16} /></button>
-        <button type="button" className={styles.iconBtn} aria-label="Redo" disabled={!canRedo} onClick={redo}><Redo2 size={16} /></button>
+        {canEdit && (
+          <>
+            <button type="button" className={styles.iconBtn} aria-label="Undo" disabled={!canUndo} onClick={undo}><Undo2 size={16} /></button>
+            <button type="button" className={styles.iconBtn} aria-label="Redo" disabled={!canRedo} onClick={redo}><Redo2 size={16} /></button>
+          </>
+        )}
         <button
           type="button"
           className={styles.iconBtn}
@@ -175,6 +182,7 @@ export function ListEditor() {
         >
           <Tags size={16} />
         </button>
+        {canEdit && (
         <Popover
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
@@ -191,6 +199,7 @@ export function ListEditor() {
             onChange={(patch) => apply((d) => updateSettings(d, patch))}
           />
         </Popover>
+        )}
         <Button variant="secondary" size="sm" icon={<Share2 size={14} />} data-tour="lists-share" onClick={() => setShareOpen(true)}>Share</Button>
         <EditorShellActions />
       </header>
@@ -198,7 +207,9 @@ export function ListEditor() {
       <div className={styles.body}>
         <main className={[styles.main, settings.type === 'board' ? styles.mainBoard : ''].filter(Boolean).join(' ')} data-tour="lists-items">
           {propertiesVisible && (
-            <ListProperties frontMatter={doc.frontMatter} onChange={(fm) => apply((d) => setFrontMatter(d, fm))} />
+            <fieldset className={styles.readOnlyGroup} disabled={!canEdit}>
+              <ListProperties frontMatter={doc.frontMatter} onChange={(fm) => apply((d) => setFrontMatter(d, fm))} />
+            </fieldset>
           )}
           {settings.type === 'board' ? (
             <ListBoard
@@ -206,6 +217,7 @@ export function ListEditor() {
               people={people}
               selectedId={selectedId}
               editingBy={editingBy}
+              readOnly={!canEdit}
               onOpen={setSelectedId}
               onAddToColumn={addToColumn}
               onDropCard={(id, columnId, beforeId) => apply((d) => placeCard(d, id, columnId, beforeId, by))}
@@ -216,6 +228,7 @@ export function ListEditor() {
               people={people}
               selectedId={selectedId}
               editingBy={editingBy}
+              readOnly={!canEdit}
               focusId={focusId}
               onFocused={onFocused}
               onRename={(id, name) => apply((d) => updateItem(d, id, { name }))}
@@ -233,6 +246,7 @@ export function ListEditor() {
             doc={doc}
             item={selected}
             people={people}
+            readOnly={!canEdit}
             onChange={(patch) => apply((d) => updateItem(d, selected.id, patch))}
             onToggleComplete={(completed) => apply((d) => setCompleted(d, selected.id, completed, by))}
             onMoveToColumn={(columnId) => apply((d) => moveToColumn(d, selected.id, columnId, by))}
