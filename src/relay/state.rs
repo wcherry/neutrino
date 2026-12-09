@@ -8,6 +8,7 @@ use tokio::sync::broadcast;
 use crate::drive::permissions::service::PermissionsService;
 use crate::drive::storage::native_types::LIST;
 use crate::drive::storage::service::StorageService;
+use crate::shared::ApiError;
 
 /// A message for every socket on a file but the one that sent it.
 #[derive(Clone, Debug)]
@@ -94,18 +95,20 @@ impl RelayAccess {
         }
     }
 
-    /// `None` when the file does not exist, is in the trash, is not a relayed kind, or the user
-    /// has no access to it.
-    pub fn check(&self, user_id: &str, file_id: &str) -> Option<Access> {
-        let file = self.storage.find_file_any_user(file_id).ok()??;
+    /// `Ok(None)` when the file does not exist, is in the trash, is not a relayed kind, or the
+    /// user has no access to it. `Err` when the question could not be answered (the database
+    /// failed): that is not a refusal, and the caller must not end anyone's access over it.
+    pub fn check(&self, user_id: &str, file_id: &str) -> Result<Option<Access>, ApiError> {
+        let Some(file) = self.storage.find_file_any_user(file_id)? else {
+            return Ok(None);
+        };
         if file.deleted_at.is_some() || !RELAYED_MIME_TYPES.contains(&file.mime_type.as_str()) {
-            return None;
+            return Ok(None);
         }
         let role = self
             .permissions
-            .get_effective_role(user_id, "file", file_id)
-            .ok()??;
-        Some(access_for_role(&role))
+            .get_effective_role(user_id, "file", file_id)?;
+        Ok(role.as_deref().map(access_for_role))
     }
 }
 

@@ -70,6 +70,7 @@ const relay = {
     since: number;
     onUpdate: (u: Uint8Array, from: string) => void;
     onAwareness: (conn: number, from: string, state: Uint8Array) => void;
+    onGap: () => Promise<number>;
   },
   sent: [] as Uint8Array[],
   announced: [] as Record<string, unknown>[],
@@ -287,6 +288,37 @@ describe('useListDocument', () => {
       const saved = parseList(saveEncryptedContent.mock.calls[1][1])!;
       expect(saved.items.map((i) => i.name).sort()).toEqual(['Mine', 'Theirs']);
       expect(result.current.doc.items.map((i) => i.name).sort()).toEqual(['Mine', 'Theirs']);
+    });
+
+    it('does not force the next save when the merge after a conflict fails', async () => {
+      readBytes.mockResolvedValue(sealed(serializeList(createList())));
+      const { result } = renderHook(() => useListDocument(LIST_ID));
+      await waitFor(() => expect(relay.options).not.toBeNull());
+
+      saveEncryptedContent.mockRejectedValueOnce(new Error('409'));
+      guard.handleError.mockImplementationOnce(() => true);
+      // The merge's read of their body fails (offline, say).
+      readBytes.mockRejectedValue(new Error('offline'));
+
+      act(() => result.current.apply((d) => insertItem(d, createItem({ name: 'Mine' }))));
+      await flushAutosave();
+
+      // The conflict is dropped even so: left set, the guard's next check would be a forced save
+      // over whatever the other person wrote.
+      expect(guard.dismiss).toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalled();
+    });
+
+    it('fails a gap reload it cannot read, so the relay tries again instead of skipping ahead', async () => {
+      readBytes.mockResolvedValue(sealed(serializeList(createList())));
+      renderHook(() => useListDocument(LIST_ID));
+      await waitFor(() => expect(relay.options).not.toBeNull());
+
+      readBytes.mockResolvedValue(sealed('not a list'));
+      await expect(relay.options!.onGap()).rejects.toThrow();
+
+      dekNow = null;
+      await expect(relay.options!.onGap()).rejects.toThrow();
     });
   });
 });
