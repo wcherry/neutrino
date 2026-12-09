@@ -57,11 +57,11 @@ pub struct Spec {
 }
 
 /// Every app an instance can offer, in sidebar order — the options of `apps.enabled`.
-pub const APPS: &[&str] = &["docs", "sheets", "slides", "notes", "atlas", "diagrams", "drawing", "photos", "calendar"];
+pub const APPS: &[&str] = &["docs", "sheets", "slides", "notes", "lists", "atlas", "diagrams", "drawing", "photos", "calendar"];
 
 /// Every app with a guided tour, Drive first — the options of `onboarding.toursSeen`. All of them
 /// from the start, so a client that adds a tour does not need a catalog change to remember it.
-pub const TOURS: &[&str] = &["drive", "docs", "sheets", "slides", "notes", "atlas", "diagrams", "drawing", "photos", "calendar"];
+pub const TOURS: &[&str] = &["drive", "docs", "sheets", "slides", "notes", "lists", "atlas", "diagrams", "drawing", "photos", "calendar"];
 
 /// `onboarding.welcome`: the server writes `pending` when it creates an account (`auth::signup`),
 /// and the welcome wizard writes `done` when it is finished or closed. The client's default is
@@ -98,7 +98,7 @@ pub const PLAIN: &[Spec] = &[
     Spec { key: "keyboard.bindings", kind: Kind::Object { max_bytes: 8192 }, scopes: USER },
     Spec { key: "ai.provider", kind: Kind::Enum(&["gemini", "claude", "openai"]), scopes: USER_ORG },
     Spec { key: "apps.enabled", kind: Kind::Set(APPS), scopes: ORG },
-    Spec { key: "teamSpace.view", kind: Kind::Enum(&["large", "small", "list"]), scopes: USER_TEAM },
+    Spec { key: "teamSpace.view", kind: Kind::Enum(&["large", "small", "collage", "list"]), scopes: USER_TEAM },
     Spec { key: "teamSpace.sort", kind: Kind::Enum(&["name", "size", "createdAt", "updatedAt"]), scopes: USER_TEAM },
     Spec { key: "teamSpace.sortDirection", kind: Kind::Enum(&["asc", "desc"]), scopes: USER_TEAM },
     Spec { key: "listing.views", kind: Kind::Object { max_bytes: 4096 }, scopes: USER },

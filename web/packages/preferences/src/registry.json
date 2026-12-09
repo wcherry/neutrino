@@ -407,6 +407,7 @@
           "sheets",
           "slides",
           "notes",
+          "lists",
           "atlas",
           "diagrams",
           "drawing",
@@ -419,6 +420,7 @@
         "sheets",
         "slides",
         "notes",
+        "lists",
         "atlas",
         "diagrams",
         "drawing",
@@ -439,6 +441,7 @@
         "options": [
           "large",
           "small",
+          "collage",
           "list"
         ]
       },
@@ -622,6 +625,7 @@
           "sheets",
           "slides",
           "notes",
+          "lists",
           "atlas",
           "diagrams",
           "drawing",

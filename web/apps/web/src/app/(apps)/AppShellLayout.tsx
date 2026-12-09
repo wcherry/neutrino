@@ -134,6 +134,7 @@ function notificationHref(n: NotificationItem): string | undefined {
   if (mimeType?.includes('slide') || mimeType?.includes('presentation')) return `/slides/editor?id=${resourceId}`;
   if (mimeType?.includes('diagram')) return `/diagrams/editor?id=${resourceId}`;
   if (mimeType?.includes('drawing')) return `/drawing/editor?id=${resourceId}`;
+  if (mimeType === 'application/x-neutrino-list') return `/lists/editor?id=${resourceId}`;
   return `/drive`;
 }
 

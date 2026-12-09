@@ -27,6 +27,8 @@ export const DIAGRAM_MIME = 'application/x-neutrino-diagram';
  */
 export const SVG_MIME = 'image/svg+xml';
 export const DRAWING_MIME = 'application/x-neutrino-drawing';
+/** A list — `LIST_MIME_TYPE` in `@neutrino/api-lists`, repeated so this module stays dependency-free. */
+export const LIST_MIME = 'application/x-neutrino-list';
 /**
  * A note is a Markdown file, and it says so: notes are stored as Markdown and
  * carry the standard MIME type rather than a private one, so a `.md` uploaded
@@ -54,6 +56,7 @@ const NATIVE_ROUTE_PREFIX: Record<string, string> = {
   [SVG_MIME]: '/diagrams/editor?id=',
   [DRAWING_MIME]: '/drawing/editor?id=',
   [NOTE_MIME]: '/notes/editor?id=',
+  [LIST_MIME]: '/lists/editor?id=',
 };
 
 const OFFICE_APP_ROUTE_PREFIX: Record<string, string> = {

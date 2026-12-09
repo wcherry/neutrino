@@ -16,7 +16,7 @@ export type Sync = 'plain' | 'vault' | 'device';
 export type Scope = 'user' | 'device' | 'org' | 'team';
 
 /** Every app an instance can offer, in sidebar order — the options of `apps.enabled`. */
-export const APPS = ['docs', 'sheets', 'slides', 'notes', 'atlas', 'diagrams', 'drawing', 'photos', 'calendar'] as const;
+export const APPS = ['docs', 'sheets', 'slides', 'notes', 'lists', 'atlas', 'diagrams', 'drawing', 'photos', 'calendar'] as const;
 export type AppKey = (typeof APPS)[number];
 
 /** Every app with a guided tour, Drive first — the options of `onboarding.toursSeen`. */
@@ -87,7 +87,7 @@ export interface PreferenceValues {
   'keyboard.bindings': Record<string, string[]> | null;
   'ai.provider': 'gemini' | 'claude' | 'openai';
   'apps.enabled': AppKey[];
-  'teamSpace.view': 'large' | 'small' | 'list';
+  'teamSpace.view': 'large' | 'small' | 'collage' | 'list';
   'teamSpace.sort': 'name' | 'size' | 'createdAt' | 'updatedAt';
   'teamSpace.sortDirection': 'asc' | 'desc';
   /** Listing id → its remembered view and order; see `useListingView` in the web app. */

@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
-import { Bell, CalendarPlus, FileText, FolderPlus, FolderUp, GitBranch, NotebookPen, Plus, Presentation, Table2, Upload, Paintbrush } from 'lucide-react';
+import { Bell, CalendarPlus, FileText, FolderPlus, FolderUp, GitBranch, ListChecks, NotebookPen, Plus, Presentation, Table2, Upload, Paintbrush } from 'lucide-react';
 import { useToast } from '@neutrino/ui';
 import { usePreference } from '@neutrino/preferences';
 import { createNewItem } from '@/lib/newItems';
@@ -15,6 +15,7 @@ const ACTIONS = [
   { id: 'sheet',    label: 'Spreadsheet',  icon: Table2,       color: 'var(--color-green, #16a34a)',     driveOnly: false, app: 'sheets' },
   { id: 'slide',    label: 'Presentation', icon: Presentation, color: 'var(--color-rose, #e11d48)',      driveOnly: false, app: 'slides' },
   { id: 'note',     label: 'Note',         icon: NotebookPen,  color: 'var(--color-amber, #d97706)',     driveOnly: false, app: 'notes' },
+  { id: 'list',     label: 'List',         icon: ListChecks,   color: 'var(--file-color-list)',          driveOnly: false, app: 'lists' },
   { id: 'diagram',  label: 'Diagram',      icon: GitBranch,    color: 'var(--color-cyan, #0891b2)',      driveOnly: false, app: 'diagrams' },
   { id: 'drawing',  label: 'Drawing',      icon: Paintbrush,    color: 'var(--color-cyan, #dcec82)',      driveOnly: false, app: 'drawing' },
   { id: 'event',    label: 'Event',        icon: CalendarPlus, color: 'var(--color-primary)',            driveOnly: false, app: 'calendar' },

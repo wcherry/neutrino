@@ -16,6 +16,7 @@ const NAV_LINKS: { label: string; href: string; pageTitle?: string }[] = [
   { label: 'Sheets',         href: '/sheets',        pageTitle: 'Spreadsheets' },
   { label: 'Slides',         href: '/slides',        pageTitle: 'Presentations' },
   { label: 'Notes',          href: '/notes',         pageTitle: 'Notes' },
+  { label: 'Lists',          href: '/lists',         pageTitle: 'Lists' },
   { label: 'Diagrams',       href: '/diagrams',      pageTitle: 'Diagrams' },
   { label: 'Drawings',       href: '/drawing',       pageTitle: 'Drawings' },
   { label: 'Photos',         href: '/photos',        pageTitle: 'Photos' },

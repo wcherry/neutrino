@@ -31,6 +31,7 @@
     "@neutrino/api-diagrams": "workspace:*",
     "@neutrino/api-docs": "workspace:*",
     "@neutrino/api-drawing": "workspace:*",
+    "@neutrino/api-lists": "workspace:*",
     "@neutrino/api-drive": "workspace:*",
     "@neutrino/api-links": "workspace:*",
     "@neutrino/api-photos": "workspace:*",

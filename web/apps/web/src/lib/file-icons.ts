@@ -13,6 +13,7 @@ import {
   Paintbrush,
   Presentation,
   Sheet,
+  ListChecks,
 } from 'lucide-react';
 
 // The office apps store OOXML — a document *is* a `.docx`.
@@ -23,6 +24,7 @@ const DIAGRAM_MIME = 'application/x-neutrino-diagram';
 const DRAWING_MIME = 'application/x-neutrino-drawing';
 // A note is a Markdown file — see `NOTE_MIME` in `drive/routeForFile.ts`.
 const NOTE_MIME = 'text/markdown';
+const LIST_MIME = 'application/x-neutrino-list';
 
 export function getFileIcon(mimeType: string) {
   // Neutrino app types
@@ -32,6 +34,7 @@ export function getFileIcon(mimeType: string) {
   if (mimeType === DIAGRAM_MIME) return GitBranch;
   if (mimeType === DRAWING_MIME) return Paintbrush;
   if (mimeType === NOTE_MIME) return NotebookPen;
+  if (mimeType === LIST_MIME) return ListChecks;
 
   // Media
   if (mimeType.startsWith('image/')) return FileImage;
@@ -108,6 +111,7 @@ export function getIconColor(mimeType: string): string {
   if (mimeType === DIAGRAM_MIME) return 'var(--file-color-diagram)';
   if (mimeType === DRAWING_MIME) return 'var(--file-color-drawing)';
   if (mimeType === NOTE_MIME) return 'var(--file-color-note)';
+  if (mimeType === LIST_MIME) return 'var(--file-color-list)';
 
   // Media
   if (mimeType.startsWith('image/')) return 'var(--color-violet, #7c3aed)';

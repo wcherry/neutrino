@@ -8,12 +8,13 @@
  * so that is all this holds. A new library is a row here and a one-line page.
  */
 
-import { FileText, GitBranch, NotebookPen, Paintbrush, Presentation, Table2, type LucideIcon } from 'lucide-react';
+import { FileText, GitBranch, ListChecks, NotebookPen, Paintbrush, Presentation, Table2, type LucideIcon } from 'lucide-react';
 import { DIAGRAM_MIME_TYPE, DIAGRAM_SVG_MIME_TYPE } from '@neutrino/api-diagrams';
+import { LIST_MIME_TYPE } from '@neutrino/api-lists';
 import type { FileListQuery } from '@neutrino/api-drive';
 import type { NewItemKind } from '@/lib/newItems';
 
-export type FileLibraryId = 'docs' | 'sheets' | 'slides' | 'drawings' | 'diagrams' | 'notes';
+export type FileLibraryId = 'docs' | 'sheets' | 'slides' | 'drawings' | 'diagrams' | 'notes' | 'lists';
 
 export interface FileLibraryConfig {
   /** Page heading. */
@@ -46,4 +47,5 @@ export const FILE_LIBRARIES: Record<FileLibraryId, FileLibraryConfig> = {
     newItem: 'diagram',
   },
   notes: { title: 'Notes', noun: 'note', icon: NotebookPen, filter: { type: 'note' }, newItem: 'note' },
+  lists: { title: 'Lists', noun: 'list', icon: ListChecks, filter: { mimeType: [LIST_MIME_TYPE] }, newItem: 'list' },
 };

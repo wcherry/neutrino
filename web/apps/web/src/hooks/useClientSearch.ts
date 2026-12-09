@@ -12,6 +12,7 @@ import {
   hrefForFile,
   DIAGRAM_MIME,
   DRAWING_MIME,
+  LIST_MIME,
   NOTE_MIME,
 } from '@/app/(apps)/drive/routeForFile';
 import { OOXML_MIME } from '@neutrino/api-core';
@@ -63,6 +64,7 @@ const DOC_TYPE_MIME: Partial<Record<SearchableDocType, string>> = {
   note: NOTE_MIME,
   diagram: DIAGRAM_MIME,
   drawing: DRAWING_MIME,
+  list: LIST_MIME,
 };
 
 function toMillis(value: number | string | null | undefined): number {
@@ -88,6 +90,7 @@ export function docTypeUrl(type: SearchableDocType, docId: string, mimeType?: st
     case 'slide': return `/slides/editor?id=${docId}`;
     case 'diagram': return `/diagrams/editor?id=${docId}`;
     case 'drawing': return `/drawing/editor?id=${docId}`;
+    case 'list': return `/lists/editor?id=${docId}`;
     case 'event':
     case 'reminder': return '/calendar';
     case 'file': return hrefForFile({ id: docId, mimeType: mimeType ?? '' });
@@ -103,6 +106,7 @@ export function docTypeLabel(type: SearchableDocType): string {
     slide: 'Slide',
     diagram: 'Diagram',
     drawing: 'Drawing',
+    list: 'List',
     event: 'Event',
     reminder: 'Reminder',
     file: 'File',

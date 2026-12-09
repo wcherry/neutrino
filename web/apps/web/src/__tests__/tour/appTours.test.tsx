@@ -17,6 +17,7 @@ import {
   DIAGRAMS_TOUR,
   DOCS_TOUR,
   DRAWING_TOUR,
+  LISTS_TOUR,
   DRIVE_TOUR,
   NOTES_TOUR,
   PHOTOS_TOUR,
@@ -123,6 +124,12 @@ const EXPECTED: {
     runsOn: '/drawing/editor',
     notOn: ['/drawing'],
   },
+  {
+    tour: LISTS_TOUR,
+    targets: ['lists-items', 'lists-settings', 'lists-share'],
+    runsOn: '/lists/editor',
+    notOn: ['/lists'],
+  },
 ];
 
 describe('the app tours', () => {
@@ -159,7 +166,7 @@ describe('the app tours', () => {
   it('are named as the menu and the card name them', () => {
     expect(replayLabel(DRAWING_TOUR)).toBe('Take the Drawings tour');
     expect(tourName(DOCS_TOUR)).toBe('Docs tour');
-    expect(EXPECTED.map((e) => e.tour.appName)).toEqual(['Docs', 'Sheets', 'Slides', 'Notes', 'Atlas', 'Photos', 'Calendar', 'Diagrams', 'Drawings']);
+    expect(EXPECTED.map((e) => e.tour.appName)).toEqual(['Docs', 'Sheets', 'Slides', 'Notes', 'Atlas', 'Photos', 'Calendar', 'Diagrams', 'Drawings', 'Lists']);
   });
 
   /**

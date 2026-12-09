@@ -35,6 +35,7 @@ import { OOXML_MIME, type OoxmlApp } from '@neutrino/api-core';
 import {
   DIAGRAM_MIME,
   DRAWING_MIME,
+  LIST_MIME,
   NOTE_MIME,
 } from '@/app/(apps)/drive/routeForFile';
 
@@ -102,6 +103,7 @@ const APP_OWNED_MIMES = new Set([
   NOTE_MIME,
   DIAGRAM_MIME,
   DRAWING_MIME,
+  LIST_MIME,
   // Docs, Sheets and Slides are their OOXML types and nothing else (issue
   // #127) — a `.docx` in Drive is a document, and the name-only pass must not
   // overwrite the full-text entry the docs pass just wrote for the same id.
@@ -172,6 +174,13 @@ const DOCUMENT_SOURCES: DocumentSource[] = [
   { type: 'slide', list: async () => (await slidesApi.listSlides()).slides, extract: extractSlideText, ooxmlApp: 'slides' },
   { type: 'diagram', list: async () => (await diagramsApi.listDiagrams()).diagrams, extract: extractDiagramText },
   { type: 'drawing', list: async () => (await drawingApi.listDrawings()).drawings, extract: extractDrawingText },
+  // Loaded on demand, unlike the others: the indexer is in the app shell's bundle, and the list
+  // model would otherwise ride along on every route. A null title keeps the listed one.
+  {
+    type: 'list',
+    list: async () => (await import('@neutrino/api-lists')).listsApi.listLists(),
+    extract: async (raw) => ({ text: (await import('@neutrino/api-lists')).extractListText(raw), title: null }),
+  },
 ];
 
 /**

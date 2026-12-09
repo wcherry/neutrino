@@ -153,7 +153,7 @@ const LISTINGS: { id: ListingId; label: string }[] = [
   { id: 'notes', label: 'Notes' },
 ];
 
-const VIEW_LABELS: Record<string, string> = { large: 'Large grid', small: 'Small grid', list: 'List' };
+const VIEW_LABELS: Record<string, string> = { large: 'Large grid', small: 'Small grid', collage: 'Collage', list: 'List' };
 const SORT_LABELS: Record<string, string> = { name: 'name', updatedAt: 'last modified', createdAt: 'created', size: 'size' };
 
 function RememberedViews() {

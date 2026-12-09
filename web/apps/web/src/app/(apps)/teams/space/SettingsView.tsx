@@ -295,6 +295,7 @@ const DEFAULT_CHOICES: { key: string; label: string; options: { value: string; l
     options: [
       { value: 'large', label: 'Large grid' },
       { value: 'small', label: 'Small grid' },
+      { value: 'collage', label: 'Collage' },
       { value: 'list', label: 'List' },
     ],
   },

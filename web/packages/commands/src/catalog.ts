@@ -22,7 +22,7 @@
  */
 
 export type CommandApp =
-  | 'global' | 'editors' | 'drive' | 'docs' | 'sheets' | 'slides' | 'notes' | 'atlas' | 'photos'
+  | 'global' | 'editors' | 'drive' | 'docs' | 'sheets' | 'slides' | 'notes' | 'lists' | 'atlas' | 'photos'
   | 'drawing' | 'diagrams';
 
 export const COMMAND_APPS: { id: CommandApp; label: string }[] = [
@@ -33,6 +33,7 @@ export const COMMAND_APPS: { id: CommandApp; label: string }[] = [
   { id: 'sheets', label: 'Sheets' },
   { id: 'slides', label: 'Slides' },
   { id: 'notes', label: 'Notes' },
+  { id: 'lists', label: 'Lists' },
   { id: 'atlas', label: 'Atlas' },
   { id: 'photos', label: 'Photos' },
   { id: 'drawing', label: 'Drawing' },
@@ -64,6 +65,7 @@ export const COMMANDS = [
   { id: 'shell.goto.sheets', title: 'Go to Sheets', app: 'global', defaultKeys: [] },
   { id: 'shell.goto.slides', title: 'Go to Slides', app: 'global', defaultKeys: [] },
   { id: 'shell.goto.notes', title: 'Go to Notes', app: 'global', defaultKeys: [] },
+  { id: 'shell.goto.lists', title: 'Go to Lists', app: 'global', defaultKeys: [] },
   { id: 'shell.goto.atlas', title: 'Go to Atlas', app: 'global', defaultKeys: [] },
   { id: 'shell.goto.diagrams', title: 'Go to Diagrams', app: 'global', defaultKeys: [] },
   { id: 'shell.goto.drawing', title: 'Go to Drawings', app: 'global', defaultKeys: [] },
@@ -166,6 +168,12 @@ export const COMMANDS = [
   { id: 'drawing.toggleGrid', title: 'Show or hide the grid', app: 'drawing', defaultKeys: ["Mod+'"] },
   { id: 'drawing.toggleRulers', title: 'Show or hide rulers', app: 'drawing', defaultKeys: ['Mod+R'] },
   { id: 'drawing.toggleGuides', title: 'Show or hide guides', app: 'drawing', defaultKeys: ['Mod+;'] },
+
+  // ── Lists ─────────────────────────────────────────────────────────────────
+  // Not while typing (the dispatcher's default): in a name or description the keys
+  // undo the letters, which is the field's own undo and the one that is meant.
+  { id: 'lists.undo', title: 'Undo', app: 'lists', defaultKeys: UNDO },
+  { id: 'lists.redo', title: 'Redo', app: 'lists', defaultKeys: REDO },
 
   // ── Diagrams ──────────────────────────────────────────────────────────────
   { id: 'diagrams.undo', title: 'Undo', app: 'diagrams', defaultKeys: UNDO },

@@ -24,6 +24,7 @@ COPY web/packages/api-docs/package.json web/packages/api-docs/package.json
 COPY web/packages/api-drawing/package.json web/packages/api-drawing/package.json
 COPY web/packages/api-drive/package.json web/packages/api-drive/package.json
 COPY web/packages/api-links/package.json web/packages/api-links/package.json
+COPY web/packages/api-lists/package.json web/packages/api-lists/package.json
 COPY web/packages/api-photos/package.json web/packages/api-photos/package.json
 COPY web/packages/api-search/package.json web/packages/api-search/package.json
 COPY web/packages/api-sheets/package.json web/packages/api-sheets/package.json

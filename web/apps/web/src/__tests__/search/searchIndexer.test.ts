@@ -10,6 +10,7 @@ const {
   slidesApi,
   diagramsApi,
   drawingApi,
+  listsApi,
   calendarApi,
   storageApi,
   readDocumentText,
@@ -23,6 +24,7 @@ const {
   slidesApi: { listSlides: vi.fn() },
   diagramsApi: { listDiagrams: vi.fn() },
   drawingApi: { listDrawings: vi.fn() },
+  listsApi: { listLists: vi.fn() },
   calendarApi: { listEvents: vi.fn(), listReminders: vi.fn() },
   storageApi: { listFiles: vi.fn() },
   readDocumentText: vi.fn(),
@@ -64,6 +66,13 @@ vi.mock('@/lib/api', async () => {
     extractDrawingText: drawing.extractDrawingText,
   };
 });
+
+// The indexer imports Lists on demand (it is kept out of the shell bundle), so it is mocked at
+// the package, with the real extractor, as the other apps' extractors are.
+vi.mock('@neutrino/api-lists', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@neutrino/api-lists')>()),
+  listsApi,
+}));
 
 // `@/lib/noteFiles` (real implementation, per the "extractors are real"
 // comment above) imports `storageApi` directly from `@neutrino/api-drive`
@@ -121,6 +130,7 @@ describe('searchIndexer', () => {
     slidesApi.listSlides.mockResolvedValue({ slides: [] });
     diagramsApi.listDiagrams.mockResolvedValue({ diagrams: [] });
     drawingApi.listDrawings.mockResolvedValue({ drawings: [] });
+    listsApi.listLists.mockResolvedValue([]);
     calendarApi.listEvents.mockResolvedValue({ events: [] });
     calendarApi.listReminders.mockResolvedValue({ reminders: [] });
     storageApi.listFiles.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 200, totalPages: 0 });
@@ -208,6 +218,7 @@ describe('searchIndexer', () => {
       slidesApi.listSlides.mockResolvedValue({ slides: [{ id: 'slide-1', title: 'Deck', updatedAt: NOTE_UPDATED }] });
       diagramsApi.listDiagrams.mockResolvedValue({ diagrams: [{ id: 'dia-1', title: 'Flow', updatedAt: NOTE_UPDATED }] });
       drawingApi.listDrawings.mockResolvedValue({ drawings: [{ id: 'draw-1', title: 'Sketch', updatedAt: NOTE_UPDATED }] });
+      listsApi.listLists.mockResolvedValue([{ id: 'list-1', title: 'Errands', updatedAt: NOTE_UPDATED }]);
 
       // Each app's stored body, as `readDocumentText` would hand it back once
       // decrypted — all of them mentioning Modesto somewhere in the content.
@@ -223,6 +234,7 @@ describe('searchIndexer', () => {
           version: 2,
           root: { type: 'stack', name: 'Root', children: [{ type: 'text', name: 'Modesto', text: '' }] },
         }),
+        'list-1': JSON.stringify({ version: 1, items: [{ id: 'i1', name: 'Modesto' }] }),
       };
       readDocumentText.mockImplementation((_userId: string, id: string) => Promise.resolve(bodies[id] ?? ''));
 
@@ -235,6 +247,7 @@ describe('searchIndexer', () => {
         ['slide', 'Modesto'],
         ['diagram', 'Modesto'],
         ['drawing', 'Modesto'],
+        ['list', 'Modesto'],
       ]);
     });
 
