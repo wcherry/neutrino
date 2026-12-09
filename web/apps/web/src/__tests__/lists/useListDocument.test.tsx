@@ -66,8 +66,13 @@ vi.mock('@/hooks/useContentVersionGuard', () => ({ useContentVersionGuard: () =>
 
 /** The relay, as the hook sees it: the options it was built with, and what it was asked to do. */
 const relay = {
-  options: null as null | { since: number; onUpdate: (u: Uint8Array, from: string) => void },
+  options: null as null | {
+    since: number;
+    onUpdate: (u: Uint8Array, from: string) => void;
+    onAwareness: (conn: number, from: string, state: Uint8Array) => void;
+  },
   sent: [] as Uint8Array[],
+  announced: [] as Record<string, unknown>[],
   compacted: [] as number[],
   seq: 0,
 };
@@ -77,7 +82,7 @@ vi.mock('@/lib/relayClient', () => ({
     constructor(options: typeof relay.options) { relay.options = options; }
     get seq() { return relay.seq; }
     send(u: Uint8Array) { relay.sent.push(u); }
-    sendAwareness() {}
+    sendAwareness(state: Uint8Array) { relay.announced.push(JSON.parse(new TextDecoder().decode(state))); }
     compact(n: number) { relay.compacted.push(n); }
     close() {}
   },
@@ -101,7 +106,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   dekNow = DEK;
   guard.handleError.mockImplementation(() => false);
-  Object.assign(relay, { options: null, sent: [], compacted: [], seq: 0 });
+  Object.assign(relay, { options: null, sent: [], announced: [], compacted: [], seq: 0 });
   localStorage.removeItem('access_token');
   getList.mockResolvedValue({ id: LIST_ID, title: 'Groceries', contentVersion: 3 });
   saveEncryptedContent.mockResolvedValue({ id: LIST_ID, title: 'Groceries', contentVersion: 4 });
@@ -207,6 +212,21 @@ describe('useListDocument', () => {
       expect(body.items.map((i) => i.name)).toEqual(['Milk']);
       expect(relayOf(body)?.seq).toBe(1);
       expect(relay.compacted).toEqual([1]);
+    });
+
+    it('answers someone new at once, so they see this window without waiting for a heartbeat', async () => {
+      readBytes.mockResolvedValue(sealed(serializeList(createList())));
+      const { result } = renderHook(() => useListDocument(LIST_ID));
+      await waitFor(() => expect(relay.options).not.toBeNull());
+      const hello = (name: string) => new TextEncoder().encode(JSON.stringify({ name, focus: null }));
+
+      act(() => relay.options!.onAwareness(7, 'u-2', hello('Ana')));
+      expect(result.current.peers.map((p) => p.name)).toEqual(['Ana']);
+      expect(relay.announced).toEqual([expect.objectContaining({ name: 'Me', gone: false })]);
+
+      // Their heartbeat, or their answer to this one, is not answered again.
+      act(() => relay.options!.onAwareness(7, 'u-2', hello('Ana')));
+      expect(relay.announced).toHaveLength(1);
     });
 
     it('shows changes that arrive from others without saving them itself', async () => {

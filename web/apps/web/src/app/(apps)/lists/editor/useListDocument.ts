@@ -309,6 +309,9 @@ export function useListDocument(listId: string | null) {
           const state = JSON.parse(new TextDecoder().decode(bytes));
           if (state.gone) peersRef.current.delete(conn);
           else {
+            // Someone new: answer at once, so they see this window now rather than at its next
+            // heartbeat. Each side answers a connection only the first time it hears from it.
+            if (!peersRef.current.has(conn)) announceRef.current();
             peersRef.current.set(conn, {
               conn,
               userId: from,
