@@ -14,6 +14,11 @@ import {
   type LinkSession,
 } from '@neutrino/api-drive';
 import dynamic from 'next/dynamic';
+import { isLinkFile, MAX_LINK_FILE_BYTES } from '@/lib/linkFileKind';
+import { readAtMost } from '@/lib/readAtMost';
+
+// A shared bookmark's card and parser, loaded only for a bookmark: `/share` has a tight route budget.
+const LinkCard = dynamic(() => import('@/components/LinkCard').then((m) => m.LinkCard), { ssr: false });
 
 // Only a folder link needs the browser (and its crypto), and `/share` is a signed-out page with a
 // tight route budget, so it is loaded when a folder link opens rather than for every visitor.
@@ -179,6 +184,37 @@ export default function ShareTokenClient() {
     },
   });
 
+  // A shared bookmark (`.webloc`, `.url`) shows the address it opens, read from the file itself.
+  // A file link's bytes are plaintext: only folder links carry a key.
+  const bookmarkName = unlocked?.resourceName ?? data?.resourceName ?? '';
+  const isBookmark =
+    data?.resourceType === 'file' &&
+    !(data.passwordRequired && !unlocked) &&
+    isLinkFile({ name: bookmarkName, mimeType: data.mimeType ?? '' });
+  const bookmarkToken = unlocked?.accessToken;
+  const [bookmark, setBookmark] = React.useState<SharedBookmark | null>(null);
+  React.useEffect(() => {
+    if (!isBookmark) return;
+    let cancelled = false;
+    const query = bookmarkToken ? `?token=${encodeURIComponent(bookmarkToken)}` : '';
+    fetch(getShareDownloadUrl(token) + query)
+      .then((r) => (r.ok ? readAtMost(r, MAX_LINK_FILE_BYTES) : Promise.reject(new Error(String(r.status)))))
+      .then(async (bytes): Promise<SharedBookmark> => {
+        // Too big to be a bookmark, whatever it is called: shown as the file it is.
+        if (!bytes) return { kind: 'large' };
+        const { parseLinkFile } = await import('@/lib/linkFile');
+        const url = parseLinkFile(bytes);
+        return url ? { kind: 'link', url } : { kind: 'nolink' };
+      })
+      .then(
+        (result) => !cancelled && setBookmark(result),
+        () => !cancelled && setBookmark({ kind: 'failed' }),
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [isBookmark, token, bookmarkToken]);
+
   if (!token) {
     return (
       <div className={styles.page}>
@@ -279,6 +315,7 @@ export default function ShareTokenClient() {
   const previewUrl = getSharePreviewUrl(token) + sessionQuery;
 
   const openLabel = editorApp ? OPEN_LABEL[editorApp] : 'Open in Drive';
+  const showBookmark = isBookmark && bookmark?.kind !== 'large';
 
   return (
     <div className={styles.page}>
@@ -299,8 +336,20 @@ export default function ShareTokenClient() {
           )}
         </div>
 
+        {showBookmark && bookmark?.kind === 'link' && <LinkCard name={resourceName} url={bookmark.url} />}
+        {showBookmark && bookmark?.kind === 'nolink' && (
+          <Text size="sm" color="muted">This bookmark has no link Neutrino can open.</Text>
+        )}
+        {showBookmark && bookmark?.kind === 'failed' && (
+          <Text size="sm" color="muted">This bookmark could not be read. Try again, or download it.</Text>
+        )}
+
         <div className={styles.actions}>
-          {isPlainFile ? (
+          {showBookmark ? (
+            <Button variant="secondary" onClick={() => window.location.assign(downloadUrl)}>
+              Download
+            </Button>
+          ) : isPlainFile ? (
             <>
               <Button onClick={() => window.location.assign(previewUrl)}>
                 View
@@ -331,6 +380,8 @@ export default function ShareTokenClient() {
     </div>
   );
 }
+
+type SharedBookmark = { kind: 'link'; url: string } | { kind: 'nolink' } | { kind: 'failed' } | { kind: 'large' };
 
 /** The password prompt a protected link shows before revealing anything about what it shares. */
 function PasswordGate({

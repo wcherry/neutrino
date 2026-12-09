@@ -6,7 +6,8 @@
  * The bytes are decrypted here with the link key, exactly as a download is, and shown from a blob
  * URL — nothing is rendered from the server, which holds only ciphertext. Images, video, audio,
  * PDFs, plain text and every file type the app itself opens (documents, spreadsheets,
- * presentations, notes, diagrams, drawings — see `appPreviews.tsx`) preview; anything else, and anything the browser cannot decode (HEIC in
+ * presentations, notes, diagrams, drawings — see `appPreviews.tsx`) preview, and a bookmark
+ * (`.webloc`, `.url`) shows the address it opens; anything else, and anything the browser cannot decode (HEIC in
  * most browsers, some QuickTime movies), says so and offers the download instead.
  *
  * ←/→ step through the folder's files, Esc closes.
@@ -17,18 +18,22 @@ import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
 import { Button, Spinner, Text } from '@neutrino/ui';
 import { useDismiss, useKeyHandler } from '@neutrino/commands';
 import type { FileItem } from '@neutrino/api-drive';
+import { isLinkFile, parseLinkFile } from '@/lib/linkFile';
+import { LinkCard } from '@/components/LinkCard';
 import styles from './page.module.css';
 
-type Kind = 'image' | 'video' | 'audio' | 'pdf' | 'app' | 'text' | 'none';
+type Kind = 'image' | 'video' | 'audio' | 'pdf' | 'app' | 'link' | 'text' | 'none';
 
 /** The app's own types, decided without loading the readers (mirrors `appKindOf`). */
 const APP_EXTS = ['docx', 'dotx', 'xlsx', 'xltx', 'pptx', 'potx', 'md', 'markdown'];
 const APP_MIME = /wordprocessingml|spreadsheetml|presentationml|^text\/markdown$|^application\/x-neutrino-(diagram|drawing)$/;
 
 /** What the browser can be asked to show for a file. Name as a fallback for a blank mime type. */
-export function previewKind(file: Pick<FileItem, 'mimeType' | 'name'>): Kind {
+export function previewKind(file: Pick<FileItem, 'mimeType' | 'name'> & { sizeBytes?: number }): Kind {
   const mime = (file.mimeType || '').toLowerCase();
   const ext = file.name.toLowerCase().split('.').pop() ?? '';
+  // Before text: a `.webloc` is XML and a `.url` is INI, and neither is what to show.
+  if (isLinkFile(file)) return 'link';
   if (mime.startsWith('image/') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif', 'bmp'].includes(ext)) {
     return 'image';
   }
@@ -78,7 +83,7 @@ interface Props {
 
 type State =
   | { phase: 'loading' }
-  | { phase: 'ready'; url: string; text?: string; truncated?: boolean; view?: React.ReactElement }
+  | { phase: 'ready'; url: string; text?: string; truncated?: boolean; view?: React.ReactElement; link?: string }
   | { phase: 'unready' }
   | { phase: 'error'; message: string };
 
@@ -120,6 +125,12 @@ export function LinkFilePreview({ files, index, onIndexChange, onClose, read, on
           const view = await renderAppPreview(appKind, bytes, file.name);
           if (cancelled) return;
           setState({ phase: 'ready', url: '', view });
+          return;
+        }
+        if (kind === 'link') {
+          const link = parseLinkFile(bytes);
+          if (!link) throw new Error('This bookmark has no link Neutrino can open.');
+          setState({ phase: 'ready', url: '', link });
           return;
         }
         if (kind === 'text') {
@@ -195,6 +206,12 @@ export function LinkFilePreview({ files, index, onIndexChange, onClose, read, on
     );
   } else if (kind === 'audio') {
     body = <audio src={state.url} controls autoPlay onError={() => setUndecodable(true)} />;
+  } else if (kind === 'link') {
+    body = (
+      <div className={styles.previewFallback}>
+        {state.link && <LinkCard name={file.name} url={state.link} />}
+      </div>
+    );
   } else if (kind === 'app') {
     body = <div className={styles.previewApp}>{state.view}</div>;
   } else if (kind === 'pdf') {

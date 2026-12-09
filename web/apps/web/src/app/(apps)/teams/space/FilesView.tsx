@@ -72,6 +72,9 @@ import {
   teamSharedFileToGridItem,
 } from '../../drive/gridItems';
 import { routeForFile } from '../../drive/routeForFile';
+import { readTeamFileBytes } from '../../drive/openLinkFile';
+import { isLinkFile, openLinkFileInNewWindow } from '@/lib/linkFile';
+import { LinkCard } from '@/components/LinkCard';
 import { formatBytes } from '../../admin/bytes';
 import { roleCan, teamCan } from '../permissions';
 import menuStyles from '../../drive/FileContextMenu.module.css';
@@ -170,6 +173,8 @@ export function FilesView({ team }: { team: Team }) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   /** A file the caller has no key to, and the note they are writing to ask for one. */
   const [keyAsk, setKeyAsk] = useState<{ fileId: string; name: string } | null>(null);
+  /** A bookmark whose new window the browser blocked: its address, offered as a link to click. */
+  const [blockedLink, setBlockedLink] = useState<{ name: string; url: string } | null>(null);
   const [keyMessage, setKeyMessage] = useState('');
   const [denying, setDenying] = useState<TeamKeyRequest | null>(null);
   const [denyReason, setDenyReason] = useState('');
@@ -368,9 +373,29 @@ export function FilesView({ team }: { team: Team }) {
       setKeyAsk({ fileId: file.id, name: file.name });
       return;
     }
-    // No preview fallback: `PreviewModal` takes a `FileItem`, which a team row is not, and a file
-    // with no editor is reached from the team's Drive listing like any other.
-    if (file) routeForFile(file, router, { onPreviewFallback: () => {} });
+    if (file) openTeamFile({ id: file.id, name: file.name, mimeType: file.mimeType, sizeBytes: file.sizeBytes });
+  }
+
+  /**
+   * A bookmark opens its address in a new window; anything else opens in its editor. No preview
+   * fallback otherwise: `PreviewModal` takes a `FileItem`, which a team row is not, and a file
+   * with no editor is reached from the team's Drive listing like any other.
+   */
+  function openTeamFile(file: { id: string; name: string; mimeType: string; sizeBytes: number }) {
+    if (isLinkFile(file)) {
+      openLinkFileInNewWindow(() => readTeamFileBytes(file.id, currentUser?.id), {
+        onBlocked: (url) => setBlockedLink({ name: file.name, url }),
+        // A read that failed (offline, signed out, no key) is not a bookmark without a link.
+        onUnreadable: (err) =>
+          toastError(
+            err
+              ? `Could not open ${file.name}${err instanceof Error && err.message ? `: ${err.message}` : '.'}`
+              : `${file.name} has no link Neutrino can open.`,
+          ),
+      });
+      return;
+    }
+    routeForFile(file, router, { onPreviewFallback: () => {} });
   }
 
   function openSharedItem(item: GridItem) {
@@ -379,11 +404,7 @@ export function FilesView({ team }: { team: Team }) {
       setKeyAsk({ fileId: file.fileId, name: file.name });
       return;
     }
-    if (file) {
-      routeForFile({ id: file.fileId, name: file.name, mimeType: file.mimeType }, router, {
-        onPreviewFallback: () => {},
-      });
-    }
+    if (file) openTeamFile({ id: file.fileId, name: file.name, mimeType: file.mimeType, sizeBytes: file.sizeBytes });
   }
 
   function openMenu(source: 'library' | 'shared', item: GridItem, e: React.MouseEvent) {
@@ -572,6 +593,11 @@ export function FilesView({ team }: { team: Team }) {
           }}
         />
       )}
+
+      <Modal open={blockedLink !== null} onClose={() => setBlockedLink(null)} title="Open link" size="md">
+        <ModalHeader title="Open link" onClose={() => setBlockedLink(null)} />
+        <ModalBody>{blockedLink && <LinkCard name={blockedLink.name} url={blockedLink.url} />}</ModalBody>
+      </Modal>
 
       <Modal
         open={creatingFolder}

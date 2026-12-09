@@ -13,6 +13,9 @@ import { highlightText } from './previewText';
 import { useDismiss } from '@neutrino/commands';
 import type { ResolvePreviewDeps } from '@/lib/livePhotos/resolvePreviewClip';
 import type { LiveClip } from '@/lib/livePhotos/pairing';
+import { isLinkFile } from '@/lib/linkFile';
+import { LinkCard } from '@/components/LinkCard';
+import { readLinkFileUrl } from './openLinkFile';
 import styles from './PreviewModal.module.css';
 
 // zip.js is ≈ 116 KB parsed and only an archive preview needs it.
@@ -46,7 +49,9 @@ type PreviewState =
   | { kind: 'pdf'; url: string }
   | { kind: 'video'; url: string }
   | { kind: 'text'; content: string; language: string }
-  | { kind: 'zip'; blob: Blob };
+  | { kind: 'zip'; blob: Blob }
+  /** A bookmark (`.webloc`, `.url`): the address it opens. */
+  | { kind: 'link'; url: string };
 
 function isPreviewableText(mimeType: string, name: string): boolean {
   if (mimeType.startsWith('text/')) return true;
@@ -192,7 +197,12 @@ export function PreviewModal({ file, onClose, siblings }: PreviewModalProps) {
 
     async function load() {
       try {
-        if (isPreviewableImage(file.mimeType, file.name)) {
+        // Ahead of text: a bookmark is XML or INI, and that is not what to show.
+        if (isLinkFile(file)) {
+          const url = await readLinkFileUrl(file, currentUser?.id);
+          if (!cancelled)
+            setState(url ? { kind: 'link', url } : { kind: 'error', message: 'This bookmark has no link Neutrino can open.' });
+        } else if (isPreviewableImage(file.mimeType, file.name)) {
           const image = await fetchImage();
           if (!image) {
             if (!cancelled)
@@ -399,8 +409,15 @@ export function PreviewModal({ file, onClose, siblings }: PreviewModalProps) {
           )}
 
           {state.kind === 'zip' && <ZipViewer source={state.blob} fileName={file.name} />}
+
+          {state.kind === 'link' && (
+            <div className={styles.centered}>
+              <LinkCard name={file.name} url={state.url} />
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
 }
+

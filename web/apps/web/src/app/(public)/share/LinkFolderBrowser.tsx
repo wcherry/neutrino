@@ -42,6 +42,7 @@ import {
   type LinkSession,
 } from '@neutrino/api-drive';
 import { LinkFilePreview } from './LinkFilePreview';
+import { isLinkFile, openLinkFileInNewWindow } from '@/lib/linkFile';
 import { useDismiss } from '@neutrino/commands';
 import styles from './page.module.css';
 
@@ -146,6 +147,8 @@ function formatSize(bytes: number): string {
 export function LinkFolderBrowser({ token, initial, renew }: Props) {
   const queryClient = useQueryClient();
   const sessionRef = React.useRef(initial);
+  /** The files a preview steps through, as of the latest render: read by callbacks that finish later. */
+  const previewFilesRef = React.useRef<FileItem[]>([]);
   const [crumbs, setCrumbs] = React.useState<Crumb[]>([
     { id: initial.session.resourceId, name: initial.session.resourceName },
   ]);
@@ -365,6 +368,7 @@ export function LinkFolderBrowser({ token, initial, renew }: Props) {
   const shown = needle ? entries.filter((e) => e.name.toLowerCase().includes(needle)) : entries;
   const listClass = view === 'list' ? styles.rows : view === 'large' ? styles.tiles : styles.tilesSmall;
   const previewFiles = shown.filter((e) => e.file).map((e) => e.file as FileItem);
+  previewFilesRef.current = previewFiles;
   const chosen = entries.filter((e) => selected.has(e.key));
 
   /**
@@ -395,7 +399,17 @@ export function LinkFolderBrowser({ token, initial, renew }: Props) {
       setSelected(new Set());
       setConfirmBulkDelete(false);
     }
-    if (entry.file) {
+    if (entry.file && isLinkFile(entry.file)) {
+      // A bookmark opens its address. The preview, which shows the link to click or what went
+      // wrong, is where it lands when the browser blocks the window or the file can't be read.
+      const file = entry.file;
+      // Looked up when the read finishes, in the listing shown then: the person may have moved on.
+      const preview = () => {
+        const index = previewFilesRef.current.findIndex((f) => f.id === file.id);
+        if (index >= 0) setPreviewIndex(index);
+      };
+      openLinkFileInNewWindow(() => read(file), { onBlocked: preview, onUnreadable: preview });
+    } else if (entry.file) {
       setPreviewIndex(previewFiles.findIndex((f) => f.id === entry.key));
     } else {
       entry.onOpen();
