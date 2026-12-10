@@ -59,6 +59,7 @@ vi.mock('@neutrino/ui', () => ({
 }));
 
 import { AccessTokensSection } from '@/app/(apps)/settings/AccessTokensSection';
+import { parseAgentConnection } from '@/app/(apps)/settings/agentConnection';
 
 const token = {
   id: 't1',
@@ -148,6 +149,38 @@ describe('AccessTokensSection', () => {
     click.mockRestore();
     fireEvent.click(within(created).getByText('Done'));
     expect(screen.queryByTestId('access-token-created')).toBeNull();
+  });
+
+  it('offers one connection string with the token, the API, the key and the folders', async () => {
+    auth.createAccessToken.mockResolvedValue({ accessToken: token, token: 'ntp_secret_value' });
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    renderSection();
+
+    fireEvent.click(await screen.findByText('New token'));
+    fireEvent.change(screen.getByPlaceholderText(/What will use it/), { target: { value: 'Inbox agent' } });
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Drive access' })).getByText('Read'));
+    fireEvent.click(await screen.findByLabelText('Reports'));
+    fireEvent.click(screen.getByText('Make token'));
+
+    const created = await screen.findByTestId('access-token-created');
+    const shown = within(created).getByText(/^ntpc1_/).textContent ?? '';
+    expect(parseAgentConnection(shown)).toEqual({
+      v: 1,
+      api: `${window.location.origin}/api/v1`,
+      token: 'ntp_secret_value',
+      keySubject: 'pat:t1',
+      publicKey: 'A'.repeat(43),
+      secretKey: 'S'.repeat(43),
+      folders: [{ id: 'reports', permissions: ['drive:read'] }],
+    });
+
+    // Copying it hands the key over too, so leaving doesn't ask about the key file.
+    fireEvent.click(within(created).getByLabelText('Copy connection string'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(shown));
+    fireEvent.click(within(created).getByText('Done'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('access-token-created')).toBeNull());
   });
 
   it('refuses a Drive token with no folder picked, before asking the server', async () => {

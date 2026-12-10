@@ -307,3 +307,29 @@ Delete this section once recurrence exceptions are proven stable; the Team Space
 
 ## Cleanup
 Delete this section once templates are proven stable; the Team Spaces section above has its own condition.
+
+---
+
+# Manual Verification: Access token connection string
+
+## Prerequisites
+- Stack running locally via docker-compose-dev.yml, signed in, account key unlocked, a Drive folder.
+
+## Steps
+
+### Happy Path
+1. Settings → Security → Access tokens → New token. Name it, Drive "Read & write" on a folder,
+   "Make a key in this browser", Make token.
+2. The panel shows "Connection string" starting `ntpc1_` under the token.
+3. Copy it, then Done: the panel closes without asking about the agent key.
+4. Decode it (`echo '<string after ntpc1_>' | tr '_-' '/+' | base64 -d`): JSON with `api`,
+   `token` (same as shown), `secretKey`, and `folders` naming the folder with `drive:read` and
+   `drive:write`.
+
+### Edge Cases
+1. Calendar-only token: the string has no key fields and `folders` is empty.
+2. Pasted agent public key: the string has no key fields; the folder is listed.
+3. Not copied, key not downloaded: Done still asks before leaving.
+
+## Cleanup
+Delete VERIFY.md once the feature is proven stable.

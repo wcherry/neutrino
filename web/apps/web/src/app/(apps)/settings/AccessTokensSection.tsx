@@ -9,6 +9,7 @@ import { sealAgentKeys, type SealLinkKeysResult } from '@neutrino/api-drive';
 import { agentKeyFileJson, type AgentKeyPair } from '@neutrino/e2e-crypto';
 import { AccessTokenForm, type AccessTokenDraft } from './AccessTokenForm';
 import { describeScopes } from './accessTokenScopes';
+import { agentConnectionString } from './agentConnection';
 import { Detail } from './CalendarAppsSection';
 import styles from './page.module.css';
 import tokenStyles from './AccessTokensSection.module.css';
@@ -113,6 +114,19 @@ export function AccessTokensSection({ keyUnlocked }: { keyUnlocked: boolean }) {
             <Detail label="API" value={`${origin}/api/v1`} />
           </dl>
           <pre className={tokenStyles.code}>{`Authorization: Bearer ${created.made.token.slice(0, 12)}…`}</pre>
+          <dl className={tokenStyles.picker}>
+            <Detail
+              label="Connection string"
+              value={agentConnectionString(created.made, `${origin}/api/v1`, created.key)}
+              mono
+              onCopy={() => created.key && setKeySaved(true)}
+            />
+          </dl>
+          <p className={styles.hint}>
+            For agents that take one line: the token, the API address
+            {created.key ? ', the agent key' : ''} and the folders it can use, together. Treat it like
+            the token{created.key ? ' and the key: it holds both' : ''}.
+          </p>
           {usesDav(created.made.accessToken) && (
             <p className={styles.hint}>
               CalDAV apps can use it too: sign in to {origin}/dav with your email and the token as

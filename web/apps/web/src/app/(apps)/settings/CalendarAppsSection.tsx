@@ -163,7 +163,18 @@ export function CalendarAppsSection() {
 }
 
 /** A labelled value with a copy button. Also used by Settings → Access tokens. */
-export function Detail({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+export function Detail({
+  label,
+  value,
+  mono = false,
+  onCopy,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  /** Called after the value is copied. */
+  onCopy?: () => void;
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <div className={appStyles.detail}>
@@ -178,6 +189,7 @@ export function Detail({ label, value, mono = false }: { label: string; value: s
           onClick={() => {
             void navigator.clipboard?.writeText(value).then(() => {
               setCopied(true);
+              onCopy?.();
               window.setTimeout(() => setCopied(false), 1500);
             });
           }}

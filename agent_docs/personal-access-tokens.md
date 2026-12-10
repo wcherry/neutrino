@@ -289,6 +289,24 @@ key. The token is shown once, with the API base and, for calendar or tasks scope
 sign-in. A generated key is downloaded from the same panel. Leaving without downloading it asks
 first.
 
+### The connection string
+
+Beside the token, the created panel shows a **connection string**: one line an agent can take
+instead of the token, the API address and the key file separately (`agentConnection.ts`).
+
+```
+ntpc1_<base64url, no padding, of UTF-8 JSON>
+{ "v": 1, "api": "<origin>/api/v1", "token": "ntp_…",
+  "keySubject": "pat:…", "publicKey": "…", "secretKey": "…",     // only when this browser made the key
+  "folders": [{ "id": "…", "permissions": ["drive:write"] }] }    // every folder a Drive scope names
+```
+
+It holds the token and, when present, the agent's secret key, so it is shown once like the token
+and never stored. Copying it counts as taking the key: leaving the panel doesn't then ask about the
+key file. Agents ignore fields they don't know; a new field doesn't change `v`. Nothing on the
+server reads it, and it is not a key-file format the other clients open (coupling rule 5 is
+untouched): it bundles the token with the same base64url keys the key file holds.
+
 ## 8. OpenAPI
 
 A `pat_auth` HTTP bearer scheme (`ntp_…`) beside `bearer_auth`. Every path in `PAT_ROUTES` lists
