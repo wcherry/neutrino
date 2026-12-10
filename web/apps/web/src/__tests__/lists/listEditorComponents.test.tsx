@@ -13,6 +13,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import React, { useState } from 'react';
+import userEvent from '@testing-library/user-event';
 
 vi.mock('../../app/(apps)/lists/editor/ListEditor.module.css', () => ({
   default: new Proxy({}, { get: (_t, key) => String(key) }),
@@ -32,6 +33,8 @@ import {
 import { ListItems } from '../../app/(apps)/lists/editor/ListItems';
 import { ListBoard } from '../../app/(apps)/lists/editor/ListBoard';
 import { PersonField } from '../../app/(apps)/lists/editor/PersonField';
+import { ListProperties } from '../../app/(apps)/lists/editor/ListProperties';
+import { ItemDetail } from '../../app/(apps)/lists/editor/ItemDetail';
 
 const PEOPLE = [
   { userId: 'u-alice', name: 'Alice', email: 'alice@example.com' },
@@ -224,5 +227,61 @@ describe('PersonField', () => {
     expect(input.value).toBe('Bob');
     fireEvent.click(screen.getByRole('button', { name: 'Clear owner' }));
     expect(onChange).toHaveBeenCalledWith(undefined);
+  });
+});
+
+describe('ListProperties', () => {
+  function PropsHarness({ onValue }: { onValue: (v: unknown) => void }) {
+    const [fm, setFm] = useState<Record<string, string | number | boolean | string[]>>({ price: '' });
+    return <ListProperties frontMatter={fm} onChange={(next) => { setFm(next); onValue(next.price); }} />;
+  }
+
+  it('keeps what is typed, and reads it as a number or yes/no only on leaving the field', async () => {
+    const user = userEvent.setup();
+    const onValue = vi.fn();
+    render(<PropsHarness onValue={onValue} />);
+    const input = screen.getByLabelText('price') as HTMLInputElement;
+    const enter = async (text: string) => {
+      await user.clear(input);
+      await user.type(input, text);
+      expect(input.value).toBe(text);
+      await user.tab();
+    };
+
+    // One key at a time: "1.0" used to become 1, so "1.05" came out as "15".
+    await enter('1.05');
+    expect(onValue).toHaveBeenLastCalledWith(1.05);
+    await enter('123 Main');
+    expect(onValue).toHaveBeenLastCalledWith('123 Main');
+    await enter('true story');
+    expect(onValue).toHaveBeenLastCalledWith('true story');
+  });
+});
+
+describe('ItemDetail', () => {
+  it('keeps the day the person sees when the time is turned off', () => {
+    const tz = process.env.TZ;
+    process.env.TZ = 'Australia/Sydney';
+    try {
+      // 9am on 5 March in Sydney, which is still 4 March in UTC.
+      const item = createItem({ name: 'Call', due: '2026-03-04T22:00:00.000Z' });
+      const onChange = vi.fn();
+      render(
+        <ItemDetail
+          doc={insertItem(createList(), item)}
+          item={item}
+          people={PEOPLE}
+          onChange={onChange}
+          onToggleComplete={vi.fn()}
+          onMoveToColumn={vi.fn()}
+          onDelete={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByLabelText('Time'));
+      expect(onChange).toHaveBeenCalledWith({ due: '2026-03-05' });
+    } finally {
+      process.env.TZ = tz;
+    }
   });
 });

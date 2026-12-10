@@ -126,8 +126,10 @@ the state. On load the plain fields win: the correction is worked out against th
 alone and sent on as an edit, so it never undoes anyone's unsaved work.
 
 A version conflict on save is merged, not reported: both copies are CRDT states. The client
-reads the newer body, merges it in, and saves the union. Only the user's own edits mark the list
-dirty, so an open list does not save on every keystroke someone else makes.
+reads the newer body, merges it in, and saves the union. A list never sends a forced save: the
+version guard's conflict is dropped before the merge, so if the merge fails the next save conflicts
+again and merges again. Only the user's own edits mark the list dirty, so an open list does not
+save on every keystroke someone else makes.
 
 ### The relay (`src/relay/`, migration `00164`)
 
@@ -154,7 +156,9 @@ leave a hole that should have been a `gap`.
 
 - **Access** is Drive's: owners and editors write, and anyone else who can open the file follows
   read-only. A socket re-reads access every minute, and before a write if its last check is more
-  than 5 s old. Losing access closes the socket with code 1008. Only `application/x-neutrino-list`
+  than 5 s old. Losing access closes the socket with code 1008, which the client takes as final.
+  A check that fails (a database error) is not a refusal: it answers 503 at connect, and closes an
+  open socket with 1011, and the client reconnects. Only `application/x-neutrino-list`
   files are relayed. Another kind joins through `RELAYED_MIME_TYPES` in `src/relay/state.rs`.
 - **Limits**: 1 MiB per update and 16 KiB per presence message. Writes are refused (`LOG_FULL`)
   at 5,000 updates that have not been compacted, until a client compacts.

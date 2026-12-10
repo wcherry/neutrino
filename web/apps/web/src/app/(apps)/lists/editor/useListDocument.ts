@@ -260,18 +260,20 @@ export function useListDocument(listId: string | null) {
   /**
    * Read the latest saved body and merge it in: after a version conflict, and when the relay no
    * longer reaches back as far as this replica. Returns the relay number the body is current to.
+   *
+   * Throws when the body can't be read: the relay would otherwise take the old number as current
+   * and never deliver the changes the body holds, and a conflict would be treated as merged.
    */
   const mergeLatest = useCallback(async (): Promise<number> => {
-    if (!listId) return snapshotSeqRef.current;
+    if (!listId) throw new Error('no-list');
     const dek = await awaitDek();
-    if (!dek) return snapshotSeqRef.current;
+    if (!dek) throw new Error('no-dek');
     // The version first, then the body: if a save lands between the two, the body is the newer
     // one and the next save's version check fails and merges again, rather than the reverse.
     const meta = await listsApi.getList(listId);
     const { raw } = await readStoredList(listId, dek);
-    if (raw && parseList(raw)) {
-      snapshotSeqRef.current = Math.max(snapshotSeqRef.current, loadSnapshot(ydoc, raw));
-    }
+    if (!raw || !parseList(raw)) throw new Error('unreadable');
+    snapshotSeqRef.current = Math.max(snapshotSeqRef.current, loadSnapshot(ydoc, raw));
     versionGuard.observe(meta.contentVersion);
     return snapshotSeqRef.current;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -409,11 +411,14 @@ export function useListDocument(listId: string | null) {
           return;
         }
         if (guard.handleError(err)) {
+          // A list never overwrites: it merges. The guard's conflict would make the next save a
+          // forced one, so it is dropped here, before the merge, and a save that follows a failed
+          // merge is checked against the old version, conflicts again and merges again.
+          guard.dismiss();
           // Someone else saved first. Merge their body in and save the union on the next pass;
           // nothing is lost either way, so the user is not asked.
           try {
             await mergeLatest();
-            guard.dismiss();
             saveStateRef.current.set('unsaved');
             setTimeout(() => { void saveNowRef.current(); }, SAVE_RETRY_DELAY);
             return;

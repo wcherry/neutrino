@@ -58,7 +58,13 @@ export function ListProperties({ frontMatter, onChange }: ListPropertiesProps) {
               className={styles.propertyInput}
               aria-label={key}
               value={String(value)}
-              onChange={(e) => set(key, readScalar(e.target.value))}
+              // Stored as typed, and read as a number or yes/no only once the field is left:
+              // converting each keystroke turned "1." into 1, so "1.05" could not be typed.
+              onChange={(e) => set(key, e.target.value)}
+              onBlur={(e) => {
+                const typed = readScalar(e.target.value);
+                if (typed !== value) set(key, typed);
+              }}
             />
           )}
           <button type="button" className={styles.iconBtn} aria-label={`Remove ${key}`} onClick={() => set(key, undefined)}>

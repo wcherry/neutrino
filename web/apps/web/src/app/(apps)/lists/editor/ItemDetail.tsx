@@ -5,6 +5,7 @@ import { Trash2, X } from 'lucide-react';
 import { Button, Checkbox, Select, Textarea } from '@neutrino/ui';
 import { formatDateTime } from '@neutrino/utils';
 import { dueDay, isCompleted, type ListDocument, type ListItem, type ListPerson } from '@neutrino/api-lists';
+import { localDueDay } from './dates';
 import { PersonField } from './PersonField';
 import { resolvePerson, type ListPersonOption } from './useListPeople';
 import styles from './ListEditor.module.css';
@@ -79,7 +80,8 @@ export function ItemDetail({ doc, item, people, readOnly = false, onChange, onTo
                 label="Time"
                 checked={hasTime}
                 onChange={(e) => {
-                  const day = dueDay(item.due!);
+                  // The day the person sees, not the UTC one: 9pm on the 4th in New York is the 5th in UTC.
+                  const day = localDueDay(item.due!);
                   onChange({ due: e.target.checked ? new Date(`${day}T09:00`).toISOString() : day });
                 }}
               />
