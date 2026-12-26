@@ -1,9 +1,12 @@
 use super::dto::{AuthorizeQuery, RevokeRequest, TokenRequest, TokenResponse};
 use super::service::OauthService;
 use crate::shared::{ApiError, AuthenticatedUser};
-use actix_web::{HttpResponse, get, post, web};
+use actix_web::{HttpRequest, HttpResponse, get, post, web};
 use std::sync::Arc;
 use utoipa::OpenApi;
+
+/// Longer names are ignored rather than refused: the name is a label, not part of the grant.
+const MAX_DEVICE_NAME_LEN: usize = 200;
 
 pub struct OauthApiState {
     pub oauth_service: Arc<OauthService>,
@@ -63,7 +66,8 @@ pub async fn authorize(
 /// Token endpoint of the OAuth 2.0 flow.
 ///
 /// Form-encoded, per the spec. Exchanges an authorization code plus its PKCE verifier — or a
-/// refresh token — for an access token.
+/// refresh token — for an access token. With an authorization code, an `X-Device-Name` header names
+/// the new session in the account's device list; a refresh keeps the name it had.
 #[utoipa::path(
     post,
     path = "/api/v1/oauth/token",
@@ -80,11 +84,18 @@ pub async fn authorize(
 #[post("/token")]
 pub async fn token(
     state: web::Data<OauthApiState>,
+    http: HttpRequest,
     form: web::Form<TokenRequest>,
 ) -> Result<web::Json<TokenResponse>, ApiError> {
     let req = form.into_inner();
+    let device_name = http
+        .headers()
+        .get("X-Device-Name")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && name.len() <= MAX_DEVICE_NAME_LEN);
     let response = match req.grant_type.as_str() {
-        "authorization_code" => state.oauth_service.exchange_code(&req)?,
+        "authorization_code" => state.oauth_service.exchange_code(&req, device_name)?,
         "refresh_token" => {
             let rt = req
                 .refresh_token

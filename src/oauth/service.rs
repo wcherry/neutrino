@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// The name a session gets when the client does not send `X-Device-Name`.
+const DEFAULT_DEVICE_NAME: &str = "OAuth Desktop";
+
 pub struct OauthService {
     repo: Arc<OauthRepository>,
     auth_repo: Arc<AuthRepository>,
@@ -111,7 +114,14 @@ impl OauthService {
     }
 
     /// Exchange an authorization code and PKCE verifier for access + refresh tokens.
-    pub fn exchange_code(&self, req: &TokenRequest) -> Result<TokenResponse, ApiError> {
+    ///
+    /// `device_name` is how the session appears in the account's device list. A client that sends
+    /// none is listed as [`DEFAULT_DEVICE_NAME`].
+    pub fn exchange_code(
+        &self,
+        req: &TokenRequest,
+        device_name: Option<&str>,
+    ) -> Result<TokenResponse, ApiError> {
         let code = req
             .code
             .as_deref()
@@ -168,7 +178,7 @@ impl OauthService {
             user_id: &user.id,
             token_hash: &token_hash,
             expires_at,
-            device_name: Some("OAuth Desktop"),
+            device_name: Some(device_name.unwrap_or(DEFAULT_DEVICE_NAME)),
             user_agent: None,
             ip_address: None,
         })?;
@@ -233,3 +243,7 @@ impl OauthService {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod tests;
