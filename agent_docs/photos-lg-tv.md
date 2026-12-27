@@ -27,7 +27,7 @@ Node.js background service. The Android TV app cannot run there.
 | # | Decision | Why |
 |---|---|---|
 | L1 | A **packaged** web app, not a page loaded from the server. | The code that handles the key is fixed at install, and it can include a background service. LG staff say a packaged app's local storage is deleted on update as well as removal [storage]; in Developer Mode everything survived an update (§7.1). |
-| L2 | A new app in the web monorepo, `neutrino/web/apps/photos-lg`: React, built with Vite. | Reuses `e2e-crypto`, `api-photos` and `api-drive` instead of adding a fifth crypto implementation. Not Next.js, because the app is served from files and has no server. |
+| L2 | A new app in the web monorepo, `neutrino/web/apps/photos-lg`: React, bundled with esbuild. | Reuses `e2e-crypto` instead of adding a fifth crypto implementation. Not Next.js or Vite, because the app is loaded from files, where module scripts and code splitting are blocked. Not `api-core`: it keeps tokens in plain `localStorage` and sends an ended session to the web sign-in page, so the app has a small session class of its own. |
 | L3 | Its own OAuth client, `neutrino-photos-lg`, and storage prefix, `nphotolg`. | Each app has its own; it is also how the device list tells the TVs apart. |
 | L4 | Support **webOS 22 and later** (Chromium 87+). The owner's TV is newer than that. | webOS 6 is Chromium 79 and webOS 5 is 68 [engine]; each step back costs compatibility work. |
 | L5 | Same screens and behaviour as the Android TV app. | One design to maintain. Month grouping, On This Day, shuffle order and Live Photo parsing are ported from Kotlin with their test cases. |
@@ -74,8 +74,14 @@ Screens are those of the Android TV app: Home, All photos, viewer, slideshow, se
 
 - **Remote:** arrow keys, OK and Back, plus the Magic Remote's pointer and wheel, which LG requires
   apps to support. Back on Home must go to the TV's own home screen on webOS 23 to 25 [checklist].
-- **Large library:** the owner's has over 26,000 items. Decrypting and grouping run in a web worker, the
-  grid draws only what is visible, and the list is saved in IndexedDB for the next start.
+- **Large library:** the owner's has over 26,000 items. The grid works out its layout and draws only what is
+  near the screen. The listing is saved in IndexedDB, so the next start draws at once, and offline too.
+  Everything runs on the page's own thread except HEIC conversion; move work to a worker only if the TV
+  turns out to need it.
+- **What is kept on the TV:** the listing, covers (150 MB) and photos (300 MB). Photos are kept as the server
+  sent them, still encrypted, and are opened in memory each time; a converted HEIC is encrypted again
+  under its file's own key. Covers and the listing are not encrypted, as on the server. All of it is erased when the TV
+  is removed or its session ends.
 
 ### 4.1 Photos
 
@@ -148,7 +154,7 @@ From webOS 27, apps must also list the system services they call (`requiredACG`)
    - which storage survives an app update
    - does `keymanager3` work for a Developer Mode app?
 2. **Pairing**, ending with one decrypted photo on screen.
-3. **Home, grid and viewer.**
+3. **Home, grid and viewer.** Built; to be measured on the C4. Videos show their cover until step 5.
 4. **Slideshow**, within the limits step 1 finds.
 5. **Video and Live Photos.**
 

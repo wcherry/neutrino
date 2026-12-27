@@ -1,6 +1,6 @@
 {
   "name": "@neutrino/photos-lg",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
     "build": "node build.mjs",
@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@neutrino/e2e-crypto": "workspace:*",
+    "heic-to": "^1.5.2",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "react-qr-code": "^2.2.0"

@@ -19,6 +19,8 @@ const alias = { 'libsodium-wrappers': fromCrypto.resolve('libsodium-wrappers') }
 rmSync(at('dist'), { recursive: true, force: true });
 mkdirSync(at('dist/service'), { recursive: true });
 cpSync(at('public'), at('dist/app'), { recursive: true });
+// Read by the page only when there is a HEIC to convert. Kept as its own file, unmodified: it is LGPL.
+cpSync(at('node_modules/heic-to/dist/iife/heic-to.js'), at('dist/app/heic.js'), { dereference: true });
 
 await build({
   entryPoints: { app: at('src/main.tsx') }, outdir: at('dist/app'), bundle: true, minify: true, format: 'iife', jsx: 'automatic',
