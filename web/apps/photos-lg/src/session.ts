@@ -8,7 +8,7 @@ export const CLIENT_ID = 'neutrino-photos-lg';
 const REDIRECT = 'neutrino://oauth/callback';
 /** Refresh a token this close to its end before using it. */
 const SKEW_MILLIS = 60_000;
-const REQUEST_MILLIS = 30_000;
+const REQUEST_MILLIS = 15_000;
 
 export class HttpError extends Error {
   constructor(readonly status: number) { super(`The server answered ${status}.`); this.name = 'HttpError'; }
@@ -31,10 +31,40 @@ function claims(token: string): { sub?: string; email?: string } {
   } catch { return {}; }
 }
 
-/** The time limit covers the headers only: a large original may take longer than any fixed limit to arrive. */
-async function send(url: string, init: RequestInit = {}): Promise<Response> {
-  const stop = new AbortController(), late = setTimeout(() => stop.abort(), REQUEST_MILLIS);
-  try { return await fetch(url, { ...init, signal: stop.signal, cache: 'no-store' }); } finally { clearTimeout(late); }
+/** A whole answer: nothing is handed over until its last byte is here. */
+class Reply {
+  constructor(readonly status: number, readonly bytes: Uint8Array) {}
+  get ok(): boolean { return this.status >= 200 && this.status < 300; }
+  json(): unknown { return JSON.parse(new TextDecoder().decode(this.bytes)); }
+}
+
+export class Stalled extends Error {}
+
+/** Gives up when nothing has arrived for a while, before the answer or part-way through it: a slow file is fine, a silent one is not. */
+async function send(url: string, init: RequestInit = {}): Promise<Reply> {
+  const stop = new AbortController();
+  let late: ReturnType<typeof setTimeout> | undefined, giveUp!: (e: Error) => void;
+  const silence = new Promise<never>((_, reject) => { giveUp = reject; });
+  const heard = () => {
+    clearTimeout(late);
+    late = setTimeout(() => { giveUp(new Stalled('The server stopped answering.')); stop.abort(); }, REQUEST_MILLIS);
+  };
+  const receive = async () => {
+    const response = await fetch(url, { ...init, signal: stop.signal, cache: 'no-store' });
+    const parts: Uint8Array[] = [], reader = response.body?.getReader();
+    for (;;) {
+      heard();
+      const next = await reader?.read();
+      if (!next || next.done) break;
+      parts.push(next.value);
+    }
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const part of parts) { bytes.set(part, at); at += part.length; }
+    return new Reply(response.status, bytes);
+  };
+  heard();
+  try { return await Promise.race([receive(), silence]); } finally { clearTimeout(late); }
 }
 
 async function requestTokens(serverUrl: string, fields: Record<string, string>, deviceName?: string): Promise<Tokens> {
@@ -42,7 +72,7 @@ async function requestTokens(serverUrl: string, fields: Record<string, string>, 
     method: 'POST', body: new URLSearchParams({ ...fields, client_id: CLIENT_ID }), headers: deviceName ? { 'X-Device-Name': deviceName } : {},
   });
   if (!response.ok) throw new HttpError(response.status);
-  const t = await response.json() as { access_token: string; refresh_token: string; expires_in: number };
+  const t = response.json() as { access_token: string; refresh_token: string; expires_in: number };
   return { access: t.access_token, refresh: t.refresh_token, expiresAt: Date.now() + t.expires_in * 1000 };
 }
 
@@ -117,10 +147,12 @@ export class Session {
   // ── Requests ──────────────────────────────────────────────────────────────
 
   /** With a bearer token; refreshed first if it is about to end, and once more on a 401. */
-  async fetch(path: string, init: RequestInit = {}): Promise<Response> {
+  async fetch(path: string, init: RequestInit = {}): Promise<Reply> {
     if (this.tokens.expiresAt - Date.now() < SKEW_MILLIS) await this.refresh();
     const used = this.tokens.access;
-    const once = () => send(`${this.serverUrl}/api/v1${path}`, { ...init, headers: { ...init.headers, Authorization: `Bearer ${this.tokens.access}` } });
+    const request = () => send(`${this.serverUrl}/api/v1${path}`, { ...init, headers: { ...init.headers, Authorization: `Bearer ${this.tokens.access}` } });
+    // A stalled connection says nothing about the next one, and reading again is harmless.
+    const once = () => request().catch((e) => { if (e instanceof Stalled && !init.method) return request(); throw e; });
     let response = await once();
     if (response.status === 401) {
       if (this.tokens.access === used) await this.refresh(true);
@@ -130,7 +162,7 @@ export class Session {
     return response;
   }
 
-  async json<T>(path: string): Promise<T> { return await (await this.fetch(path)).json() as T; }
+  async json<T>(path: string): Promise<T> { return (await this.fetch(path)).json() as T; }
 
   private refresh(force = false): Promise<void> {
     return this.refreshing ??= (async () => {
@@ -157,7 +189,7 @@ export class Session {
   async file(id: string): Promise<Uint8Array> {
     const ref = await this.json<{ encryptedFileKey: string; keyVersion?: number }>(`/drive/files/${id}/key`)
       .catch((e) => { if (e instanceof HttpError && e.status === 404) return null; throw e; });
-    const body = new Uint8Array(await (await this.fetch(`/drive/files/${id}`)).arrayBuffer());
+    const body = (await this.fetch(`/drive/files/${id}`)).bytes;
     if (!ref) return body;
     const dek = this.openFileKey(ref.encryptedFileKey, ref.keyVersion ?? 1);
     try { return decryptFile(body, dek); } finally { dek.fill(0); }

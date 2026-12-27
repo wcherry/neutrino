@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildKeyFile, createKeyring, encryptFileKey, encryptFileNeb1, generateFileKey, initSodium, rotateKeyring, serializeKeyring, type Keyring } from '@neutrino/e2e-crypto';
 import sodium from 'libsodium-wrappers';
-import { Session, SessionEnded, headerSafe, type Saved } from '../session';
+import { Session, SessionEnded, Stalled, headerSafe, type Saved } from '../session';
 import { CODE_MILLIS, Setup, type SetupState } from '../setup';
 import { Vault } from '../vault';
 import { FakeServer, FakeTv, b64u } from './fakes';
@@ -168,6 +168,23 @@ describe('a TV that is set up', () => {
     await expect(session.json('/drive/key-file')).rejects.toThrow();
     expect(localStorage.getItem(STORED)).not.toBeNull();
     expect(tv.hardwareKey).not.toBeNull();
+  });
+
+  it('asks again for a download that stops half-way, and gives up if it stops twice', async () => {
+    const session = await paired(), dek = generateFileKey(), body = new Uint8Array([1, 2, 3]);
+    server.files.set('f', { sealed: encryptFileKey(dek, ring.entries[0].publicKey), version: 1, body: encryptFileNeb1(body, dek) });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const settle = async (p: Promise<unknown>) => {
+      let done = false;
+      p.catch(() => {}).finally(() => { done = true; });
+      for (let i = 0; i < 100 && !done; i++) { await new Promise((r) => setImmediate(r)); vi.advanceTimersByTime(1000); }
+      return p;
+    };
+    server.stalls = 1;
+    expect(await settle(session.file('f'))).toEqual(body);
+    server.stalls = 2;
+    await expect(settle(session.file('f'))).rejects.toBeInstanceOf(Stalled);
+    expect(localStorage.getItem(STORED)).not.toBeNull();
   });
 
   it('is removed even with no connection', async () => {

@@ -65,6 +65,8 @@ export class FakeServer {
   files = new Map<string, { sealed: string; version: number; body: Uint8Array }>();
   expiresIn = 900;
   offline = false;
+  /** How many file downloads stop half-way, without an error. */
+  stalls = 0;
   rejectRefresh: number | null = null;
   revoked: string[] = [];
   refreshes = 0;
@@ -93,6 +95,10 @@ export class FakeServer {
       if (path === '/drive/key-file') return this.keyFile ? json({ keys: this.keyFile }) : json({}, 404);
       const file = this.files.get(path.split('/')[3]);
       if (!file) return json({}, 404);
+      if (!path.endsWith('/key') && this.stalls > 0) {
+        this.stalls--;
+        return new Response(new ReadableStream({ start: (c) => c.enqueue(file.body.slice(0, 2)) }));
+      }
       return path.endsWith('/key') ? json({ encryptedFileKey: file.sealed, keyVersion: file.version }) : new Response(file.body as BodyInit);
     });
   }
