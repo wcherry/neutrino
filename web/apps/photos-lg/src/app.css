@@ -1,0 +1,23 @@
+/* Drawn at 1920x1080, which the TV scales to its panel. Content stays 5% in, since a TV can crop the edges. */
+* { box-sizing: border-box; }
+body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #121318; color: #e9e9ee; font: 36px/1.4 "LG Smart UI", sans-serif; }
+main { width: 1920px; height: 1080px; padding: 54px 96px; }
+h1 { font-size: 64px; font-weight: 600; line-height: 1.2; margin: 0; }
+p { margin: 0; }
+.dim { opacity: 0.7; }
+button { font: inherit; padding: 18px 44px; border: 0; border-radius: 48px; background: #2a2d38; color: inherit; outline: 0; }
+button:focus { background: #fff; color: #121318; }
+.buttons { display: flex; gap: 28px; margin-top: 12px; }
+.message { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 32px; text-align: center; }
+.message p { max-width: 1240px; }
+.code { display: flex; align-items: center; gap: 96px; }
+.code > div:first-child { flex: 1; }
+.code ol { margin: 40px 0; padding-left: 52px; }
+.code li { margin: 20px 0; padding-left: 12px; }
+.qr { padding: 40px; background: #fff; line-height: 0; }
+.photo { position: relative; padding: 0; }
+.photo img { width: 100%; height: 100%; object-fit: contain; }
+.photo footer { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 32px; padding: 90px 96px 54px; background: linear-gradient(transparent, #000c); font-size: 30px; }
+.photo footer .dim { flex: 1; }
+.spinner { width: 72px; height: 72px; border: 8px solid #ffffff33; border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

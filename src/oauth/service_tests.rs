@@ -14,6 +14,7 @@ use diesel_migrations::MigrationHarness;
 
 const REDIRECT: &str = "neutrino://oauth/callback";
 const TV: &str = "neutrino-photos-tv";
+const LG: &str = "neutrino-photos-lg";
 const VERIFIER: &str = "a-verifier-that-never-leaves-the-tv-0123456789";
 
 struct Fx {
@@ -70,6 +71,10 @@ fn challenge() -> String {
 
 /// The phone's request, answered with the code from the redirect.
 async fn code_for_tv(fx: &Fx) -> String {
+    code_for(fx, TV).await
+}
+
+async fn code_for(fx: &Fx, client: &str) -> String {
     let app = test::init_service(
         App::new()
             .app_data(web::Data::new(fx.tokens.clone()))
@@ -80,7 +85,7 @@ async fn code_for_tv(fx: &Fx) -> String {
     )
     .await;
     let uri = format!(
-        "/oauth/authorize?client_id={TV}&redirect_uri={REDIRECT}&response_type=code\
+        "/oauth/authorize?client_id={client}&redirect_uri={REDIRECT}&response_type=code\
          &code_challenge={}&code_challenge_method=S256&state=xyz",
         challenge()
     );
@@ -111,6 +116,16 @@ async fn redeem(
     verifier: &str,
     device_name: Option<&str>,
 ) -> (u16, serde_json::Value) {
+    redeem_as(fx, TV, code, verifier, device_name).await
+}
+
+async fn redeem_as(
+    fx: &Fx,
+    client: &str,
+    code: &str,
+    verifier: &str,
+    device_name: Option<&str>,
+) -> (u16, serde_json::Value) {
     let app = test::init_service(
         App::new()
             .app_data(web::Data::new(OauthApiState {
@@ -124,7 +139,7 @@ async fn redeem(
         ("code", code),
         ("code_verifier", verifier),
         ("redirect_uri", REDIRECT),
-        ("client_id", TV),
+        ("client_id", client),
     ]);
     if let Some(name) = device_name {
         req = req.insert_header(("X-Device-Name", name));
@@ -210,4 +225,13 @@ async fn a_refresh_keeps_the_sessions_name() {
             .iter()
             .all(|n| n.as_deref() == Some("Den TV"))
     );
+}
+
+#[actix_web::test]
+async fn an_lg_tv_signs_in_as_its_own_client() {
+    let fx = fx();
+    let code = code_for(&fx, LG).await;
+    let (status, body) = redeem_as(&fx, LG, &code, VERIFIER, Some("LG OLED77C4PUA")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(session_names(&fx), vec![Some("LG OLED77C4PUA".to_string())]);
 }
