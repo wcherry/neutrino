@@ -1,0 +1,198 @@
+# Neutrino Photos for LG TVs (webOS)
+
+Status: **proposed, 2026-12-26.** Step 1 has been run on the TV except for the screensaver test
+(§7.1). The first target is an **LG OLED C4 (OLED77C4PUA)**, a 2024 model now on webOS 26.
+
+The LG counterpart of `photos-tv.md`: the same view-only app, set up with the same scan from an iPhone.
+That document's decisions (T1 full keyring, T2 the key never reaches the server, T5 view-only) apply here.
+
+## 1. What is different on an LG
+
+LG TVs run webOS, not Android. Apps are web pages packaged as an `.ipk`, optionally with a small
+Node.js background service. The Android TV app cannot run there.
+
+| Feature | On the LG | Basis |
+|---|---|---|
+| Home, month grid, albums, favorites, viewer | Yes | Ordinary web UI |
+| Photos at 1080p | Yes, same as the TCL | webOS has no 4K resolution for web apps [appinfo] |
+| One-scan setup | **Yes**, the same as the TCL | Tested (§7.1), although LG staff say the TV "cannot be used as a server" [forum] |
+| HEIC originals | Converted in the app, slowly: 8 s at 12 megapixels | HEIC is not in LG's image formats [av]. The web app already converts it with `heic-to` |
+| Video, 4K HEVC | **Yes**, streamed through the background service (§7.1) | MP4 and MOV with HEVC up to 3840x2160 at 60p on webOS 24 [av]; getting decrypted data to the player is the hard part (§4.2) |
+| Slideshow running for hours | **Doubtful** | The TV's own screensaver interrupts still images (§4.3) |
+| Being the TV's screensaver | **No** | LG offers no way for an app to do this |
+| Staying installed without the LG store | **Only with regular renewal** | Developer Mode expires and removes the app (§6) |
+
+## 2. Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| L1 | A **packaged** web app, not a page loaded from the server. | The code that handles the key is fixed at install, and it can include a background service. LG staff say a packaged app's local storage is deleted on update as well as removal [storage]; in Developer Mode everything survived an update (§7.1). |
+| L2 | A new app in the web monorepo, `neutrino/web/apps/photos-lg`: React, built with Vite. | Reuses `e2e-crypto`, `api-photos` and `api-drive` instead of adding a fifth crypto implementation. Not Next.js, because the app is served from files and has no server. |
+| L3 | Its own OAuth client, `neutrino-photos-lg`, and storage prefix, `nphotolg`. | Each app has its own; it is also how the device list tells the TVs apart. |
+| L4 | Support **webOS 22 and later** (Chromium 87+). The owner's TV is newer than that. | webOS 6 is Chromium 79 and webOS 5 is 68 [engine]; each step back costs compatibility work. |
+| L5 | Same screens and behaviour as the Android TV app. | One design to maintain. Month grouping, On This Day, shuffle order and Live Photo parsing are ported from Kotlin with their test cases. |
+
+No feature flag. No change to file encryption. The server already accepts requests from any origin
+(`Cors::permissive()`), and the API uses bearer tokens; webOS gives packaged apps no cookies.
+
+## 3. Setup: the same scan
+
+What the person does should not change: open the app, scan the code from **Photos › Settings › Add a TV**,
+approve with Face ID, press OK on the TV. The QR, the sealed package and all the checks are those of
+`photos-tv.md` §2. Only the last hop is in question, because the phone sends its reply *to* the TV.
+
+**Route A: the TV listens, as on the TCL. Chosen: it works on the C4 (§7.1).** The background service opens a port while the QR is on
+screen. Node can do this, but an LG moderator says TVs can't act as servers, so a firewall may block it.
+If it works, the phone needs only the new client id.
+
+**Route B: the phone listens.** Not needed on the C4; kept in case another model blocks A. Then the phone holds the sealed reply and the TV fetches it:
+
+1. The offer has an empty `addr` and `"reply": "fetch"`.
+2. After Face ID, the phone serves the sealed package on a fixed port and shows a short number: the last
+   part of its own address (`192.168.1.`**`40`**).
+3. The number is typed on the remote. The TV adds it to its own network address and fetches the package.
+
+It costs up to three key presses. The package is still sealed to the TV's one-time key, so anyone else
+on the Wi-Fi who fetches it gets nothing usable. On networks where the first three parts of the address
+differ, the phone shows the whole address. The phone listens only while that screen is open, and stops
+after one successful fetch or four minutes.
+
+Not chosen:
+- **Passing the sealed key through our server.** Simplest to build, but breaks T2.
+- **Bluetooth.** Needs webOS 24 [luna] and more work on both ends than Route B.
+- **Typing the password and recovery kit** stays as the last resort, as on the TCL.
+
+**Holding the key on the TV.** From webOS 24, LG's `keymanager3` keeps an AES key in the TV's secure
+hardware [keymanager], which would seal the keyring and session as the Android Keystore does. Older
+versions have no equivalent: the keyring would sit in app storage protected only by the TV's
+separation between apps, which is weaker than the TCL. The C4 is new enough; decide about webOS 22 and
+23 before supporting them.
+
+## 4. The app
+
+Screens are those of the Android TV app: Home, All photos, viewer, slideshow, settings.
+
+- **Remote:** arrow keys, OK and Back, plus the Magic Remote's pointer and wheel, which LG requires
+  apps to support. Back on Home must go to the TV's own home screen on webOS 23 to 25 [checklist].
+- **Large library:** the owner's has over 26,000 items. Decrypting and grouping run in a web worker, the
+  grid draws only what is visible, and the list is saved in IndexedDB for the next start.
+
+### 4.1 Photos
+
+Use the 2048 px JPEG preview, then the original. HEIC originals without a preview go through `heic-to`,
+one at a time, off the main thread. That takes about 8 s at 12 megapixels and 20 s at 48, so show the
+thumbnail meanwhile, keep the converted JPEG in the cache, and have the slideshow prepare them ahead or skip them. This affects pictures that were uploaded without a preview, which may
+include many of the 600 images that are only in Drive.
+
+### 4.2 Video
+
+The player needs decrypted data without the whole file in memory. In order of preference:
+
+1. **A local address served by the background service**, which fetches and decrypts byte ranges of
+   seekable files (`alg 0x02`) and serves only the TV itself, behind a random token. The player sees an
+   ordinary MP4 or MOV and can seek. **Tested and chosen, for Live Photos too.**
+   In Node, pass `Uint8Array`s to `e2e-crypto`, never `Buffer`s: `Buffer.slice` shares memory, so
+   `decryptNeb1Chunk` changes the file's header nonce and every chunk after the first two fails.
+2. **Decrypt to memory, then play.** Does not work on the C4: its player rejected both test clips.
+
+Feeding chunks to the browser's media API (MSE) is not planned: iPhone files would first have to be
+repackaged as fragmented MP4.
+
+### 4.3 Slideshow
+
+LG starts its screensaver after a few minutes without a key press. An app may declare itself a gallery
+app (`preferredType: 3`), which on OLED TVs with webOS 5 or later extends that to **30 minutes**, gradually
+dims the screen, and switches to the Gallery picture mode. Dimming and the timer do **not** reset on a
+key press [screensaver]. The exception is video playing in full screen.
+
+- **First version:** declare the gallery type and tell the user about the limit in slideshow settings.
+  LG expects this of gallery apps and checks it at review. The setting is for the whole app, so Home and
+  the grid dim too; step 1 checks how bad that is.
+- **Possible later:** play the slideshow as a full-screen video. It might run for hours, but it defeats
+  burn-in protection. Not on an OLED, and LG may reject it.
+
+## 5. Changes by repo
+
+| Repo | Change |
+|---|---|
+| `neutrino` | Migration `<next>_oauth__…` seeding `neutrino-photos-lg` with `neutrino://oauth/callback` (00165 is the latest as of writing). The app in `web/apps/photos-lg`. TV pairing (offer, open, checks) in `e2e-crypto`, tested against the Swift and Kotlin vectors. |
+| `neutrino_shared_ios` | Add the client id to `TVPairing.clientIDs`. |
+| `neutrino_photos_ios_mobile` | Rebuild. |
+
+No Android repo changes. Changing `neutrino_shared_ios` means testing it on iOS and macOS and building the
+apps that use it. An iPhone without the update refuses the LG's code and says to update Photos.
+
+When this ships, add the app, client id and prefix to the root `CLAUDE.md`.
+
+## 6. Installing it
+
+| Way | What it means |
+|---|---|
+| **Developer Mode** | Free, with an LG developer account. A session lasts 1,000 hours (about 41 days) [devmode]. If it runs out, or the TV restarts ten times without a network, LG **removes the app** and its data, so it must be reinstalled and paired again. Extending it from the TV before then avoids that. |
+| **LG Content Store** | Stays installed and updates itself. Needs a seller account and LG's review, with its checklist, screenshots and a UX document. Reviewers would probably need a test account with sample photos and a way in without our iPhone app. |
+
+Build and test in Developer Mode, then decide on the store once the app has proved itself.
+
+From webOS 27, apps must also list the system services they call (`requiredACG`) [acg].
+
+## 7. Build order
+
+1. **Test on the LG** with a throwaway app, as was done on the TCL:
+   - webOS version, memory, and whether the panel is an OLED
+   - can the iPhone reach a port opened by the service (Route A)? If not, can the TV fetch from the
+     phone (Route B)?
+   - decryption speed, in the app and in the service
+   - HEIC conversion time at 12 and 48 megapixels
+   - does a 4K HEVC `.mov` play from a local address served by the service, and from memory?
+   - when the screensaver starts, with and without the gallery setting, and how much Home dims
+   - which storage survives an app update
+   - does `keymanager3` work for a Developer Mode app?
+2. **Pairing**, ending with one decrypted photo on screen.
+3. **Home, grid and viewer.**
+4. **Slideshow**, within the limits step 1 finds.
+5. **Video and Live Photos.**
+
+### 7.1 Step 1 results (2026-12-26, OLED77C4PUA, webOS 26 / SDK 11.2.0)
+
+Chromium 132, Node 20.12, 4 cores, 32-bit ARM, 2 GB of memory with about 400 MB free. Made-up photos and videos.
+
+| Question | Result |
+|---|---|
+| Can other devices reach the TV? | **Yes.** A browser on the network loaded the page and posted 4 KB, and the Mac could reach it too. Route A works. |
+| Can the TV reach other devices? | **Yes**, from the app and from the service. |
+| Decrypting | A 4.2 MB photo in 140 ms in the page, 74 ms in the service. Seekable chunks: 25 ms per MB with libsodium, about 5 ms with Node's built-in cipher. A 50 Mbps video needs about 6 MB a second, so either is enough. |
+| 4K HEVC from the service | **Plays.** 3840x2160 MOV starting in 0.9 s and seeking in 0.3 s. The TV does not report dropped frames, so smoothness has to be judged by eye. The file came from the TV's storage, not the server. HDR is untested. |
+| Video from memory | **Fails** ("Format error"), for a 3 s 1920x1440 clip and the 4K one. |
+| HEIC | 12 MP in 7.6 to 8.2 s, 48 MP in 18 to 22 s. |
+| `keymanager3` | **Works** for a Developer Mode app: encrypt and decrypt took 21 ms, and the key survived an update. |
+| What survives an update | **Everything**: localStorage, IndexedDB, DB8, service files and the key. This was a Developer Mode update; LG staff say a packaged app's local storage is deleted on update [storage], so check again for a store release. |
+| Screensaver and dimming | **Not run yet.** |
+
+Step 1 can change §3, §4.2 and §4.3, so nothing after it should start first.
+
+**Done when** the points in `photos-tv.md` §7 hold on the LG, except the 8-hour slideshow. In its place: the
+slideshow runs until the TV's own screensaver takes over, and resumes at the same photo.
+
+## 8. Questions for the owner
+
+1. **Is a slideshow that stops after about 30 minutes, or dims, acceptable?** If the main use is photos on
+   the wall all day, the TCL is the better TV for it, or an Android TV or Google TV stick on the LG could
+   run the existing app. The stick would also avoid §6, but none has been tested.
+2. **Developer Mode or the store**, once it works.
+
+## Sources
+
+LG's developer site and forum, read 2026-12-26.
+
+- [acg] https://webostv.developer.lge.com/develop/guides/acg-guide
+- [appinfo] https://webostv.developer.lge.com/develop/references/appinfo-json
+- [av] https://webostv.developer.lge.com/develop/specifications/video-audio-240 (webOS 24)
+- [checklist] https://webostv.developer.lge.com/distribute/app-self-checklist
+- [devmode] https://webostv.developer.lge.com/develop/getting-started/developer-mode-app for removal; the
+  1,000 hours is from https://www.webosbrew.org/devmode/, a community site
+- [engine] https://webostv.developer.lge.com/develop/specifications/web-api-and-web-engine
+- [forum] https://forum.webostv.developer.lge.com/t/open-http-server/9585
+- [keymanager] https://webostv.developer.lge.com/develop/references/keymanager3
+- [luna] https://webostv.developer.lge.com/develop/references/luna-service-introduction
+- [screensaver] https://webostv.developer.lge.com/develop/guides/screensaver
+- [storage] https://forum.webostv.developer.lge.com/t/local-storage-behaviour-question/10068
