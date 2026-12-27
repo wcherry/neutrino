@@ -113,9 +113,28 @@ The player needs decrypted data without the whole file in memory. In order of pr
 1. **A local address served by the background service**, which fetches and decrypts byte ranges of
    seekable files (`alg 0x02`) and serves only the TV itself, behind a random token. The player sees an
    ordinary MP4 or MOV and can seek. **Tested and chosen, for Live Photos too.**
-   In Node, pass `Uint8Array`s to `e2e-crypto`, never `Buffer`s: `Buffer.slice` shares memory, so
-   `decryptNeb1Chunk` changes the file's header nonce and every chunk after the first two fails.
 2. **Decrypt to memory, then play.** Does not work on the C4: its player rejected both test clips.
+
+Built in 0.4.0 (`src/service/video.ts`, `src/film.ts`):
+
+- **Seekable files** stream: each range the player asks for becomes a range request to the server.
+- **Older files** can only be read from the start, and the oldest shape is only checked at its end, so nothing
+  plays until the whole file has been fetched and checked. It waits in a file encrypted under a random key
+  held in memory, and the file's name is removed as soon as it is open, so nothing is left however it ends.
+  Seekable writing began on 2026-12-03, so most of a library is older than that.
+- **Live Photos** play their clip's file; **Motion Photos** the clip at the end of the photo.
+- The service decrypts with Node's own ciphers (`src/service/body.ts`), because libsodium needs a file whole in
+  memory. The tests open files made by `e2e-crypto` in all four shapes. The layout is shared, in its `neb1.ts`.
+- The page sends the service the file's address, a short-lived token and that one file's key over the TV's
+  service bus, never the account's keys. The player's address is on 127.0.0.1 with a random path.
+
+**Clips with picture and sound apart.** Some Live Photo clips hold all their picture data first and all their
+sound after it. Measured on the C4: the player refuses such a file ("Format error"), with or without an `ftyp`
+box, and plays the same clip with the two mixed; Chrome on a Mac plays both. `src/service/mixed.ts` serves
+such a clip with its chunks in the order of time. The length and boxes are the same; only chunk offsets change.
+
+The library's refresh stops asking for more while something plays: on the C4 the same clip took 6.5 s to
+start during a refresh and 2.8 s after it.
 
 Feeding chunks to the browser's media API (MSE) is not planned: iPhone files would first have to be
 repackaged as fragmented MP4.
