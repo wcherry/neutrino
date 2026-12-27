@@ -28,6 +28,8 @@ export class Library {
   private saved: Uint8Array | null = null;
   /** The day `rows` are for. */
   private day = '';
+  /** Set while something plays, which needs the network and this TV's few cores to itself. */
+  private held: { wait: Promise<void>; count: number; free: () => void } | null = null;
   private readonly albumCovers = new Map<string, { count: number; item: Item }>();
   /** Original file id → its preview's. Settled once the list has been asked for, or a new TV would fetch whole originals. */
   private previews: Record<string, string> = {};
@@ -39,6 +41,15 @@ export class Library {
   private set(change: Partial<LibraryState>): void {
     if (Object.entries(change).every(([k, v]) => this.state[k as keyof LibraryState] === v)) return;
     this.state = { ...this.state, ...change }; this.watchers.forEach((w) => w());
+  }
+
+  /** Keeps a refresh from asking for more until the answer is called. */
+  hold(): () => void {
+    if (!this.held) { let free = () => {}; const wait = new Promise<void>((r) => { free = r; }); this.held = { wait, count: 0, free }; }
+    const { held } = this;
+    held.count++;
+    let done = false;
+    return () => { if (done) return; done = true; if (!--held.count) { this.held = null; held.free(); } };
   }
 
   /** What the worker arranged, put back together. */
@@ -101,7 +112,7 @@ export class Library {
    * as a new photo.
    */
   private async listing(worker: ArrangerThread): Promise<boolean> {
-    const page = async (is: 'photos' | 'files' | 'trash', path: string) => worker.step({ is, bytes: (await this.session.fetch(path)).bytes }, () => {});
+    const page = async (is: 'photos' | 'files' | 'trash', path: string) => { await this.held?.wait; return worker.step({ is, bytes: (await this.session.fetch(path)).bytes }, () => {}); };
     const images = async () => {
       for (let offset = 0; offset <= MAX_ITEMS;) {
         const { count, total } = await page('files', `/drive/files?type=photo&orderBy=createdAt&direction=desc&limit=${PAGE}&offset=${offset}`);
@@ -135,6 +146,7 @@ export class Library {
 
   private async* folder(id: string): AsyncGenerator<{ folders: { id: string; name: string }[]; files: { id: string; name: string }[] }> {
     for (let offset = 0; offset <= MAX_ITEMS; offset += PAGE) {
+      await this.held?.wait;
       const page = await this.session.json<{ folders: { id: string; name: string }[]; files: { id: string; name: string }[] }>(`/drive/folders/${id}?limit=${PAGE}&offset=${offset}`);
       yield page;
       if (Math.max(page.folders.length, page.files.length) < PAGE) return;

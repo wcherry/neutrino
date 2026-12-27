@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Cover, Icon } from './Cover';
 import { Film } from './film';
+import type { Library } from './library';
 import { dateOf, isPhoto, isVideo, type Item } from './model';
 import { Passed, explain, type Pictures } from './pictures';
 import { SessionEnded, type Session } from './session';
@@ -40,7 +41,7 @@ function Page({ pictures, item, onReady }: { pictures: Pictures; item: Item; onR
  * OK plays a video or a photo that moves. While a video runs, OK pauses it, left and right skip ten
  * seconds, and Back stops it; left and right leave a moving photo as they would any other.
  */
-export function Viewer({ session, pictures, photos, start, active, onBack }: { session: Session; pictures: Pictures; photos: Item[]; start: number; active: boolean; onBack: (index: number) => void }) {
+export function Viewer({ session, library, pictures, photos, start, active, onBack }: { session: Session; library: Library; pictures: Pictures; photos: Item[]; start: number; active: boolean; onBack: (index: number) => void }) {
   const [index, setIndex] = useState(start);
   const [forward, setForward] = useState(true);
   const [caption, setCaption] = useState(false);
@@ -62,7 +63,7 @@ export function Viewer({ session, pictures, photos, start, active, onBack }: { s
   useEffect(() => () => pictures.expect([]), [pictures]);
 
   const move = (by: 1 | -1) => { setFilm(null); setForward(by > 0); setIndex((i) => Math.max(0, Math.min(photos.length - 1, i + by))); };
-  const play = () => { setCaption(false); setFilm(new Film(session, item)); };
+  const play = () => { setCaption(false); setFilm(new Film(session, library, item)); };
   /** A video takes the arrows while it runs. One that failed doesn't. */
   const running = film && video && !failure ? film : null;
   const step = (by: 1 | -1) => (running ? running.skip(by) : move(by));

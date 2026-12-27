@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { NEB1_HEADER_BYTES, type Neb1Layout } from '@neutrino/e2e-crypto/neb1';
+import { mixed } from './mixed';
 import { Damaged, Taker, openChunk, plaintext, seekable } from './body';
 
 export interface PlayRequest {
@@ -29,7 +30,7 @@ class NoRoom extends Error {}
 class NoClip extends Error {}
 
 /** Decrypted bytes, from any place. */
-interface Source { readonly length: number; read(from: number, to: number): AsyncGenerator<Uint8Array>; close(): void }
+export interface Source { readonly length: number; read(from: number, to: number): AsyncGenerator<Uint8Array>; close(): void }
 
 /** Reads a file on the server, with whatever token is current. */
 class Remote {
@@ -217,7 +218,7 @@ export class Playback {
 
   async open(): Promise<void> {
     try {
-      const source = await this.find();
+      const found = await this.find(), source = await mixed(found).catch((e) => { found.close(); throw e; });
       if (this.closed) return source.close();
       this.source = source;
       await new Promise<void>((resolve, reject) => { this.server.once('error', reject); this.server.listen(0, '127.0.0.1', resolve); });

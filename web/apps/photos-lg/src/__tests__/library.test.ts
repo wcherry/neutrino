@@ -65,6 +65,18 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('the library', () => {
+  it('asks for nothing more while something plays', async () => {
+    const l = library(), one = l.hold(), two = l.hold(), done = l.refresh();
+    await new Promise((r) => { setTimeout(r, 20); });
+    expect(asked).toEqual(['/albums']);
+    one(); one();
+    await new Promise((r) => { setTimeout(r, 20); });
+    expect(asked).toEqual(['/albums']);
+    two();
+    await done;
+    expect(shown(l).size).toBe(3);
+  });
+
   it('is the photos, and Drive’s other images, without what was archived, deleted or made by us', async () => {
     const l = library();
     await l.refresh();

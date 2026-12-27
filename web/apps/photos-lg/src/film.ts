@@ -1,9 +1,10 @@
 import { subscribe, call, type Subscription } from './bus';
+import type { Library } from './library';
 import { isVideo, type Item } from './model';
 import { HttpError, SessionEnded, type Session } from './session';
 
 const SERVICE = 'com.neutrino.photos.lg.service';
-const SKIP_SECONDS = 10;
+const SKIP_SECONDS = 10, START_MILLIS = 30_000;
 const FAILURES: Record<string, string> = {
   network: 'The video stopped arriving. Check this TV’s connection, then try again.',
   damaged: 'This video can’t be opened: it is damaged, or this TV’s key doesn’t fit it.',
@@ -32,8 +33,10 @@ export class Film {
   private readonly watchers = new Set<() => void>();
   private service: Subscription | null = null;
   private released = false;
+  private resume = () => {};
+  private late: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly session: Pick<Session, 'direct' | 'newToken'>, readonly item: Item) {}
+  constructor(private readonly session: Pick<Session, 'direct' | 'newToken'>, private readonly library: Pick<Library, 'hold'>, readonly item: Item) {}
 
   readonly subscribe = (changed: () => void) => { this.watchers.add(changed); return () => { this.watchers.delete(changed); }; };
   private set(change: Partial<FilmState>): void { if (this.released) return; this.state = { ...this.state, ...change }; this.watchers.forEach((w) => w()); }
@@ -42,7 +45,9 @@ export class Film {
   async start(video: HTMLVideoElement): Promise<void> {
     const pressed = Date.now(), { item, session } = this;
     this.video = video;
+    this.resume = this.library.hold();
     video.onplaying = () => {
+      clearTimeout(this.late);
       if (!this.state.showing) console.info(`video started after ${Date.now() - pressed} ms, ${video.videoWidth}x${video.videoHeight}, ${Math.round(video.duration)} s`);
       this.set({ showing: true, playing: true, waiting: false });
     };
@@ -65,6 +70,7 @@ export class Film {
         else if (typeof answer.ready === 'string') {
           this.set({ downloaded: null });
           video.src = answer.ready;
+          this.late = setTimeout(() => this.fail('This video is taking too long to start. Press OK to try again.'), START_MILLIS);
           // What it can't play, `onerror` tells.
           video.play().catch((e: Error) => { if (e.name === 'NotAllowedError') this.fail('This TV didn’t let the video start. Press OK to try again.'); });
         }
@@ -93,6 +99,8 @@ export class Film {
   release(): void {
     if (this.released) return;
     this.released = true;
+    clearTimeout(this.late);
+    this.resume();
     this.service?.cancel();
     const { video } = this;
     if (!video) return;

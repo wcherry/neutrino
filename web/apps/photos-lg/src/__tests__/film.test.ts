@@ -12,7 +12,9 @@ describe('a film', () => {
     direct: async (id: string) => { asked.push(id); return { url: `u/${id}`, token: 't1', key: new Uint8Array([1, 2]) }; },
     newToken: async () => 't2',
   } as unknown as Session;
-  const start = async (item: Item) => { film = new Film(session, item); await film.start(video); };
+  let holds = 0;
+  const library = { hold: () => { holds++; return () => { holds--; }; } };
+  const start = async (item: Item) => { film = new Film(session, library, item); await film.start(video); };
   beforeEach(() => {
     sent = []; asked = [];
     video = document.createElement('video');
@@ -28,8 +30,9 @@ describe('a film', () => {
   afterEach(() => { film.release(); delete window.PalmServiceBridge; vi.restoreAllMocks(); });
 
   it('downloads, plays, ends, and lets go of the player', async () => {
+    holds = 0;
     await start(record('v', 'video/mp4'));
-    expect(asked).toEqual(['f-v']);
+    expect([asked, holds]).toEqual([['f-v'], 1]);
     expect(sent[0].payload).toEqual({ subscribe: true, url: 'u/f-v', token: 't1', key: btoa('\x01\x02'), inside: false });
     sent[0].answer({ progress: 0.5 });
     expect(film.state.downloaded).toBe(0.5);
@@ -40,7 +43,7 @@ describe('a film', () => {
     video.onended!(new Event('ended'));
     expect(film.state.ended).toBe(true);
     film.release();
-    expect([sent[0].cancelled, video.hasAttribute('src')]).toEqual([true, false]);
+    expect([sent[0].cancelled, video.hasAttribute('src'), holds]).toEqual([true, false, 0]);
   });
 
   it('gives the service a new token when it asks', async () => {
@@ -68,11 +71,16 @@ describe('a film', () => {
     video.onerror!(new Event('error'));
     vi.advanceTimersByTime(1000);
     expect(film.state.failure).toMatch(/can’t play this kind/);
+    film.release();
+    await start(record('v', 'video/mp4'));
+    sent.at(-1)!.answer({ ready: 'http://127.0.0.1:1/x' });
+    vi.advanceTimersByTime(31_000);
+    expect(film.state.failure).toMatch(/too long/);
     vi.useRealTimers();
   });
 
   it('starts nothing once it was left', async () => {
-    film = new Film(session, record('v', 'video/mp4'));
+    film = new Film(session, library, record('v', 'video/mp4'));
     const starting = film.start(video);
     film.release();
     await starting;

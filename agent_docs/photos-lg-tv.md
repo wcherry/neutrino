@@ -128,6 +128,14 @@ Built in 0.4.0 (`src/service/video.ts`, `src/film.ts`):
 - The page sends the service the file's address, a short-lived token and that one file's key over the TV's
   service bus, never the account's keys. The player's address is on 127.0.0.1 with a random path.
 
+**Clips with picture and sound apart.** Some Live Photo clips hold all their picture data first and all their
+sound after it. Measured on the C4: the player refuses such a file ("Format error"), with or without an `ftyp`
+box, and plays the same clip with the two mixed; Chrome on a Mac plays both. `src/service/mixed.ts` serves
+such a clip with its chunks in the order of time. The length and boxes are the same; only chunk offsets change.
+
+The library's refresh stops asking for more while something plays: on the C4 the same clip took 6.5 s to
+start during a refresh and 2.8 s after it.
+
 Feeding chunks to the browser's media API (MSE) is not planned: iPhone files would first have to be
 repackaged as fragmented MP4.
 
