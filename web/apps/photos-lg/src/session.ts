@@ -1,5 +1,5 @@
 import {
-  activeEntry, decryptFile, decryptFileKey, deserializeKeyring, entryForVersion, initSodium, openKeyFile,
+  activeEntry, decryptFileKey, deserializeKeyring, entryForVersion, initSodium, openKeyFile,
   serializeKeyring, wipeKeyring, type ArchivedKey, type Keyring, type SerializedKeyring, type TvPairingPackage,
 } from '@neutrino/e2e-crypto';
 import { Vault } from './vault';
@@ -39,6 +39,8 @@ class Reply {
 }
 
 export class Stalled extends Error {}
+
+export interface SealedFile { key: string | null; version: number; body: Uint8Array }
 
 /** Gives up when nothing has arrived for a while, before the answer or part-way through it: a slow file is fine, a silent one is not. */
 async function send(url: string, init: RequestInit = {}): Promise<Reply> {
@@ -185,15 +187,16 @@ export class Session {
 
   // ── Files ─────────────────────────────────────────────────────────────────
 
-  /** A Drive file, decrypted. One with no key predates encryption and is returned as it is. */
-  async file(id: string): Promise<Uint8Array> {
+  /** A Drive file as the server keeps it, with what opens it. */
+  async sealedFile(id: string): Promise<SealedFile> {
     const ref = await this.json<{ encryptedFileKey: string; keyVersion?: number }>(`/drive/files/${id}/key`)
       .catch((e) => { if (e instanceof HttpError && e.status === 404) return null; throw e; });
-    const body = (await this.fetch(`/drive/files/${id}`)).bytes;
-    if (!ref) return body;
-    const dek = this.openFileKey(ref.encryptedFileKey, ref.keyVersion ?? 1);
-    try { return decryptFile(body, dek); } finally { dek.fill(0); }
+    const { bytes: body } = await this.fetch(`/drive/files/${id}`);
+    return { key: ref?.encryptedFileKey ?? null, version: ref?.keyVersion ?? 1, body };
   }
+
+  /** What decrypts it, or null for a file from before encryption. */
+  fileKey({ key, version }: SealedFile): Uint8Array | null { return key === null ? null : this.openFileKey(key, version); }
 
   /** The named version first, then the rest: some files were filed under the wrong number. */
   private openFileKey(sealed: string, version: number): Uint8Array {

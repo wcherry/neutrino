@@ -19,10 +19,14 @@ const alias = { 'libsodium-wrappers': fromCrypto.resolve('libsodium-wrappers') }
 rmSync(at('dist'), { recursive: true, force: true });
 mkdirSync(at('dist/service'), { recursive: true });
 cpSync(at('public'), at('dist/app'), { recursive: true });
+// Read only when there is a HEIC to convert, and run in a worker, which needs it as text. In its own file: it is LGPL.
+writeFileSync(at('dist/app/heic.js'), `window.HEIC_TO = ${JSON.stringify(readFileSync(at('node_modules/heic-to/dist/iife/heic-to.js'), 'utf8'))};\n`);
 
+const page = { bundle: true, minify: true, format: 'iife', target: 'chrome108', alias, logLevel: 'warning', logOverride: { 'direct-eval': 'silent' } };
+const worker = await build({ ...page, entryPoints: [at('src/worker.ts')], write: false });
 await build({
-  entryPoints: { app: at('src/main.tsx') }, outdir: at('dist/app'), bundle: true, minify: true, format: 'iife', jsx: 'automatic',
-  target: 'chrome108', alias, logLevel: 'warning', logOverride: { 'direct-eval': 'silent' }, define: { 'process.env.NODE_ENV': '"production"', __VERSION__: JSON.stringify(version) },
+  ...page, entryPoints: { app: at('src/main.tsx') }, outdir: at('dist/app'), jsx: 'automatic',
+  define: { 'process.env.NODE_ENV': '"production"', __VERSION__: JSON.stringify(version), __WORKER__: JSON.stringify(worker.outputFiles[0].text) },
 });
 await build({
   entryPoints: { service: at('src/service/main.ts') }, outdir: at('dist/service'), bundle: true, platform: 'node', format: 'cjs',
