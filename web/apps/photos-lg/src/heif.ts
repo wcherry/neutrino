@@ -151,6 +151,9 @@ export function readHeif(file: Uint8Array): Heif {
   return { width, height, columns, rows, tileWidth, tileHeight, tiles, p3, turns };
 }
 
+/** Drawn by the processor. The graphics chip is busy with the screen, and on the TV held it up for over a second. */
+export const drawingOn = (canvas: OffscreenCanvas) => canvas.getContext('2d', { willReadFrequently: true })!;
+
 export type Convert = (file: Blob) => Promise<ImageBitmap>;
 
 /** The picture, about `edge` long, the right way up. Each of `converters` takes the next tile as it is done with one. */
@@ -159,7 +162,7 @@ export async function drawHeif(heif: Heif, edge: number, converters: Convert[], 
   // Whole pixels, or the edges between tiles would show as faint lines.
   const w = Math.ceil(heif.tileWidth * scale), h = Math.ceil(heif.tileHeight * scale);
   let canvas = new OffscreenCanvas(Math.round(heif.width * w / heif.tileWidth), Math.round(heif.height * h / heif.tileHeight)), next = 0;
-  const context = canvas.getContext('2d')!;
+  const context = drawingOn(canvas);
   context.imageSmoothingQuality = 'high';
   await Promise.all(converters.map(async (convert) => {
     while (next < heif.tiles.length && !cancelled()) {
@@ -175,7 +178,7 @@ export async function drawHeif(heif: Heif, edge: number, converters: Convert[], 
   }
   for (const turn of heif.turns) {
     const sideways = 'rotate' in turn && turn.rotate !== 180;
-    const turned = new OffscreenCanvas(sideways ? canvas.height : canvas.width, sideways ? canvas.width : canvas.height), c = turned.getContext('2d')!;
+    const turned = new OffscreenCanvas(sideways ? canvas.height : canvas.width, sideways ? canvas.width : canvas.height), c = drawingOn(turned);
     c.translate(turned.width / 2, turned.height / 2);
     if ('rotate' in turn) c.rotate(turn.rotate * Math.PI / 180); else c.scale(turn.mirror === 'horizontal' ? -1 : 1, turn.mirror === 'vertical' ? -1 : 1);
     c.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);

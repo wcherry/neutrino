@@ -77,7 +77,12 @@ Screens are those of the Android TV app: Home, All photos, viewer, slideshow, se
 - **Large library:** the owner's has over 26,000 items. The grid works out its layout and draws only what is
   near the screen. The listing is saved in IndexedDB, so the next start draws at once, and offline too.
   Decrypting photos and converting HEICs run in workers: on the page's own thread they froze the remote for
-  up to 3 seconds. Grouping the library stays on the page.
+  up to 3 seconds. So does putting the library in order (`src/arrange.ts`): the page only passes the server's
+  lists on, and gets the result in parts of 1,000 photos.
+- Photos much larger than 2048 px are shrunk in the worker and kept at that size. Few have a preview, and
+  drawing a 12-megapixel original held up the screen for half a second.
+- Workers draw with the processor (`willReadFrequently`). Drawn by the graphics chip, one shrunk photo
+  stopped the screen for up to 1.8 seconds; by the processor it takes about 1.8 seconds and stops nothing.
 - **What is kept on the TV:** the listing, covers and photos, within the **157 MB** the C4 allows the app (35% covers, 40% photos). Photos are kept as the server
   sent them, still encrypted, and are opened in memory each time; a converted HEIC is encrypted again
   under its file's own key. Covers and the listing are not encrypted, as on the server. All of it is erased when the TV
@@ -126,6 +131,9 @@ Built in 0.3.0: everything, favorites or one album; 5 to 60 seconds each; shuffl
 Left and right step, OK pauses, Play starts it from Home. A photo that isn't ready leaves the last one up,
 for up to 30 seconds, and is then passed over. Offline it plays what the TV has kept. When the TV puts
 its screensaver over the app, the slideshow waits and goes on from the same photo.
+
+On the C4, over 50 seconds at 10 seconds a photo: 0.3.0 had ten pauses of 0.15 to 1.2 seconds, 0.3.1 has two,
+the longest 0.18. The slow zoom runs at 60 frames a second and the fades at about 45.
 
 Not checked yet on the C4: when it dims, and when its screensaver starts (about 35 minutes, TV left alone).
 

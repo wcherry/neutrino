@@ -69,8 +69,9 @@ type Screen =
 const Layer = ({ active, children }: { active: boolean; children: ReactNode }) => <div className={active ? 'layer' : 'layer under'} {...(active ? {} : { inert: '' })}>{children}</div>;
 
 function Photos({ session, disk, onRemove }: { session: Session; disk: Disk; onRemove: () => void }) {
-  const [library] = useState(() => new Library(session, disk));
-  const [pictures] = useState(() => new Pictures(session, library, disk, new Workers()));
+  const [work] = useState(() => new Workers());
+  const [library] = useState(() => new Library(session, disk, work));
+  const [pictures] = useState(() => new Pictures(session, library, disk, work));
   const state = useSyncExternalStore(library.subscribe, () => library.state);
   const [stack, setStack] = useState<Screen[]>([]);
   const [reveal, setReveal] = useState<Reveal | null>(null);
