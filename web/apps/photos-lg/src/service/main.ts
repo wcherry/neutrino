@@ -1,7 +1,9 @@
-// The TV app's background service: the one thing the page cannot do itself is listen on the network.
+// The TV app's background service, for what the page cannot do itself: listen on the network for the phone,
+// and hand the TV's player a video it decrypts.
 import os from 'node:os';
 import Service from 'webos-service';
 import { PairingListener, isPrivate } from './listener';
+import { Playback, type PlayRequest } from './video';
 
 const service = new Service('com.neutrino.photos.lg.service');
 /** As many as the phone accepts. */
@@ -51,4 +53,29 @@ service.register('listen', async (message) => {
 service.register('answer', (message) => {
   const { id, accepted } = message.payload as { id: number; accepted: boolean };
   message.respond({ returnValue: true, won: current?.listener.answer(id, accepted === true) ?? false });
+});
+
+let playing: { token: string; playback: Playback } | null = null;
+
+function stopPlaying(token?: string): void {
+  if (!playing || (token !== undefined && playing.token !== token)) return;
+  playing.playback.close();
+  playing = null;
+}
+
+/**
+ * Subscribe to play one video: answers `{ progress }` while an older one downloads, then `{ ready }` with
+ * its address, or `{ failed }`. `{ unauthorized }` asks for a new token through `authorize`. It ends when
+ * the app stops subscribing, or plays another.
+ */
+service.register('play', (message) => {
+  stopPlaying();
+  const playback = new Playback(message.payload as PlayRequest, (event) => message.respond({ returnValue: true, subscribed: true, ...event }));
+  playing = { token: message.uniqueToken, playback };
+  void playback.open();
+}, (message) => stopPlaying(message.uniqueToken));
+
+service.register('authorize', (message) => {
+  playing?.playback.authorize((message.payload as { token: string }).token);
+  message.respond({ returnValue: true });
 });

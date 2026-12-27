@@ -4,7 +4,7 @@
     "jsx": "react-jsx",
     "incremental": false,
     "types": ["node"],
-    "paths": { "@neutrino/e2e-crypto": ["../../packages/e2e-crypto/src/index.ts"] }
+    "paths": { "@neutrino/e2e-crypto/neb1": ["../../packages/e2e-crypto/src/neb1.ts"], "@neutrino/e2e-crypto": ["../../packages/e2e-crypto/src/index.ts"] }
   },
   "include": ["src"],
   "exclude": ["src/__tests__"]

@@ -1,6 +1,6 @@
 {
   "name": "@neutrino/photos-lg",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "scripts": {
     "build": "node build.mjs",

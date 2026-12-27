@@ -38,6 +38,7 @@ export default defineConfig({
       '@neutrino/layout': path.resolve('./packages/layout/src/index.ts'),
       '@neutrino/search': path.resolve('./packages/search/src/index.ts'),
       '@neutrino/offline': path.resolve('./packages/offline/src/index.ts'),
+      '@neutrino/e2e-crypto/neb1': path.resolve('./packages/e2e-crypto/src/neb1.ts'),
       '@neutrino/e2e-crypto': path.resolve('./packages/e2e-crypto/src/index.ts'),
       '@neutrino/atlas': path.resolve('./packages/atlas/src/index.ts'),
       // libsodium-wrappers@0.7.16's ESM build (dist/modules-esm/libsodium-wrappers.mjs)

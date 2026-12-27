@@ -224,3 +224,18 @@ describe('v0 is unchanged', () => {
     expect(() => decryptFile(blob, generateFileKey())).toThrow(/invalid ciphertext or key/);
   });
 });
+
+describe('a Node Buffer', () => {
+  it('is read a chunk at a time without changing its header', () => {
+    const dek = generateFileKey();
+    const plain = new Uint8Array(20_000).fill(7);
+    const blob = Buffer.from(encryptFileNeb1(plain, dek, 4096, NEB1_ALG_SEEKABLE));
+    const before = Buffer.from(blob);
+    const layout = parseNeb1Header(blob, blob.length);
+    for (let i = 0; i < layout.chunkCount; i++) {
+      const { offset, length } = neb1ChunkRange(layout, i);
+      expect(decryptNeb1Chunk(blob.subarray(0, 44), layout, i, blob.subarray(offset, offset + length), dek)[0]).toBe(7);
+    }
+    expect(blob.equals(before)).toBe(true);
+  });
+});

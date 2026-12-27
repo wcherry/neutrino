@@ -101,7 +101,7 @@ function Photos({ session, disk, onRemove }: { session: Session; disk: Disk; onR
       case 'settings': return <Settings session={session} active={active} onRemove={onRemove} onBack={back} />;
       case 'slideshow': return <SlideshowSetup options={options} albums={state.albums} active={active} onChange={choose} onStart={() => open({ is: 'playing' })} onBack={back} />;
       case 'playing': return <SlideshowScreen library={library} pictures={pictures} orders={orders} options={options} active={active} onBack={back} />;
-      case 'viewer': return <Viewer pictures={pictures} photos={screen.photos} start={screen.start} active={active} onBack={(i) => { setReveal({ id: screen.photos[i].id }); back(); }} />;
+      case 'viewer': return <Viewer session={session} pictures={pictures} photos={screen.photos} start={screen.start} active={active} onBack={(i) => { setReveal({ id: screen.photos[i].id }); back(); }} />;
     }
   };
   const settings = <Button onClick={() => open({ is: 'settings' })}>Settings</Button>;

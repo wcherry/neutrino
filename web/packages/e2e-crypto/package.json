@@ -4,7 +4,8 @@
   "private": true,
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./neb1": "./src/neb1.ts"
   },
   "dependencies": {
     "hash-wasm": "^4.12.0",

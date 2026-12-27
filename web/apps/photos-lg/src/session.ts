@@ -189,10 +189,23 @@ export class Session {
 
   /** A Drive file as the server keeps it, with what opens it. */
   async sealedFile(id: string): Promise<SealedFile> {
-    const ref = await this.json<{ encryptedFileKey: string; keyVersion?: number }>(`/drive/files/${id}/key`)
-      .catch((e) => { if (e instanceof HttpError && e.status === 404) return null; throw e; });
+    const ref = await this.keyOf(id);
     const { bytes: body } = await this.fetch(`/drive/files/${id}`);
     return { key: ref?.encryptedFileKey ?? null, version: ref?.keyVersion ?? 1, body };
+  }
+
+  /** What the background service needs to fetch and open a file by itself. */
+  async direct(id: string): Promise<{ url: string; token: string; key: Uint8Array | null }> {
+    const ref = await this.keyOf(id);
+    return { url: `${this.serverUrl}/api/v1/drive/files/${id}`, token: this.tokens.access, key: ref && this.openFileKey(ref.encryptedFileKey, ref.keyVersion ?? 1) };
+  }
+
+  /** For when the server has refused the one `direct` gave. */
+  async newToken(): Promise<string> { await this.refresh(true); return this.tokens.access; }
+
+  private async keyOf(id: string): Promise<{ encryptedFileKey: string; keyVersion?: number } | null> {
+    return this.json<{ encryptedFileKey: string; keyVersion?: number }>(`/drive/files/${id}/key`)
+      .catch((e) => { if (e instanceof HttpError && e.status === 404) return null; throw e; });
   }
 
   /** What decrypts it, or null for a file from before encryption. */
