@@ -88,6 +88,22 @@ describe('the library', () => {
     expect(l.state.offline).toBe(false);
   });
 
+  it('gives the slideshow photos only, and an album from what it last saw when offline', async () => {
+    answers['/photos'] = { photos: [record('a', { isStarred: true }), record('b'), record('clip', { mimeType: 'video/mp4', isStarred: true })] };
+    const l = library(), ids = async (s: Parameters<Library['slides']>[0]) => (await l.slides(s))?.map((p) => p.id), trip = { is: 'album', id: 'al', title: 'Trip' } as const;
+    expect(await ids({ is: 'everything' })).toBeUndefined();
+    await l.refresh();
+    expect(new Set(await ids({ is: 'everything' }))).toEqual(new Set(['a', 'b', 'drive:f-away', 'drive:scan']));
+    expect(await ids({ is: 'favorites' })).toEqual(['a']);
+    expect(await ids(trip)).toEqual(['b']);
+    answers['/albums/al/items'] = new TypeError('Failed to fetch');
+    expect(await ids(trip)).toEqual(['b']);
+    // Never seen, or gone from the server: not a reason to play something else.
+    await expect(l.slides({ ...trip, id: 'other' })).rejects.toThrow();
+    answers['/albums/al/items'] = new HttpError(404);
+    await expect(l.slides(trip)).rejects.toThrow();
+  });
+
   it('asks again only after a while, and at once when told to', async () => {
     const l = library();
     await Promise.all([l.refresh(), l.refresh()]);

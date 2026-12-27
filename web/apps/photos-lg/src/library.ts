@@ -1,8 +1,9 @@
 import type { Disk } from './disk';
-import { homeRows, isDriveOnly, ofAlbum, ofFile, ofPhoto, originalOf, timeline, visible, type Album, type AlbumDto, type FileDto, type Item, type PhotoDto, type Row, type Timeline } from './model';
+import { homeRows, isDriveOnly, isPhoto, ofAlbum, ofFile, ofPhoto, originalOf, timeline, visible, type Album, type AlbumDto, type FileDto, type Item, type PhotoDto, type Row, type Timeline } from './model';
 import { HttpError, SessionEnded, type Session } from './session';
+import type { Source } from './slideshow';
 
-const PAGE = 1000, MAX_ITEMS = 200_000, REFRESH_MILLIS = 10 * 60_000;
+const PAGE = 1000, MAX_ITEMS = 200_000, REFRESH_MILLIS = 10 * 60_000, ALBUM_MILLIS = 5_000;
 
 export interface LibraryState {
   /** Null until the TV has looked. */
@@ -156,6 +157,22 @@ export class Library {
   }
 
   async album(id: string): Promise<Timeline> { return timeline(visible(await this.albumItems(id))); }
+
+  /**
+   * What the slideshow plays, or null while the library is still loading. An album is asked for each time,
+   * and played by the ids last seen in it when the server can't be reached or is slow to answer.
+   */
+  async slides(source: Source): Promise<Item[] | null> {
+    const all = this.state.timeline?.photos;
+    if (source.is !== 'album') return all?.filter((p) => isPhoto(p) && (source.is === 'everything' || p.starred)) ?? null;
+    const asked = this.albumItems(source.id).then(async (items) => { await this.disk.set('slideshowAlbum', { id: source.id, ids: items.map((i) => i.id) }); return visible(items).filter(isPhoto); });
+    const answer = await Promise.race([asked.catch((e: unknown) => { if (e instanceof HttpError || e instanceof SessionEnded) throw e; return null; }), new Promise<null>((r) => { setTimeout(() => r(null), ALBUM_MILLIS); })]);
+    if (answer) return answer;
+    const kept = await this.disk.get<{ id: string; ids: string[] }>('slideshowAlbum');
+    if (kept?.id !== source.id) return asked;
+    const ids = new Set(kept.ids);
+    return all?.filter((p) => isPhoto(p) && ids.has(p.id)) ?? null;
+  }
 
   /** The album's own cover, or its first photo when it names none that is still in the library. */
   async albumCover(album: Album): Promise<Item | null> {

@@ -122,6 +122,13 @@ app (`preferredType: 3`), which on OLED TVs with webOS 5 or later extends that t
 dims the screen, and switches to the Gallery picture mode. Dimming and the timer do **not** reset on a
 key press [screensaver]. The exception is video playing in full screen.
 
+Built in 0.3.0: everything, favorites or one album; 5 to 60 seconds each; shuffle, slow zoom and dates.
+Left and right step, OK pauses, Play starts it from Home. A photo that isn't ready leaves the last one up,
+for up to 30 seconds, and is then passed over. Offline it plays what the TV has kept. When the TV puts
+its screensaver over the app, the slideshow waits and goes on from the same photo.
+
+Not checked yet on the C4: when it dims, and when its screensaver starts (about 35 minutes, TV left alone).
+
 - **First version:** declare the gallery type and tell the user about the limit in slideshow settings.
   LG expects this of gallery apps and checks it at review. The setting is for the whole app, so Home and
   the grid dim too; step 1 checks how bad that is.

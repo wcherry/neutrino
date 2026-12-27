@@ -59,7 +59,7 @@ export function Viewer({ pictures, photos, start, active, onBack }: { pictures: 
     else if (key === 'right') move(1);
     else if (key === 'up') setCaption(true);
     else if (key === 'down') setCaption(false);
-    else setCaption((c) => !c);
+    else if (key === 'ok') setCaption((c) => !c);
   });
 
   return (

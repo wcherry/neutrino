@@ -49,6 +49,11 @@ export class Disk {
     return Math.min(quota ?? 100e6, 1e9) * share;
   }
 
+  async ids(shelf: Shelf): Promise<Set<string>> {
+    if (this.erased) return new Set();
+    try { return new Set(await done((await this.db).transaction(shelf).objectStore(shelf).getAllKeys()) as string[]); } catch { return new Set(); }
+  }
+
   /** Drops the oldest past `room` bytes, and answers how much is left. */
   async trim(shelf: Shelf, room = Infinity): Promise<number> {
     if (this.erased) return 0;

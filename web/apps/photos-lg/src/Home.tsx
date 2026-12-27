@@ -15,13 +15,13 @@ function AlbumCover({ library, pictures, album }: { library: Library; pictures: 
   return item && <Cover key={item.fileId} pictures={pictures} item={item} />;
 }
 
-export function Home({ library, pictures, state, active, reveal, onOpen, onMore, onAlbum, onAll, onSettings, onBack }: {
+export function Home({ library, pictures, state, active, reveal, onOpen, onMore, onAlbum, onAll, onSlideshow, onSettings, onBack }: {
   library: Library; pictures: Pictures; state: LibraryState; active: boolean; reveal: Reveal | null;
-  onOpen: (row: Row, index: number) => void; onMore: (row: Row) => void; onAlbum: (album: Album) => void; onAll: () => void; onSettings: () => void; onBack: () => void;
+  onOpen: (row: Row, index: number) => void; onMore: (row: Row) => void; onAlbum: (album: Album) => void; onAll: () => void; onSlideshow: () => void; onSettings: () => void; onBack: () => void;
 }) {
   const { rows, albums } = state;
   const lines = useMemo(() => [
-    { key: MENU, ids: ['all', 'settings'] },
+    { key: MENU, ids: ['all', 'slideshow', 'settings'] },
     ...rows.map((r) => ({ key: r.key, ids: [...r.shown.map((p) => p.id), ...(r.more ? [MORE] : [])] })),
     ...(albums.length ? [{ key: ALBUMS, ids: albums.map((a) => a.id) }] : []),
   ], [rows, albums]);
@@ -56,7 +56,7 @@ export function Home({ library, pictures, state, active, reveal, onOpen, onMore,
   }, [reveal]);
 
   const open = ({ line, id }: Place) => {
-    if (line === MENU) return id === 'all' ? onAll() : onSettings();
+    if (line === MENU) return { all: onAll, slideshow: onSlideshow, settings: onSettings }[id]!();
     if (line === ALBUMS) { const album = albums.find((a) => a.id === id); return album && onAlbum(album); }
     const row = rows.find((r) => r.key === line);
     if (row) id === MORE ? onMore(row) : onOpen(row, row.photos.findIndex((p) => p.id === id));
@@ -64,6 +64,8 @@ export function Home({ library, pictures, state, active, reveal, onOpen, onMore,
   useKeys(active, (key, held) => {
     if (key === 'back') return onBack();
     if (key === 'ok') return open(at);
+    if (key === 'play') return onSlideshow();
+    if (key === 'pause') return;
     const l = lines.findIndex((x) => x.key === at.line), line = lines[l], i = line.ids.indexOf(at.id), behavior = held ? 'instant' : 'smooth';
     if (key === 'left' || key === 'right') {
       const id = line.ids[i + (key === 'left' ? -1 : 1)];
@@ -88,6 +90,7 @@ export function Home({ library, pictures, state, active, reveal, onOpen, onMore,
     <main className="home" ref={root}>
       <section data-line={MENU}><div className="strip menu">
         {tile(MENU, 'all', 'choice', 'All photos')}
+        {tile(MENU, 'slideshow', 'choice', 'Slideshow')}
         {tile(MENU, 'settings', 'choice', 'Settings')}
         {state.offline && <span className="dim">Offline</span>}
       </div></section>

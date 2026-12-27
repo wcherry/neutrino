@@ -20,5 +20,6 @@ result on a TV in Developer Mode, `ares-install --device <tv> <ipk>`.
   They are written only after the person at the TV confirms the account.
 - Photos are kept on the TV still encrypted (`src/pictures.ts`, `src/disk.ts`), and everything is erased with the account.
 - Decrypting and HEIC conversion run in workers (`src/work.ts`, `src/worker.ts`, `src/heif.ts`), bundled as text into `app.js`.
+- `src/slideshow.ts` is the slideshow without its screen, ported from the Android TV app.
 - `src/model.ts` is a port of the Android TV app's timeline, memories and home rows. Change both together.
 - The page is loaded from a file, so it must stay a plain script: no module scripts or code splitting.

@@ -67,5 +67,28 @@ h2 { font-size: 44px; font-weight: 600; line-height: 1.3; margin: 0; }
 .unplayable .icon { width: 180px; height: 180px; filter: drop-shadow(0 0 12px #0008); }
 .unplayable p { padding: 12px 36px; border-radius: 14px; background: #000b; }
 .corner { position: absolute; right: 96px; bottom: 96px; }
+.setup { display: flex; gap: 96px; }
+.setup section { display: flex; flex-direction: column; min-height: 0; }
+.setup section:first-child { width: 640px; }
+.setup section:last-child { flex: 1; }
+.setup h2 { padding: 0 24px 16px; }
+.setup .dim { padding: 32px 24px 0; font-size: 28px; }
+.options { overflow-y: auto; scrollbar-width: none; }
+.option { display: flex; justify-content: space-between; gap: 32px; margin: 4px 0; padding: 16px 24px; border-radius: 14px; white-space: nowrap; }
+.option span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.option.chosen { background: #2a2d38; }
+.option.focused { background: #fff; color: #121318; }
+
+.waiting { display: flex; align-items: center; justify-content: center; }
+.slide { position: absolute; inset: 0; background: #000; overflow: hidden; animation: appear 1.2s both; }
+.backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.25; }
+.moving { animation: drift linear both; }
+.paused .moving { animation-play-state: paused; }
+.when { position: absolute; left: 96px; bottom: 54px; font-size: 40px; text-shadow: 0 0 12px #000, 0 0 4px #000; }
+.corner { position: absolute; top: 54px; right: 96px; }
+.pausedNote { position: absolute; top: 54px; right: 96px; padding: 14px 32px; border-radius: 14px; background: #000a; }
+@keyframes appear { from { opacity: 0; } }
+@keyframes drift { from { transform: none; } to { transform: translateX(var(--drift)) scale(1.08); } }
+
 .spinner { width: 72px; height: 72px; border: 8px solid #ffffff33; border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

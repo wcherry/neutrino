@@ -2,6 +2,7 @@ import type { Disk } from './disk';
 import type { Library } from './library';
 import type { Item } from './model';
 import { HttpError, SessionEnded, Stalled, type SealedFile, type Session } from './session';
+import type { Slides } from './slideshow';
 import type { Work } from './work';
 import type { Converted } from './worker';
 
@@ -49,13 +50,13 @@ export function explain(e: unknown): string {
 interface Conversion { id: string; start: () => { done: Promise<Converted>; cancel: () => void }; settle: (result: Promise<Converted>) => void }
 
 /** Covers for the grid, and photos for the full screen. */
-export class Pictures {
+export class Pictures implements Slides {
   private readonly covers = new Urls(COVERS_IN_MEMORY);
   private readonly photos = new Urls(PHOTOS_IN_MEMORY);
   private readonly loading = new Map<string, Promise<string>>();
   private waiting: { item: Item; done: (url: string) => void }[] = [];
   private active = 0;
-  private kept = 0;
+  private stored = 0;
   private wanted: string[] = [];
   private conversions: Conversion[] = [];
   private converting: { id: string; cancel: () => void } | null = null;
@@ -92,7 +93,7 @@ export class Pictures {
     }
   }
 
-  private async loadCover(item: Item): Promise<string | null> {
+  async loadCover(item: Item): Promise<string | null> {
     const ready = this.cover(item);
     if (ready || !item.cover) return ready ?? null;
     let blob = await this.disk.picture<Blob>('covers', item.fileId);
@@ -100,7 +101,7 @@ export class Pictures {
       const { bytes } = await this.session.fetch(item.cover.replace(/^\/api\/v1/, ''));
       blob = new Blob([bytes as BlobPart]);
       void this.disk.keep('covers', item.fileId, blob, blob.size);
-      if (++this.kept % TRIM_EVERY === 0) void this.trim();
+      if (++this.stored % TRIM_EVERY === 0) void this.trim();
     }
     return this.cover(item) ?? this.covers.put(item.fileId, blob);
   }
@@ -108,6 +109,12 @@ export class Pictures {
   // ── Photos ────────────────────────────────────────────────────────────────
 
   photo(item: Item): string | undefined { return this.photos.get(item.fileId); }
+
+  /** Which of these can be opened from this TV alone, by place. */
+  async kept(items: Item[]): Promise<number[]> {
+    const ids = await this.disk.ids('photos');
+    return items.flatMap((item, i) => (ids.has(item.fileId) ? [i] : []));
+  }
 
   /** What the viewer is showing, then what it expects to show next. */
   expect(items: Item[]): void {
