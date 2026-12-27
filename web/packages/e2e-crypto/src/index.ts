@@ -180,3 +180,15 @@ export {
   type AgentKeyPair,
   type AgentKeyFile,
 } from './agentKey';
+
+export {
+  createTvPairing,
+  openTvPairingReply,
+  closeTvPairing,
+  TvPairingError,
+  type TvOffer,
+  type TvPairingAttempt,
+  type TvPairingPackage,
+} from './tvPairing';
+
+export { randomSecretKey, sealSecretBox, openSecretBox } from './secretBox';

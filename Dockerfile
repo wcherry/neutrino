@@ -15,6 +15,7 @@ RUN corepack enable
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc ./
 COPY web/package.json web/package.json
 COPY web/apps/web/package.json web/apps/web/package.json
+COPY web/apps/photos-lg/package.json web/apps/photos-lg/package.json
 COPY e2e/package.json e2e/package.json
 COPY web/packages/api-admin/package.json web/packages/api-admin/package.json
 COPY web/packages/api-calendar/package.json web/packages/api-calendar/package.json
