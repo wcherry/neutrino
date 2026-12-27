@@ -76,19 +76,30 @@ Screens are those of the Android TV app: Home, All photos, viewer, slideshow, se
   apps to support. Back on Home must go to the TV's own home screen on webOS 23 to 25 [checklist].
 - **Large library:** the owner's has over 26,000 items. The grid works out its layout and draws only what is
   near the screen. The listing is saved in IndexedDB, so the next start draws at once, and offline too.
-  Everything runs on the page's own thread except HEIC conversion; move work to a worker only if the TV
-  turns out to need it.
-- **What is kept on the TV:** the listing, covers (150 MB) and photos (300 MB). Photos are kept as the server
+  Decrypting photos and converting HEICs run in workers: on the page's own thread they froze the remote for
+  up to 3 seconds. Grouping the library stays on the page.
+- **What is kept on the TV:** the listing, covers and photos, within the **157 MB** the C4 allows the app (35% covers, 40% photos). Photos are kept as the server
   sent them, still encrypted, and are opened in memory each time; a converted HEIC is encrypted again
   under its file's own key. Covers and the listing are not encrypted, as on the server. All of it is erased when the TV
   is removed or its session ends.
 
 ### 4.1 Photos
 
-Use the 2048 px JPEG preview, then the original. HEIC originals without a preview go through `heic-to`,
-one at a time, off the main thread. That takes about 8 s at 12 megapixels and 20 s at 48, so show the
-thumbnail meanwhile, keep the converted JPEG in the cache, and have the slideshow prepare them ahead or skip them. This affects pictures that were uploaded without a preview, which may
-include many of the 600 images that are only in Drive.
+Use the 2048 px JPEG preview, then the original. Most of the owner's HEICs have no preview (2,847 of 2,853,
+451 of them from 2026), so the newest photos are the ones that need converting. `src/heif.ts` takes a HEIC
+apart and has `heic-to` convert its tiles three at a time, shrinking each as it comes; anything it doesn't
+understand is converted whole. The thumbnail shows meanwhile, and the result is kept.
+
+| On the C4 | Whole | By tiles |
+|---|---|---|
+| 12 megapixels | 8 s | 3.3 s |
+| 48 megapixels | 20 s, or out of memory | 10 s |
+
+Colours match Apple's decoding, including Display P3, which `heic-to` alone gets wrong. The TV's browser
+says `VideoDecoder` supports HEVC, but `configure` fails, so its own decoder can't be used.
+
+The lasting fix is previews: a phone or computer that holds the key could make the missing ones, and every
+client would gain. The TV can't, being view-only.
 
 ### 4.2 Video
 
@@ -154,7 +165,8 @@ From webOS 27, apps must also list the system services they call (`requiredACG`)
    - which storage survives an app update
    - does `keymanager3` work for a Developer Mode app?
 2. **Pairing**, ending with one decrypted photo on screen.
-3. **Home, grid and viewer.** Built; to be measured on the C4. Videos show their cover until step 5.
+3. **Home, grid and viewer.** Built. On the C4 with the owner's 26,683 items: 20 s for the first
+   listing, about 5 s from opening the app to Home after that. Videos show their cover until step 5.
 4. **Slideshow**, within the limits step 1 finds.
 5. **Video and Live Photos.**
 

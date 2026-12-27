@@ -2,9 +2,12 @@ import type { Disk } from './disk';
 import type { Library } from './library';
 import type { Item } from './model';
 import { HttpError, SessionEnded, Stalled, type SealedFile, type Session } from './session';
+import type { Work } from './work';
+import type { Converted } from './worker';
 
 const COVERS_IN_MEMORY = 500, PHOTOS_IN_MEMORY = 8, COVERS_AT_ONCE = 8;
-const COVER_ROOM = 150e6, PHOTO_ROOM = 300e6, TRIM_EVERY = 100, EDGE = 2048;
+/** Shares of the TV's storage for this app, leaving some for the listing and for what is being written. */
+const COVER_SHARE = 0.35, PHOTO_SHARE = 0.4, TRIM_EVERY = 100;
 
 /** Object URLs, least recently used dropped first. */
 class Urls {
@@ -30,34 +33,6 @@ export function isHeic(bytes: Uint8Array): boolean {
   return at(4) === 'ftyp' && /^(hei|hev|mif1|msf1)/.test(at(8));
 }
 
-declare global { interface Window { HeicTo?: (o: { blob: Blob; type: 'bitmap' }) => Promise<ImageBitmap> } }
-
-let converter: Promise<void> | null = null;
-/** 3 MB of script, so it is read only when there is something for it. */
-const loadConverter = () => converter ??= new Promise<void>((resolve, reject) => {
-  const script = document.createElement('script');
-  script.src = 'heic.js';
-  script.onload = () => resolve();
-  script.onerror = () => { converter = null; reject(new Error('The photo converter did not load.')); };
-  document.head.append(script);
-});
-
-async function heicToJpeg(bytes: Uint8Array): Promise<Uint8Array> {
-  if (!window.HeicTo) await loadConverter();
-  const bitmap = await window.HeicTo!({ blob: new Blob([bytes as BlobPart], { type: 'image/heic' }), type: 'bitmap' });
-  try {
-    const scale = Math.min(1, EDGE / Math.max(bitmap.width, bitmap.height)), canvas = document.createElement('canvas');
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    const context = canvas.getContext('2d')!;
-    context.imageSmoothingQuality = 'high';
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const jpeg = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.9));
-    if (!jpeg) throw new Error('The photo could not be converted.');
-    return new Uint8Array(await jpeg.arrayBuffer());
-  } finally { bitmap.close(); }
-}
-
 /** The viewer moved on before this photo's turn came. */
 export class Passed extends Error {}
 /** For the person at the TV: what is wrong with this photo. */
@@ -71,6 +46,8 @@ export function explain(e: unknown): string {
   return 'This photo can’t be opened on this TV.';
 }
 
+interface Conversion { id: string; start: () => { done: Promise<Converted>; cancel: () => void }; settle: (result: Promise<Converted>) => void }
+
 /** Covers for the grid, and photos for the full screen. */
 export class Pictures {
   private readonly covers = new Urls(COVERS_IN_MEMORY);
@@ -80,10 +57,10 @@ export class Pictures {
   private active = 0;
   private kept = 0;
   private wanted: string[] = [];
-  private conversions: { id: string; start: () => Promise<void>; drop: () => void }[] = [];
-  private converting = false;
+  private conversions: Conversion[] = [];
+  private converting: { id: string; cancel: () => void } | null = null;
 
-  constructor(private readonly session: Session, private readonly library: Library, private readonly disk: Disk) {
+  constructor(private readonly session: Session, private readonly library: Library, private readonly disk: Disk, private readonly work: Work) {
     void this.trim();
   }
 
@@ -133,7 +110,11 @@ export class Pictures {
   photo(item: Item): string | undefined { return this.photos.get(item.fileId); }
 
   /** What the viewer is showing, then what it expects to show next. */
-  expect(items: Item[]): void { this.wanted = items.map((i) => i.fileId); }
+  expect(items: Item[]): void {
+    this.wanted = items.map((i) => i.fileId);
+    // A photo that was passed by would hold up the one now showing.
+    if (this.converting && !this.wanted.includes(this.converting.id)) this.converting.cancel();
+  }
 
   /** The photo, opened and decoded: the preview when there is one, else the original. */
   loadPhoto(item: Item): Promise<string> {
@@ -150,16 +131,19 @@ export class Pictures {
   private async open(item: Item): Promise<string> {
     const kept = await this.disk.picture<SealedFile>('photos', item.fileId);
     const sealed = kept ?? await this.fetchPhoto(item);
-    let bytes: Uint8Array;
-    try { bytes = this.session.open(sealed); } catch (e) {
+    let bytes: Uint8Array, key: Uint8Array | null;
+    try {
+      key = this.session.fileKey(sealed);
+      bytes = key ? await this.work.open(sealed.body, key) : sealed.body;
+    } catch (e) {
       console.error('decrypt', e);
       throw new Unshowable('This TV’s key doesn’t open this photo.');
     }
-    if (!kept) this.keep(item, sealed);
     if (isHeic(bytes)) {
-      bytes = await this.convert(item.fileId, bytes);
-      this.keep(item, this.session.reseal(sealed, bytes));
-    }
+      const { jpeg, body } = await this.convert(item.fileId, bytes, key);
+      this.keep(item, { ...sealed, body });
+      bytes = jpeg;
+    } else if (!kept) this.keep(item, sealed);
     const blob = new Blob([bytes as BlobPart]), image = new Image(), url = URL.createObjectURL(blob);
     try {
       image.src = url;
@@ -182,30 +166,42 @@ export class Pictures {
   }
 
   private keep(item: Item, sealed: SealedFile): void {
-    void this.disk.keep('photos', item.fileId, sealed, sealed.body.length).then(() => this.disk.trim('photos', PHOTO_ROOM));
+    void this.keepPhoto(item.fileId, sealed);
   }
 
-  /** One at a time, since each takes this TV many seconds; the one on screen first, and none that was passed by. */
-  private convert(id: string, bytes: Uint8Array): Promise<Uint8Array> {
-    return new Promise((resolve, reject) => {
-      this.conversions.push({ id, start: () => heicToJpeg(bytes).then(resolve, reject), drop: () => reject(new Passed()) });
+  private async keepPhoto(id: string, sealed: SealedFile): Promise<void> {
+    const room = await this.disk.room(PHOTO_SHARE), size = sealed.body.length;
+    // One that would push out most of the others isn't worth it.
+    if (size > room / 4) return;
+    await this.disk.trim('photos', room - size);
+    await this.disk.keep('photos', id, sealed, size);
+  }
+
+  /** One at a time, since each can take most of the TV's memory; the one on screen first, and none that was passed by. */
+  private convert(id: string, bytes: Uint8Array, key: Uint8Array | null): Promise<Converted> {
+    return new Promise((resolve) => {
+      this.conversions.push({ id, start: () => this.work.convert(bytes, key), settle: resolve });
       void this.nextConversion();
     });
   }
 
   private async nextConversion(): Promise<void> {
     if (this.converting) return;
-    this.converting = true;
-    try {
-      while (this.conversions.length) {
-        this.conversions = this.conversions.filter((c) => { const wanted = this.wanted.includes(c.id); if (!wanted) c.drop(); return wanted; });
-        this.conversions.sort((a, b) => this.wanted.indexOf(a.id) - this.wanted.indexOf(b.id));
-        await this.conversions.shift()?.start();
-      }
-    } finally { this.converting = false; }
+    this.conversions = this.conversions.filter((c) => { const wanted = this.wanted.includes(c.id); if (!wanted) c.settle(Promise.reject(new Passed())); return wanted; });
+    this.conversions.sort((a, b) => this.wanted.indexOf(a.id) - this.wanted.indexOf(b.id));
+    const next = this.conversions.shift();
+    if (!next) return;
+    const { done, cancel } = next.start();
+    let passed = false;
+    this.converting = { id: next.id, cancel: () => { passed = true; cancel(); } };
+    const result = done.catch((e) => { if (passed) throw new Passed(); console.error('convert', e); throw new Unshowable('This photo couldn’t be converted for this TV.'); });
+    next.settle(result);
+    await result.catch(() => {});
+    this.converting = null;
+    void this.nextConversion();
   }
 
-  private async trim(): Promise<void> { await this.disk.trim('covers', COVER_ROOM); }
+  private async trim(): Promise<void> { await this.disk.trim('covers', await this.disk.room(COVER_SHARE)); }
 
-  clear(): void { this.waiting = []; this.wanted = []; this.covers.clear(); this.photos.clear(); }
+  clear(): void { this.waiting = []; this.expect([]); this.covers.clear(); this.photos.clear(); }
 }

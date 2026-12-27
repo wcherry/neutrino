@@ -43,6 +43,12 @@ export class Disk {
   async picture<T>(shelf: Shelf, id: string): Promise<T | undefined> { return (await this.read<{ value: T }>(shelf, id))?.value; }
   keep(shelf: Shelf, id: string, value: unknown, size: number): Promise<void> { return this.write(shelf, id, { value, size, at: Date.now() }); }
 
+  /** A share of what the TV allows this app, which can be as little as 150 MB. */
+  async room(share: number): Promise<number> {
+    const quota = await navigator.storage?.estimate?.().then((e) => e.quota, () => undefined);
+    return Math.min(quota ?? 100e6, 1e9) * share;
+  }
+
   /** Drops the oldest past `room` bytes, and answers how much is left. */
   async trim(shelf: Shelf, room = Infinity): Promise<number> {
     if (this.erased) return 0;

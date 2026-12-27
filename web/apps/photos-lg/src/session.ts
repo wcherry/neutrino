@@ -1,5 +1,5 @@
 import {
-  activeEntry, decryptFile, decryptFileKey, encryptFileNeb1, deserializeKeyring, entryForVersion, initSodium, openKeyFile,
+  activeEntry, decryptFileKey, deserializeKeyring, entryForVersion, initSodium, openKeyFile,
   serializeKeyring, wipeKeyring, type ArchivedKey, type Keyring, type SerializedKeyring, type TvPairingPackage,
 } from '@neutrino/e2e-crypto';
 import { Vault } from './vault';
@@ -195,21 +195,8 @@ export class Session {
     return { key: ref?.encryptedFileKey ?? null, version: ref?.keyVersion ?? 1, body };
   }
 
-  /** Decrypted. A file with no key predates encryption and is returned as it is. */
-  open({ key, version, body }: SealedFile): Uint8Array {
-    if (key === null) return body;
-    const dek = this.openFileKey(key, version);
-    try { return decryptFile(body, dek); } finally { dek.fill(0); }
-  }
-
-  /** Other bytes under the same key, for keeping something made from a file as safely as the file. */
-  reseal({ key, version }: SealedFile, bytes: Uint8Array): SealedFile {
-    if (key === null) return { key, version, body: bytes };
-    const dek = this.openFileKey(key, version);
-    try { return { key, version, body: encryptFileNeb1(bytes, dek) }; } finally { dek.fill(0); }
-  }
-
-  async file(id: string): Promise<Uint8Array> { return this.open(await this.sealedFile(id)); }
+  /** What decrypts it, or null for a file from before encryption. */
+  fileKey({ key, version }: SealedFile): Uint8Array | null { return key === null ? null : this.openFileKey(key, version); }
 
   /** The named version first, then the rest: some files were filed under the wrong number. */
   private openFileKey(sealed: string, version: number): Uint8Array {

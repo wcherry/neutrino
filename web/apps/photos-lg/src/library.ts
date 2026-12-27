@@ -22,6 +22,8 @@ export class Library {
   private refreshing: Promise<void> | null = null;
   private refreshedAt = 0;
   private restored = false;
+  /** The listing as it is kept: text, which the TV reads far faster than tens of thousands of objects. */
+  private saved = '';
   private readonly albumCovers = new Map<string, { count: number; item: Item }>();
   /** Original file id → its preview's. Settled once the list has been asked for, or a new TV would fetch whole originals. */
   private previews: Record<string, string> = {};
@@ -54,21 +56,23 @@ export class Library {
     const started = Date.now();
     if (!this.restored) {
       this.restored = true;
-      const [items, albums, previews] = await Promise.all([this.disk.get<Item[]>('items'), this.disk.get<Album[]>('albums'), this.disk.get<Record<string, string>>('previews')]);
+      const [items, albums, previews] = await Promise.all([this.disk.get<unknown>('items'), this.disk.get<Album[]>('albums'), this.disk.get<Record<string, string>>('previews')]);
       if (previews) this.previews = previews;
       if (albums) this.set({ albums });
-      if (items?.length) this.show(items);
-      console.info(`saved library: ${items?.length ?? 0} items in ${Date.now() - started} ms`);
+      if (typeof items === 'string') { this.saved = items; this.show(JSON.parse(items) as Item[]); }
+      console.info(`saved library: ${this.items.length} items in ${Date.now() - started} ms`);
     }
     this.previewsKnown = this.loadPreviews().catch((e) => { console.warn('previews', e); });
     const albums = this.loadAlbums().catch((e) => { console.warn('albums', e); });
     try {
       const items = await this.listing();
-      this.show(items);
-      this.set({ offline: false, error: null });
+      const text = JSON.stringify(items), changed = text !== this.saved;
+      // Working out the months again would hold up the remote, mostly for nothing.
+      if (changed || !this.state.timeline) this.show(items);
+      this.set({ offline: false, error: null, rows: homeRows(this.state.timeline!, new Date()) });
       this.refreshedAt = Date.now();
       console.info(`library: ${items.length} items, ${items.filter(isDriveOnly).length} only in Drive, in ${Date.now() - started} ms`);
-      await this.disk.set('items', items);
+      if (changed) { this.saved = text; await this.disk.set('items', text); }
     } catch (e) {
       if (e instanceof SessionEnded) return;
       console.warn('library', e);

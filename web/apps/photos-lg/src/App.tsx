@@ -11,6 +11,7 @@ import { SetupScreen, Unreadable } from './SetupScreens';
 import { Button, Message, useRemote } from './ui';
 import type { Vault } from './vault';
 import { Viewer } from './Viewer';
+import { Workers } from './work';
 
 declare const __VERSION__: string;
 
@@ -67,7 +68,7 @@ const Layer = ({ active, children }: { active: boolean; children: ReactNode }) =
 
 function Photos({ session, disk, onRemove }: { session: Session; disk: Disk; onRemove: () => void }) {
   const [library] = useState(() => new Library(session, disk));
-  const [pictures] = useState(() => new Pictures(session, library, disk));
+  const [pictures] = useState(() => new Pictures(session, library, disk, new Workers()));
   const state = useSyncExternalStore(library.subscribe, () => library.state);
   const [stack, setStack] = useState<Screen[]>([]);
   const [reveal, setReveal] = useState<Reveal | null>(null);

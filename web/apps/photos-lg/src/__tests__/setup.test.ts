@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildKeyFile, createKeyring, encryptFileKey, encryptFileNeb1, generateFileKey, initSodium, rotateKeyring, serializeKeyring, type Keyring } from '@neutrino/e2e-crypto';
+import { buildKeyFile, createKeyring, decryptFile, encryptFileKey, encryptFileNeb1, generateFileKey, initSodium, rotateKeyring, serializeKeyring, type Keyring } from '@neutrino/e2e-crypto';
 import sodium from 'libsodium-wrappers';
 import { Session, SessionEnded, Stalled, headerSafe, type Saved } from '../session';
 import { CODE_MILLIS, Setup, type SetupState } from '../setup';
@@ -9,6 +9,7 @@ import { FakeServer, FakeTv, b64u } from './fakes';
 let tv: FakeTv, server: FakeServer, ring: Keyring, setup: Setup;
 const STORED = 'nphotolg.vault';
 
+const open = async (session: Session, id: string) => { const sealed = await session.sealedFile(id); return decryptFile(sealed.body, session.fileKey(sealed)!); };
 const reach = async <S extends SetupState['step']>(step: S) => {
   await vi.waitFor(() => { if (setup.state.step !== step) throw new Error(`at ${setup.state.step}, not ${step}`); }, { timeout: 3000, interval: 2 });
   return setup.state as Extract<SetupState, { step: S }>;
@@ -96,8 +97,8 @@ describe('setting up', () => {
     server.published!.version = 4;
     const session = await paired(), dek = generateFileKey(), body = new Uint8Array([1, 2, 3]);
     server.files.set('f', { sealed: encryptFileKey(dek, ring.entries[0].publicKey), version: 4, body: encryptFileNeb1(body, dek) });
-    expect(await session.file('f')).toEqual(body);
-    await expect(session.file('missing')).rejects.toThrow('404');
+    expect(await open(session, 'f')).toEqual(body);
+    await expect(open(session, 'missing')).rejects.toThrow('404');
   });
 
   it('replaces the code before the server would stop honouring it', async () => {
@@ -133,7 +134,7 @@ describe('a TV that is set up', () => {
     await paired();
     const session = (await Session.restore(new Vault<Saved>()))!, dek = generateFileKey(), body = new Uint8Array(100).fill(7);
     server.files.set('f', { sealed: encryptFileKey(dek, old.publicKey), version: 1, body: encryptFileNeb1(body, dek) });
-    expect(await session.file('f')).toEqual(body);
+    expect(await open(session, 'f')).toEqual(body);
   });
 
   it('refreshes once for requests made together, and saves the new token', async () => {
@@ -181,9 +182,9 @@ describe('a TV that is set up', () => {
       return p;
     };
     server.stalls = 1;
-    expect(await settle(session.file('f'))).toEqual(body);
+    expect(await settle(open(session, 'f'))).toEqual(body);
     server.stalls = 2;
-    await expect(settle(session.file('f'))).rejects.toBeInstanceOf(Stalled);
+    await expect(settle(open(session, 'f'))).rejects.toBeInstanceOf(Stalled);
     expect(localStorage.getItem(STORED)).not.toBeNull();
   });
 

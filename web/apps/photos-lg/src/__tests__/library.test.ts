@@ -5,6 +5,7 @@ import { Library } from '../library';
 import { ofPhoto, type Item, type PhotoDto } from '../model';
 import { Passed, Pictures, explain, isHeic } from '../pictures';
 import { HttpError, type SealedFile, type Session } from '../session';
+import type { Work } from '../work';
 
 /** The disk as a map, since jsdom has no IndexedDB: the real one is exercised on the TV. */
 class MemoryDisk {
@@ -15,6 +16,7 @@ class MemoryDisk {
   async picture(s: 'covers' | 'photos', id: string) { return this.shelves[s].get(id); }
   async keep(s: 'covers' | 'photos', id: string, v: unknown) { this.shelves[s].set(id, v); }
   async trim() { return 0; }
+  async room() { return 1e9; }
 }
 const record = (id: string, more: Partial<PhotoDto> = {}): PhotoDto => ({ id, fileId: `f-${id}`, fileName: `${id}.jpg`, mimeType: 'image/jpeg', captureDate: '2024-05-01T00:00:00', createdAt: '2024-05-02T00:00:00', ...more });
 const file = (id: string, name = `${id}.png`) => ({ id, name, mimeType: 'image/png', createdAt: '2023-01-01T00:00:00Z' });
@@ -99,17 +101,18 @@ describe('the library', () => {
 
 describe('photos', () => {
   const HEIC = new Uint8Array([0, 0, 0, 24, ...'ftypheic'].map((c) => (typeof c === 'number' ? c : c.charCodeAt(0))));
-  let dek: Uint8Array, files: Record<string, Uint8Array | Error>, fetched: string[];
+  let work: Work, dek: Uint8Array, files: Record<string, Uint8Array | Error>, fetched: string[];
   const item = (id: string): Item => ofPhoto(record(id));
   const pictures = (previews: Record<string, string> = {}) => new Pictures({
     sealedFile: async (id: string): Promise<SealedFile> => { fetched.push(id); const f = files[id]; if (f instanceof Error) throw f; return { key: 'k', version: 1, body: encryptFileNeb1(f, dek) }; },
-    open: (s: SealedFile) => decryptFile(s.body, dek), reseal: (s: SealedFile, b: Uint8Array) => ({ ...s, body: encryptFileNeb1(b, dek) }),
-  } as unknown as Session, { previewOf: async (i: Item) => previews[i.fileId] } as unknown as Library, disk as unknown as Disk);
+    fileKey: () => dek,
+  } as unknown as Session, { previewOf: async (i: Item) => previews[i.fileId] } as unknown as Library, disk as unknown as Disk, work);
 
   beforeAll(initSodium);
   beforeEach(() => {
     dek = generateFileKey();
     fetched = [];
+    work = { open: async (body, key) => decryptFile(body, key), convert: () => { throw new Error('not a HEIC'); } };
     files = { p1: new Uint8Array([1]), 'f-a': new Uint8Array([2]), 'f-b': new Uint8Array([3]) };
     let n = 0;
     URL.createObjectURL = () => `blob:${++n}`;
@@ -139,30 +142,43 @@ describe('photos', () => {
   });
 
   it('converts HEICs one at a time, the wanted one first and none that was passed by, and only once', async () => {
-    for (const id of ['1', '2', '3', '4']) files[`f-${id}`] = new Uint8Array([...HEIC, Number(id)]);
+    for (const id of ['1', '2', '3', '4', '5']) files[`f-${id}`] = new Uint8Array([...HEIC, Number(id)]);
     let running = 0, most = 0;
-    const order: number[] = [], jpeg = new Uint8Array([9, 9]);
-    window.HeicTo = async ({ blob }) => {
+    const order: number[] = [], stopped: number[] = [], jpeg = new Uint8Array([9, 9]);
+    work.convert = (bytes, key) => {
+      const id = bytes[12];
+      let cancel = () => {};
       most = Math.max(most, ++running);
-      order.push(blob.size && (await new Promise<number>((r) => { const f = new FileReader(); f.onload = () => r(new Uint8Array(f.result as ArrayBuffer)[12]); f.readAsArrayBuffer(blob); })));
-      await new Promise((r) => setTimeout(r, 20));
-      running--;
-      return { width: 4032, height: 3024, close() {} } as ImageBitmap;
+      order.push(id);
+      const done = new Promise<void>((resolve, reject) => { setTimeout(resolve, 40); cancel = () => { stopped.push(id); reject(new Error('Stopped.')); }; })
+        .finally(() => { running--; }).then(() => ({ jpeg, body: encryptFileNeb1(jpeg, key!) }));
+      return { done, cancel };
     };
-    const sizes: number[][] = [];
-    HTMLCanvasElement.prototype.getContext = (() => ({ drawImage() {} })) as never;
-    HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, done: BlobCallback) { sizes.push([this.width, this.height]); done({ arrayBuffer: async () => jpeg.buffer } as Blob); };
-    const p = pictures();
-    p.expect([item('1'), item('2'), item('3')]);
-    const loads = ['1', '2', '3', '4'].map((id) => p.loadPhoto(item(id)).then(() => 'shown', (e) => (e instanceof Passed ? 'passed' : e)));
+    const p = pictures(), load = (id: string) => p.loadPhoto(item(id)).then(() => 'shown', (e) => (e instanceof Passed ? 'passed' : e));
+    p.expect(['1', '2', '3'].map(item));
+    const loads = ['1', '2', '3', '4', '5'].map(load);
     await vi.waitFor(() => expect(order).toEqual([1]), { interval: 2 });
-    p.expect([item('4'), item('3')]);
-    expect(await Promise.all(loads)).toEqual(['shown', 'passed', 'shown', 'shown']);
-    expect([order, most]).toEqual([[1, 4, 3], 1]);
-    expect(sizes[0]).toEqual([2048, 1536]);
+    p.expect(['5', '4', '3'].map(item));
+    expect(await Promise.all(loads)).toEqual(['passed', 'passed', 'shown', 'shown', 'shown']);
+    expect([order, stopped, most]).toEqual([[1, 5, 4, 3], [1], 1]);
     expect(kept('f-4')).toEqual(jpeg);
     await pictures().loadPhoto(item('4'));
-    expect(order.length).toBe(3);
+    expect(order.length).toBe(4);
+    // Coming back to one that was passed by starts it again.
+    p.expect([item('1')]);
+    expect(await load('1')).toBe('shown');
+  });
+
+  it('says so when a conversion fails, and goes on to the next', async () => {
+    files['f-1'] = files['f-2'] = HEIC;
+    let n = 0;
+    work.convert = () => ({ done: n++ ? Promise.resolve({ jpeg: new Uint8Array([1]), body: new Uint8Array([1]) }) : Promise.reject(new Error('damaged')), cancel() {} });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const p = pictures();
+    p.expect([item('1'), item('2')]);
+    const first = p.loadPhoto(item('1')), second = p.loadPhoto(item('2'));
+    await expect(first).rejects.toThrow(/converted/);
+    await expect(second).resolves.toMatch(/^blob:/);
   });
 
   it('explains what went wrong without showing code', () => {
