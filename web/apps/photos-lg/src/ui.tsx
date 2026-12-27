@@ -1,7 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 
-/** The remote's keys. LG sends Back as 461; Escape stands in for it on a computer. */
-export type Key = 'left' | 'right' | 'up' | 'down' | 'ok' | 'back';
+/** The remote's keys. LG sends some by number alone, Back among them; Escape stands in for it on a computer. */
+export type Key = 'left' | 'right' | 'up' | 'down' | 'ok' | 'back' | 'play' | 'pause';
+const CODES: Record<number, Key> = { 461: 'back', 415: 'play', 19: 'pause' };
 const KEYS: Record<string, Key> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'ok', Escape: 'back' };
 
 /**
@@ -22,7 +23,7 @@ export function useKeys(active: boolean, on: (key: Key, held: boolean) => void):
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      const key = e.keyCode === 461 ? 'back' : KEYS[e.key];
+      const key = CODES[e.keyCode] ?? KEYS[e.key];
       if (!key) return;
       // A held OK would open what it had just opened, and a held Back leave the app.
       if (e.repeat && (key === 'ok' || key === 'back')) { e.preventDefault(); return; }
@@ -38,7 +39,7 @@ export function useKeys(active: boolean, on: (key: Key, held: boolean) => void):
 export function useRemote(onBack: () => void, active = true): void {
   useKeys(active, (key) => {
     if (key === 'back') return onBack();
-    if (key === 'ok') return;
+    if (key === 'ok' || key === 'play' || key === 'pause') return;
     const step = key === 'left' || key === 'up' ? -1 : 1;
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => !b.closest('[inert]')), at = buttons.indexOf(document.activeElement as HTMLButtonElement);
     buttons[at < 0 ? 0 : Math.max(0, Math.min(buttons.length - 1, at + step))]?.focus();

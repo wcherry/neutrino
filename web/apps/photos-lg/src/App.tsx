@@ -8,6 +8,8 @@ import { FAVORITES, timeline as byMonth, type Album, type Item, type Timeline } 
 import { Pictures } from './pictures';
 import { HttpError, Session, SessionEnded, type Saved } from './session';
 import { SetupScreen, Unreadable } from './SetupScreens';
+import { DEFAULTS, readOptions, type Options } from './slideshow';
+import { Orders, SlideshowScreen, SlideshowSetup } from './SlideshowScreens';
 import { Button, Message, useRemote } from './ui';
 import type { Vault } from './vault';
 import { Viewer } from './Viewer';
@@ -59,7 +61,7 @@ function AlbumScreen({ library, album, active, onBack, children }: { library: Li
 
 /** What can be on screen over Home. Each is left by Back, to the one under it. */
 type Screen =
-  | { is: 'all' } | { is: 'favorites' } | { is: 'album'; album: Album } | { is: 'settings' }
+  | { is: 'all' } | { is: 'favorites' } | { is: 'album'; album: Album } | { is: 'settings' } | { is: 'slideshow' } | { is: 'playing' }
   /** The photos as they were when one was opened, so a refresh doesn't move them under the viewer. */
   | { is: 'viewer'; photos: Item[]; start: number };
 
@@ -67,11 +69,17 @@ type Screen =
 const Layer = ({ active, children }: { active: boolean; children: ReactNode }) => <div className={active ? 'layer' : 'layer under'} {...(active ? {} : { inert: '' })}>{children}</div>;
 
 function Photos({ session, disk, onRemove }: { session: Session; disk: Disk; onRemove: () => void }) {
-  const [library] = useState(() => new Library(session, disk));
-  const [pictures] = useState(() => new Pictures(session, library, disk, new Workers()));
+  const [work] = useState(() => new Workers());
+  const [library] = useState(() => new Library(session, disk, work));
+  const [pictures] = useState(() => new Pictures(session, library, disk, work));
   const state = useSyncExternalStore(library.subscribe, () => library.state);
   const [stack, setStack] = useState<Screen[]>([]);
   const [reveal, setReveal] = useState<Reveal | null>(null);
+  const [options, setOptions] = useState(DEFAULTS);
+  useEffect(() => { void disk.get('slideshow').then((kept) => { if (kept) setOptions(readOptions(kept)); }); }, [disk]);
+  const choose = (o: Options) => { setOptions(o); void disk.set('slideshow', o); };
+  /** Left and started again, the slideshow goes on through the same shuffle. */
+  const [orders] = useState(() => new Orders());
   useEffect(() => {
     const look = () => { if (!document.hidden) void library.refresh(); };
     look();
@@ -91,6 +99,8 @@ function Photos({ session, disk, onRemove }: { session: Session; disk: Disk; onR
       case 'favorites': return favorites.photos.length ? grid(favorites, 'Favorites', active) : <Notice active={active} onBack={back} title="No favorites now" />;
       case 'album': return <AlbumScreen library={library} album={screen.album} active={active} onBack={back}>{(t) => grid(t, screen.album.title, active)}</AlbumScreen>;
       case 'settings': return <Settings session={session} active={active} onRemove={onRemove} onBack={back} />;
+      case 'slideshow': return <SlideshowSetup options={options} albums={state.albums} active={active} onChange={choose} onStart={() => open({ is: 'playing' })} onBack={back} />;
+      case 'playing': return <SlideshowScreen library={library} pictures={pictures} orders={orders} options={options} active={active} onBack={back} />;
       case 'viewer': return <Viewer pictures={pictures} photos={screen.photos} start={screen.start} active={active} onBack={(i) => { setReveal({ id: screen.photos[i].id }); back(); }} />;
     }
   };
@@ -102,7 +112,7 @@ function Photos({ session, disk, onRemove }: { session: Session; disk: Disk; onR
     return (
       <Home library={library} pictures={pictures} state={state} active={active} reveal={reveal} onBack={leaveApp}
         onOpen={(row, i) => open({ is: 'viewer', photos: row.photos, start: i })} onMore={(row) => open({ is: row.key === FAVORITES ? 'favorites' : 'all' })}
-        onAlbum={(album) => open({ is: 'album', album })} onAll={() => open({ is: 'all' })} onSettings={() => open({ is: 'settings' })} />
+        onAlbum={(album) => open({ is: 'album', album })} onAll={() => open({ is: 'all' })} onSlideshow={() => open({ is: 'slideshow' })} onSettings={() => open({ is: 'settings' })} />
     );
   };
   return (

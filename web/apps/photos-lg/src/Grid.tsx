@@ -70,6 +70,7 @@ export function Grid({ pictures, timeline, title, notice, active, reveal, onOpen
       return;
     }
     if (key === 'ok') return onOpen(index);
+    if (key === 'play' || key === 'pause') return;
     const to = layout.step(index, key);
     if (to !== null) go(to, !held);
     else if (key === 'left') setRail(month);

@@ -2,6 +2,7 @@ import type { Disk } from './disk';
 import type { Library } from './library';
 import type { Item } from './model';
 import { HttpError, SessionEnded, Stalled, type SealedFile, type Session } from './session';
+import type { Slides } from './slideshow';
 import type { Work } from './work';
 import type { Converted } from './worker';
 
@@ -46,19 +47,57 @@ export function explain(e: unknown): string {
   return 'This photo can’t be opened on this TV.';
 }
 
-interface Conversion { id: string; start: () => { done: Promise<Converted>; cancel: () => void }; settle: (result: Promise<Converted>) => void }
+/** Without `cancel`, what has begun is finished, and kept for when the photo is wanted again. */
+interface Job<T> { done: Promise<T>; cancel?: () => void }
+interface Turn { id: string; start: () => Job<never>; settle: (result: Promise<never>) => void }
+
+/** Work on photos, one at a time: the one on screen first, and none that was passed by. */
+class Turns {
+  private wanted: string[] = [];
+  private waiting: Turn[] = [];
+  private now: { id: string; cancel?: () => void } | null = null;
+
+  expect(ids: string[]): void {
+    this.wanted = ids;
+    // A photo that was passed by would hold up the one now showing.
+    if (this.now && !ids.includes(this.now.id)) this.now.cancel?.();
+  }
+
+  take<T>(id: string, start: () => Job<T>): Promise<T> {
+    return new Promise<T>((settle) => {
+      this.waiting.push({ id, start, settle } as unknown as Turn);
+      void this.next();
+    });
+  }
+
+  private async next(): Promise<void> {
+    if (this.now) return;
+    this.waiting = this.waiting.filter((t) => { const wanted = this.wanted.includes(t.id); if (!wanted) t.settle(Promise.reject(new Passed())); return wanted; });
+    this.waiting.sort((a, b) => this.wanted.indexOf(a.id) - this.wanted.indexOf(b.id));
+    const turn = this.waiting.shift();
+    if (!turn) return;
+    const { done, cancel } = turn.start();
+    let passed = false;
+    this.now = { id: turn.id, cancel: cancel && (() => { passed = true; cancel(); }) };
+    const result = done.catch((e) => { throw passed ? new Passed() : e; });
+    turn.settle(result);
+    await result.catch(() => {});
+    this.now = null;
+    void this.next();
+  }
+}
 
 /** Covers for the grid, and photos for the full screen. */
-export class Pictures {
+export class Pictures implements Slides {
   private readonly covers = new Urls(COVERS_IN_MEMORY);
   private readonly photos = new Urls(PHOTOS_IN_MEMORY);
   private readonly loading = new Map<string, Promise<string>>();
   private waiting: { item: Item; done: (url: string) => void }[] = [];
   private active = 0;
-  private kept = 0;
-  private wanted: string[] = [];
-  private conversions: Conversion[] = [];
-  private converting: { id: string; cancel: () => void } | null = null;
+  private stored = 0;
+  /** Shrinking a large photo takes the TV about two seconds, and converting a HEIC longer. Neither waits for the other. */
+  private readonly openings = new Turns();
+  private readonly conversions = new Turns();
 
   constructor(private readonly session: Session, private readonly library: Library, private readonly disk: Disk, private readonly work: Work) {
     void this.trim();
@@ -92,7 +131,7 @@ export class Pictures {
     }
   }
 
-  private async loadCover(item: Item): Promise<string | null> {
+  async loadCover(item: Item): Promise<string | null> {
     const ready = this.cover(item);
     if (ready || !item.cover) return ready ?? null;
     let blob = await this.disk.picture<Blob>('covers', item.fileId);
@@ -100,7 +139,7 @@ export class Pictures {
       const { bytes } = await this.session.fetch(item.cover.replace(/^\/api\/v1/, ''));
       blob = new Blob([bytes as BlobPart]);
       void this.disk.keep('covers', item.fileId, blob, blob.size);
-      if (++this.kept % TRIM_EVERY === 0) void this.trim();
+      if (++this.stored % TRIM_EVERY === 0) void this.trim();
     }
     return this.cover(item) ?? this.covers.put(item.fileId, blob);
   }
@@ -109,11 +148,17 @@ export class Pictures {
 
   photo(item: Item): string | undefined { return this.photos.get(item.fileId); }
 
+  /** Which of these can be opened from this TV alone, by place. */
+  async kept(items: Item[]): Promise<number[]> {
+    const ids = await this.disk.ids('photos');
+    return items.flatMap((item, i) => (ids.has(item.fileId) ? [i] : []));
+  }
+
   /** What the viewer is showing, then what it expects to show next. */
   expect(items: Item[]): void {
-    this.wanted = items.map((i) => i.fileId);
-    // A photo that was passed by would hold up the one now showing.
-    if (this.converting && !this.wanted.includes(this.converting.id)) this.converting.cancel();
+    const ids = items.map((i) => i.fileId);
+    this.openings.expect(ids);
+    this.conversions.expect(ids);
   }
 
   /** The photo, opened and decoded: the preview when there is one, else the original. */
@@ -131,11 +176,12 @@ export class Pictures {
   private async open(item: Item): Promise<string> {
     const kept = await this.disk.picture<SealedFile>('photos', item.fileId);
     const sealed = kept ?? await this.fetchPhoto(item);
-    let bytes: Uint8Array, key: Uint8Array | null;
+    let bytes: Uint8Array, key: Uint8Array | null, smaller: Uint8Array | null;
     try {
       key = this.session.fileKey(sealed);
-      bytes = key ? await this.work.open(sealed.body, key) : sealed.body;
+      ({ bytes, body: smaller } = await this.openings.take(item.fileId, () => ({ done: this.work.open(sealed.body, key) })));
     } catch (e) {
+      if (e instanceof Passed) throw e;
       console.error('decrypt', e);
       throw new Unshowable('This TV’s key doesn’t open this photo.');
     }
@@ -143,7 +189,7 @@ export class Pictures {
       const { jpeg, body } = await this.convert(item.fileId, bytes, key);
       this.keep(item, { ...sealed, body });
       bytes = jpeg;
-    } else if (!kept) this.keep(item, sealed);
+    } else if (smaller || !kept) this.keep(item, smaller ? { ...sealed, body: smaller } : sealed);
     const blob = new Blob([bytes as BlobPart]), image = new Image(), url = URL.createObjectURL(blob);
     try {
       image.src = url;
@@ -177,28 +223,9 @@ export class Pictures {
     await this.disk.keep('photos', id, sealed, size);
   }
 
-  /** One at a time, since each can take most of the TV's memory; the one on screen first, and none that was passed by. */
   private convert(id: string, bytes: Uint8Array, key: Uint8Array | null): Promise<Converted> {
-    return new Promise((resolve) => {
-      this.conversions.push({ id, start: () => this.work.convert(bytes, key), settle: resolve });
-      void this.nextConversion();
-    });
-  }
-
-  private async nextConversion(): Promise<void> {
-    if (this.converting) return;
-    this.conversions = this.conversions.filter((c) => { const wanted = this.wanted.includes(c.id); if (!wanted) c.settle(Promise.reject(new Passed())); return wanted; });
-    this.conversions.sort((a, b) => this.wanted.indexOf(a.id) - this.wanted.indexOf(b.id));
-    const next = this.conversions.shift();
-    if (!next) return;
-    const { done, cancel } = next.start();
-    let passed = false;
-    this.converting = { id: next.id, cancel: () => { passed = true; cancel(); } };
-    const result = done.catch((e) => { if (passed) throw new Passed(); console.error('convert', e); throw new Unshowable('This photo couldn’t be converted for this TV.'); });
-    next.settle(result);
-    await result.catch(() => {});
-    this.converting = null;
-    void this.nextConversion();
+    return this.conversions.take(id, () => this.work.convert(bytes, key))
+      .catch((e) => { if (e instanceof Passed) throw e; console.error('convert', e); throw new Unshowable('This photo couldn’t be converted for this TV.'); });
   }
 
   private async trim(): Promise<void> { await this.disk.trim('covers', await this.disk.room(COVER_SHARE)); }

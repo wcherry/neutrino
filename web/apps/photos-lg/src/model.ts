@@ -56,13 +56,13 @@ export function originalOf(previewName: string): string | null {
   return parts.length === 3 && parts[1] === 'preview' && parts[2] === 'jpg' ? parts[0] : null;
 }
 
-/** Newest first, with the clips of Live Photos hidden: they belong to their stills. */
+/** Newest first, always in the same order, with the clips of Live Photos hidden: they belong to their stills. */
 export function visible(items: Item[]): Item[] {
   const clips = new Set<string>(), pairs = new Set<string>();
   for (const item of items) { if (item.clip) clips.add(item.clip); if (item.pair && isPhoto(item)) pairs.add(item.pair); }
   return items
     .filter((item) => !isVideo(item) || !(clips.has(item.fileId) || (item.pair && pairs.has(item.pair))))
-    .sort((a, b) => dateOf(b) - dateOf(a) || b.created - a.created);
+    .sort((a, b) => dateOf(b) - dateOf(a) || b.created - a.created || (a.id < b.id ? -1 : 1));
 }
 
 export interface Month { key: string; title: string; subtitle: string; /** Its first photo's place in the whole list. */ start: number; count: number }
