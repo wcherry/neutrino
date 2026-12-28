@@ -659,6 +659,20 @@
       "section": "none"
     },
     {
+      "key": "dayAtAGlance.settings",
+      "type": {
+        "kind": "object",
+        "maxBytes": 16384
+      },
+      "default": null,
+      "sync": "plain",
+      "scopes": [
+        "user"
+      ],
+      "label": "Day at a Glance settings",
+      "section": "none"
+    },
+    {
       "key": "ai.apiKey",
       "type": {
         "kind": "string",
