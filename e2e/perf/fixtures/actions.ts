@@ -188,6 +188,38 @@ export async function toggleFilterChip(page: Page, label: string): Promise<void>
   await page.getByRole('group', { name: 'Filter files' }).getByText(label, { exact: true }).click();
 }
 
+// ── Search ──────────────────────────────────────────────────────────────────
+
+/** Open the command palette and return its search field and its rows for `text`. */
+export async function openPalette(page: Page): Promise<{ search: Locator; hits: (text: string) => Locator }> {
+  await page.getByRole('button', { name: 'Search and commands' }).click();
+  const palette = page.getByRole('dialog', { name: 'Search and commands' });
+  const search = palette.getByRole('combobox');
+  await expect(search).toBeFocused();
+  return { search, hits: (text) => palette.getByRole('option').filter({ hasText: text }) };
+}
+
+/**
+ * Build the search index for what the spec seeded, and wait until `text` is found in it.
+ *
+ * The index syncs in the background and then not again for five minutes, and signing in already
+ * spent that sync on an empty account. Without this the search runs against an empty index.
+ */
+export async function indexSeededFiles(page: Page, text: string): Promise<void> {
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('neutrino:search:lastSync:')) localStorage.removeItem(key);
+    }
+  });
+  await page.goto('/drive');
+  const { search, hits } = await openPalette(page);
+  await expect(async () => {
+    await search.fill('');
+    await search.fill(text);
+    await expect(hits(text).first()).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: RENDER_TIMEOUT });
+}
+
 // ── Editors ─────────────────────────────────────────────────────────────────
 
 /**
@@ -211,11 +243,41 @@ export async function openDoc(page: Page, fileId: string): Promise<void> {
     .toBeVisible({ timeout: RENDER_TIMEOUT });
 }
 
+/**
+ * Click a button in the Docs toolbar, wherever the toolbar has put it.
+ *
+ * At the suite's viewport the toolbar does not fit, so it folds groups into one button each, from
+ * the far end back (issue #57). A folded group's buttons are in a panel that opens from it and
+ * stays open while it is used.
+ */
+export async function clickDocTool(page: Page, group: string, title: string): Promise<void> {
+  const tool = page.getByTitle(title, { exact: true });
+  const folded = page.locator('[data-tool][data-folded]').getByRole('button', { name: group, exact: true });
+  await expect(tool.or(folded).first()).toBeVisible();
+  if (!(await tool.isVisible())) await folded.click();
+  await tool.click();
+}
+
+/**
+ * Open a sheet and wait for the grid to paint — which it does before the workbook is in. Follow
+ * with `waitForSheetContent` for anything that edits.
+ */
 export async function openSheet(page: Page, fileId: string): Promise<void> {
   await page.goto(`/sheets/editor?id=${fileId}`);
   await expect(page.locator('[data-type="cell"][id="A1"]')).toBeVisible({
     timeout: RENDER_TIMEOUT,
   });
+}
+
+/**
+ * Wait until an open sheet accepts edits: its stored workbook has been applied.
+ *
+ * Until then the editor is locked (issue #265) and ignores a right-click, among others. The main
+ * thread can be idle all through that, while the file downloads and is parsed in a worker, so
+ * `waitForIdle` alone does not cover it.
+ */
+export async function waitForSheetContent(page: Page): Promise<void> {
+  await expect(page.getByTestId('formula-bar-input')).toBeEditable({ timeout: RENDER_TIMEOUT });
 }
 
 export async function openSlides(page: Page, fileId: string): Promise<void> {

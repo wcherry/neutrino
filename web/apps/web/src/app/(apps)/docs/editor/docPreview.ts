@@ -45,6 +45,7 @@ export function renderDocFirstPage(
   return renderElementPreview(page, {
     width: widthPx,
     height: heightPx,
+    sliceChildrenOf: '.ProseMirror',
     style: { transform: 'none', backgroundImage: 'none' },
   });
 }

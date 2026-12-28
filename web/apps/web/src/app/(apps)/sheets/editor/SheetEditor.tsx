@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 
 import type { CellSet } from './cellSet';
 import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo, useDeferredValue } from 'react';
+import { afterNextPaint } from '@/lib/yieldToMain';
 import { flushSync } from 'react-dom';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useEditorExit } from '@/lib/editorReturn';
@@ -471,6 +472,7 @@ export function SheetEditor() {
         for (const [id, cell] of data) {
             if (cell.edit) continue;
             const prevCell = prev.get(id);
+            if (prevCell === cell) continue;
             // prevCell.edit means the cell just committed (typing set edit: true on every
             // keystroke so prev captured the typed raw — raw equality alone won't catch it)
             if (!prevCell
@@ -479,7 +481,8 @@ export function SheetEditor() {
                 || prevCell.colSpan !== cell.colSpan
                 || prevCell.rowSpan !== cell.rowSpan
                 || prevCell.mergeAnchor !== cell.mergeAnchor
-                || JSON.stringify(prevCell.cellStyle) !== JSON.stringify(cell.cellStyle)) {
+                || (prevCell.cellStyle !== cell.cellStyle
+                    && JSON.stringify(prevCell.cellStyle) !== JSON.stringify(cell.cellStyle))) {
                 changed.push({
                     id,
                     raw: cell.raw ?? '',
@@ -1033,7 +1036,8 @@ export function SheetEditor() {
             if (i !== -1) sheets.sheetsDataRef.current[i] = to;
         };
         for (const { before, after } of rewritten) swapSheet(before, after);
-        history.pushToUndo(new Map(prev), rewritten.length === 0 ? undefined : {
+        // Not a copy: the shift built new maps, and `prev` is never changed in place.
+        history.pushToUndo(prev, rewritten.length === 0 ? undefined : {
             undo: () => { for (const { before, after } of rewritten) swapSheet(after, before); },
             redo: () => { for (const { before, after } of rewritten) swapSheet(before, after); },
         });
@@ -1075,8 +1079,7 @@ export function SheetEditor() {
     // Inserts beside, or deletes, the rows or columns `contextMenuTargets` picks
     // for `cellId`, then offers the same edit to Redo, which repeats it on
     // whatever is selected by then (see useHistory's repeat).
-    const structuralEdit = useCallback((axis: HeaderAxis, edit: 'before' | 'after' | 'delete', cellId: string) => {
-        const targets = contextMenuTargets(axis, cellId);
+    const structuralEdit = useCallback((axis: HeaderAxis, edit: 'before' | 'after' | 'delete', cellId: string, targets = contextMenuTargets(axis, cellId)) => {
         if (targets.length === 0) return;
         if (edit === 'delete') {
             // Descending, so removing one never renumbers those still to go.
@@ -1094,13 +1097,17 @@ export function SheetEditor() {
     const structuralEditRef = useRef(structuralEdit);
     structuralEditRef.current = structuralEdit;
 
-    const contextInsert = useCallback((axis: HeaderAxis, side: 'before' | 'after') => {
-        if (contextMenu) structuralEdit(axis, side, contextMenu.cellId);
-    }, [contextMenu, structuralEdit]);
+    // Every cell below or beside the edit moves, which takes a moment on a large sheet, so the
+    // menu is let close first. What to act on is settled now, not after that frame.
+    const contextStructuralEdit = useCallback((axis: HeaderAxis, edit: 'before' | 'after' | 'delete') => {
+        if (!contextMenu) return;
+        const { cellId } = contextMenu;
+        const targets = contextMenuTargets(axis, cellId);
+        afterNextPaint(() => structuralEditRef.current(axis, edit, cellId, targets));
+    }, [contextMenu, contextMenuTargets]);
 
-    const contextDelete = useCallback((axis: HeaderAxis) => {
-        if (contextMenu) structuralEdit(axis, 'delete', contextMenu.cellId);
-    }, [contextMenu, structuralEdit]);
+    const contextInsert = useCallback((axis: HeaderAxis, side: 'before' | 'after') => contextStructuralEdit(axis, side), [contextStructuralEdit]);
+    const contextDelete = useCallback((axis: HeaderAxis) => contextStructuralEdit(axis, 'delete'), [contextStructuralEdit]);
 
     const handleInsertRowAbove = useCallback(() => contextInsert('row', 'before'), [contextInsert]);
     const handleInsertRowBelow = useCallback(() => contextInsert('row', 'after'), [contextInsert]);

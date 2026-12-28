@@ -22,6 +22,7 @@ import {
   scrollThrough,
   setCell,
   waitForIdle,
+  waitForSheetContent,
 } from '../fixtures/actions';
 
 /** Rows of formulas in the L fixture, each column summing the literals above. */
@@ -195,6 +196,7 @@ test.describe('D — sheets', () => {
       },
       async (s) => {
         await openSheet(page, sheets.L.id);
+        await waitForSheetContent(page);
         await waitForIdle(page);
         await s.resetMetrics();
 

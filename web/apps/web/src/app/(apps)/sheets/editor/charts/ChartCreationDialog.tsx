@@ -166,7 +166,7 @@ export function ChartCreationDialog({
                     <div className={styles.dialogRight}>
                         <div className={styles.dialogPreviewLabel}>Preview</div>
                         <div className={styles.dialogPreview}>
-                            <ChartRenderer def={previewDef} data={data} />
+                            <ChartRenderer def={previewDef} data={data} preview />
                         </div>
                     </div>
                 </div>

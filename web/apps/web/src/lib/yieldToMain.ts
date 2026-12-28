@@ -13,6 +13,11 @@ export function yieldToMain(): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, 0));
 }
 
+/** Runs `work` once the frame being prepared is on screen, so a menu closes before what it started. */
+export function afterNextPaint(work: () => void): void {
+  requestAnimationFrame(() => setTimeout(work, 0));
+}
+
 /** Tracks one stretch of work; `due()` once it has run for `budgetMs` since the last yield. */
 export function createSlicer(budgetMs = 12): { due(): boolean; yield(): Promise<void> } {
   let start = performance.now();

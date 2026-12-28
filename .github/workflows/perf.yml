@@ -53,7 +53,7 @@ jobs:
         if: always()
         run: |
           latest="$(ls -td perf-runs/*/ | head -1)"
-          if [ -f "${latest}perf/summary.md" ]; then cat "${latest}perf/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "${latest}perf/perf-summary.md" ]; then cat "${latest}perf/perf-summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

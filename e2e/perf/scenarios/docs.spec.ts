@@ -15,7 +15,7 @@ import { expect, test } from '../fixtures/perf';
 import { signIn } from '../fixtures/session';
 import { seedDoc } from '../fixtures/seed';
 import { SCALE } from '../fixtures/env';
-import { openDoc, typeSlowly, waitForIdle } from '../fixtures/actions';
+import { clickDocTool, openDoc, typeSlowly, waitForIdle } from '../fixtures/actions';
 
 
 test.describe('C — docs editor', () => {
@@ -116,6 +116,25 @@ test.describe('C — docs editor', () => {
     );
 
     // ── C5 ────────────────────────────────────────────────────────────────
+    // Every pass edits the same stored file, and "Heading 1" on a document that is already Heading 1
+    // turns it *off*. So each pass opens the document until it comes back all Normal: undoing the
+    // heading at the end of a pass instead raced the next pass's navigation against the autosave,
+    // and the pass after a lost race waited for a heading it had just removed.
+    const openWithoutHeadings = async () => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await openDoc(page, docs.L.id);
+        await waitForIdle(page);
+        if ((await editor.locator('h1').count()) === 0) return;
+        await editor.click();
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.locator('select[title="Paragraph style"]').selectOption('Normal');
+        // Long enough for the autosave's two-second debounce to have fired. Not a wait for its
+        // request: there is none when this puts back exactly what is stored.
+        await waitForIdle(page, 5_000, 120_000);
+      }
+      throw new Error('the document still has headings after three resets');
+    };
+
     await perf.scenario(
       {
         id: 'C5',
@@ -124,8 +143,7 @@ test.describe('C — docs editor', () => {
         budgets: { inp: 200 },
       },
       async (s) => {
-        await openDoc(page, docs.L.id);
-        await waitForIdle(page);
+        await openWithoutHeadings();
         await editor.click();
         await page.keyboard.press('ControlOrMeta+a');
         await s.resetMetrics();
@@ -143,12 +161,10 @@ test.describe('C — docs editor', () => {
           await expect(editor.locator('h1').first()).toBeVisible({ timeout: 60_000 });
         });
         await page.waitForTimeout(500);
-        // Back to Normal, so the next repeat starts from the same document.
-        // Every iteration of this scenario edits the same file, and a heading
-        // applied five times over is not the same measurement as the first.
-        await page.locator('select[title="Paragraph style"]').selectOption('Normal');
       },
     );
+    // C6 and C8 measure the same document.
+    await openWithoutHeadings();
 
     // ── C6 ────────────────────────────────────────────────────────────────
     await perf.scenario(
@@ -168,11 +184,11 @@ test.describe('C — docs editor', () => {
         const before = await tables.count();
 
         await s.time('insertTable', async () => {
-          await page.getByTitle('Insert table').click();
+          await clickDocTool(page, 'Insert', 'Insert table');
           await expect(tables).toHaveCount(before + 1, { timeout: 30_000 });
         });
         await s.time('growTable', async () => {
-          for (let i = 0; i < 5; i += 1) await page.getByTitle('Add row').click();
+          for (let i = 0; i < 5; i += 1) await clickDocTool(page, 'Table', 'Add row');
           await expect(tables.first().locator('tr')).toHaveCount(8, { timeout: 30_000 });
         });
 

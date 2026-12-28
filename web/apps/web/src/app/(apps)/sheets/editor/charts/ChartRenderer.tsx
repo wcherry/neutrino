@@ -24,6 +24,7 @@ import {
     extractChartData,
     thinForDisplay,
     CHART_COLORS,
+    MAX_PREVIEW_POINTS,
     computeHistogramBins,
     computeWaterfallBars,
     normalize100Percent,
@@ -37,6 +38,8 @@ interface ChartRendererProps {
     data: Map<string, CellProps>;
     width?: number;
     height?: number;
+    /** Drawn in the chart dialog, over and over as it changes: fewer categories, no animation. */
+    preview?: boolean;
 }
 
 // ── Legend position mapper ────────────────────────────────────────────────────
@@ -161,8 +164,8 @@ function SunburstChart({ labels, values, colors, showLabels, axisTextColor }: Su
 
 // ── ChartRenderer ─────────────────────────────────────────────────────────────
 
-export function ChartRenderer({ def, data, width, height }: ChartRendererProps) {
-    const { labels, datasets } = thinForDisplay(def.type, extractChartData(def, data));
+export function ChartRenderer({ def, data, width, height, preview = false }: ChartRendererProps) {
+    const { labels, datasets } = thinForDisplay(def.type, extractChartData(def, data), preview ? MAX_PREVIEW_POINTS : undefined);
     const legendProps = getLegendProps(def.legendPosition);
 
     // Resolve theme
@@ -253,7 +256,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                     <Tooltip />
                     {legendProps && <Legend {...legendProps} />}
                     {visibleDatasets.map((ds, i) => (
-                        <Bar key={ds.name} dataKey={ds.name}
+                        <Bar isAnimationActive={!preview} key={ds.name} dataKey={ds.name}
                             fill={ds.color ?? palette[i % palette.length]}>
                             {showDL && <LabelList dataKey={ds.name} position={dlPosition as 'top'} style={dlStyle} />}
                         </Bar>
@@ -275,7 +278,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                     <Tooltip />
                     {legendProps && <Legend {...legendProps} />}
                     {visibleDatasets.map((ds, i) => (
-                        <Bar key={ds.name} dataKey={ds.name}
+                        <Bar isAnimationActive={!preview} key={ds.name} dataKey={ds.name}
                             fill={ds.color ?? palette[i % palette.length]}>
                             {showDL && <LabelList dataKey={ds.name} position="right" style={dlStyle} />}
                         </Bar>
@@ -302,7 +305,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                         const markerSize = (sd?.markerSize ?? 3);
                         const showMarker = (sd?.markerStyle ?? 'circle') !== 'none';
                         return (
-                            <Line key={ds.name} type="monotone" dataKey={ds.name}
+                            <Line isAnimationActive={!preview} key={ds.name} type="monotone" dataKey={ds.name}
                                 stroke={ds.color ?? palette[i % palette.length]}
                                 strokeWidth={strokeWidth}
                                 dot={showMarker ? { r: markerSize } : false}
@@ -332,7 +335,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                         const sd = getSeriesDef(ds.name);
                         const strokeWidth = (sd?.lineThickness ?? 2);
                         return (
-                            <Area key={ds.name} type="monotone" dataKey={ds.name}
+                            <Area isAnimationActive={!preview} key={ds.name} type="monotone" dataKey={ds.name}
                                 stroke={color} fill={color} fillOpacity={0.3} strokeWidth={strokeWidth}>
                                 {showDL && <LabelList dataKey={ds.name} position={dlPosition as 'top'} style={dlStyle} />}
                             </Area>
@@ -353,7 +356,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
         return wrap(
             <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                    <Pie
+                    <Pie isAnimationActive={!preview}
                         data={pieData}
                         dataKey="value"
                         nameKey="name"
@@ -398,7 +401,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                     <ZAxis range={[40, 40]} />
                     <Tooltip cursor={{ strokeDasharray: '3 3' }} />
                     {legendProps && <Legend {...legendProps} />}
-                    <Scatter
+                    <Scatter isAnimationActive={!preview}
                         name={datasets[0]?.name ?? 'Data'}
                         data={scatterData}
                         fill={datasets[0]?.color ?? palette[0]}
@@ -434,14 +437,14 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                         const strokeWidth = (seriesDef?.lineThickness ?? 2);
                         if (seriesType === 'line' || seriesType === 'area') {
                             return (
-                                <Line key={ds.name} type="monotone" dataKey={ds.name}
+                                <Line isAnimationActive={!preview} key={ds.name} type="monotone" dataKey={ds.name}
                                     stroke={color} strokeWidth={strokeWidth} dot={{ r: 3 }} yAxisId={yAxisId}>
                                     {showDL && <LabelList dataKey={ds.name} position={dlPosition as 'top'} style={dlStyle} />}
                                 </Line>
                             );
                         }
                         return (
-                            <Bar key={ds.name} dataKey={ds.name} fill={color} yAxisId={yAxisId}>
+                            <Bar isAnimationActive={!preview} key={ds.name} dataKey={ds.name} fill={color} yAxisId={yAxisId}>
                                 {showDL && <LabelList dataKey={ds.name} position={dlPosition as 'top'} style={dlStyle} />}
                             </Bar>
                         );
@@ -468,7 +471,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                     <Tooltip />
                     {legendProps && <Legend {...legendProps} />}
                     {visibleDatasets.map((ds, i) => (
-                        <Bar key={ds.name} dataKey={ds.name} stackId="stack"
+                        <Bar isAnimationActive={!preview} key={ds.name} dataKey={ds.name} stackId="stack"
                             fill={ds.color ?? palette[i % palette.length]}>
                             {showDL && <LabelList dataKey={ds.name} position="center" style={dlStyle} />}
                         </Bar>
@@ -490,7 +493,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                     <Tooltip />
                     {legendProps && <Legend {...legendProps} />}
                     {visibleDatasets.map((ds, i) => (
-                        <Bar key={ds.name} dataKey={ds.name} stackId="stack"
+                        <Bar isAnimationActive={!preview} key={ds.name} dataKey={ds.name} stackId="stack"
                             fill={ds.color ?? palette[i % palette.length]}>
                             {showDL && <LabelList dataKey={ds.name} position="center" style={dlStyle} />}
                         </Bar>
@@ -515,7 +518,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                     <Tooltip formatter={(v) => `${Number(v).toFixed(1)}%`} />
                     {legendProps && <Legend {...legendProps} />}
                     {normalizedDatasets.map((ds, i) => (
-                        <Bar key={ds.name} dataKey={ds.name} stackId="stack"
+                        <Bar isAnimationActive={!preview} key={ds.name} dataKey={ds.name} stackId="stack"
                             fill={ds.color ?? palette[i % palette.length]}>
                             {showDL && (
                                 <LabelList dataKey={ds.name} position="center" style={dlStyle}
@@ -542,7 +545,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                     <Tooltip formatter={(v) => `${Number(v).toFixed(1)}%`} />
                     {legendProps && <Legend {...legendProps} />}
                     {normalizedDatasets.map((ds, i) => (
-                        <Bar key={ds.name} dataKey={ds.name} stackId="stack"
+                        <Bar isAnimationActive={!preview} key={ds.name} dataKey={ds.name} stackId="stack"
                             fill={ds.color ?? palette[i % palette.length]}>
                             {showDL && (
                                 <LabelList dataKey={ds.name} position="center" style={dlStyle}
@@ -576,7 +579,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                     <ZAxis dataKey="z" range={[20, 400]} name={datasets[2]?.name ?? 'Size'} />
                     <Tooltip cursor={{ strokeDasharray: '3 3' }} />
                     {legendProps && <Legend {...legendProps} />}
-                    <Scatter name={datasets[0]?.name ?? 'Data'} data={bubbleData}
+                    <Scatter isAnimationActive={!preview} name={datasets[0]?.name ?? 'Data'} data={bubbleData}
                         fill={datasets[0]?.color ?? palette[0]} fillOpacity={0.7} />
                 </ScatterChart>
             </ResponsiveContainer>
@@ -599,7 +602,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                     <XAxis dataKey="label" tick={{ fontSize: 9, fill: axisTextColor }} angle={-30} textAnchor="end">{xLabel}</XAxis>
                     <YAxis tick={{ fontSize: 11, fill: axisTextColor }} allowDecimals={false}>{yLabel}</YAxis>
                     <Tooltip />
-                    <Bar dataKey="count" fill={datasets[0]?.color ?? palette[0]} name="Frequency">
+                    <Bar isAnimationActive={!preview} dataKey="count" fill={datasets[0]?.color ?? palette[0]} name="Frequency">
                         {showDL && <LabelList dataKey="count" position="top" style={dlStyle} />}
                     </Bar>
                 </BarChart>
@@ -715,8 +718,8 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
                         }}
                     />
                     {legendProps && <Legend {...legendProps} />}
-                    <Bar dataKey="invisible" stackId="w" fill="transparent" stroke="none" legendType="none" />
-                    <Bar dataKey="value" stackId="w"
+                    <Bar isAnimationActive={!preview} dataKey="invisible" stackId="w" fill="transparent" stroke="none" legendType="none" />
+                    <Bar isAnimationActive={!preview} dataKey="value" stackId="w"
                         fill={palette[0]}
                         shape={(props: { x?: number; y?: number; width?: number; height?: number; payload?: { isTotal?: boolean; positive?: boolean } }) => {
                             const { x = 0, y = 0, width: w = 0, height: h = 0, payload } = props;
@@ -764,7 +767,7 @@ export function ChartRenderer({ def, data, width, height }: ChartRendererProps) 
         }
         return wrap(
             <ResponsiveContainer width="100%" height="100%">
-                <Treemap
+                <Treemap isAnimationActive={!preview}
                     data={coloredData}
                     dataKey="value"
                     aspectRatio={4 / 3}

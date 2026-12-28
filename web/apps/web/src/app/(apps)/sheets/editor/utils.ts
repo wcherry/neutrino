@@ -22,9 +22,20 @@ export function alphaToNum(alpha: string): number {
 }
 
 export function parseCellId(id: string): { col: number; row: number } | null {
-    const match = id.match(/^([A-Z]+)(\d+)$/);
-    if (!match) return null;
-    return { col: alphaToNum(match[1]), row: parseInt(match[2], 10) };
+    // By hand rather than by regex: inserting a row asks this of every cell on the sheet.
+    let i = 0, col = 0, row = 0;
+    for (; i < id.length; i++) {
+        const letter = id.charCodeAt(i) - 64;
+        if (letter < 1 || letter > 26) break;
+        col = col * 26 + letter;
+    }
+    if (i === 0 || i === id.length) return null;
+    for (; i < id.length; i++) {
+        const digit = id.charCodeAt(i) - 48;
+        if (digit < 0 || digit > 9) return null;
+        row = row * 10 + digit;
+    }
+    return { col, row };
 }
 
 function isPopulatedCell(cell: CellProps | undefined): boolean {
@@ -334,9 +345,10 @@ export function expandRange(start: string, end: string): string[] {
     const c1 = alphaToNum(s[1]), r1 = parseInt(s[2]);
     const c2 = alphaToNum(e[1]), r2 = parseInt(e[2]);
     const cells: string[] = [];
-    for (let c = c1; c <= c2; c++)
-        for (let r = r1; r <= r2; r++)
-            cells.push(`${numToAlpha(c)}${r}`);
+    for (let c = c1; c <= c2; c++) {
+        const col = numToAlpha(c);
+        for (let r = r1; r <= r2; r++) cells.push(`${col}${r}`);
+    }
     return cells;
 }
 
@@ -501,7 +513,7 @@ export function getSelectionSubset(ids: Set<string>, data: Map<string, CellProps
 
 export function parseDeps(raw: string): string[] {
     if (raw && !raw.startsWith('=')) return [];
-    const deps = new Set<string>();
+    const references: string[][] = [];
     // Skip cross-sheet references (SheetName!CellRef or 'Sheet Name'!CellRef).
     // We do not track cross-sheet deps in the within-sheet dependency graph.
     const withoutCrossSheet = raw
@@ -515,10 +527,11 @@ export function parseDeps(raw: string): string[] {
         const start = match[1].replace(/\$/g, '');
         if (match[2]) {
             const end = match[2].replace(/\$/g, '');
-            expandRange(start, end).forEach(id => deps.add(id));
+            references.push(expandRange(start, end));
         } else {
-            deps.add(start);
+            references.push([start]);
         }
     }
-    return Array.from(deps);
+    // One reference names each cell once; only several can overlap.
+    return references.length === 1 ? references[0] : Array.from(new Set(references.flat()));
 }
