@@ -11,7 +11,7 @@
  * `useDocumentPreview` decides *when*; this file only knows *how*.
  */
 
-import { createSlicer } from './yieldToMain';
+import { createSlicer, yieldToMain } from './yieldToMain';
 
 /** The longest edge of a stored preview, in pixels — the size uploads use too. */
 export const PREVIEW_MAX_EDGE = 512;
@@ -174,6 +174,7 @@ async function toSvgInSlices(
     decodeURIComponent(shell.slice(shell.indexOf(',') + 1)),
     'image/svg+xml',
   );
+  await slicer.yield();
   const target = doc.querySelector(selector);
   if (!target) return toSvg(element, options);
   target.append(SLICE_MARK);
@@ -215,6 +216,8 @@ export async function renderElementPreview(
   // the library in each editor's first-load JS (route-budgets.json), including
   // Drawing's and Diagrams', which never rasterise their DOM.
   const { toCanvas, toSvg } = await import('html-to-image');
+  // Otherwise this carries on in the task that has just evaluated the library.
+  await yieldToMain();
   const below = options.height ? elementsBelow(element, height) : null;
   const render = {
     width,

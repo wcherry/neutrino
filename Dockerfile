@@ -13,6 +13,7 @@ RUN corepack enable
 # The workspace root is the repo root, so `web/` and `e2e/` keep their real
 # paths here — the pnpm lockfile keys its importers on them.
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc ./
+COPY patches/ patches/
 COPY web/package.json web/package.json
 COPY web/apps/web/package.json web/apps/web/package.json
 COPY web/apps/photos-lg/package.json web/apps/photos-lg/package.json
