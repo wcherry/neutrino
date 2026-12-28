@@ -109,6 +109,8 @@ export interface PreferenceValues {
   'onboarding.toursSeen': TourId[];
   /** `pending` from the moment the server creates the account until the welcome wizard is finished or closed. */
   'onboarding.welcome': 'pending' | 'done';
+  /** Written by the separate Day at a Glance app, whose server owns the shape. Nothing here reads it. */
+  'dayAtAGlance.settings': Record<string, unknown> | null;
   'ai.apiKey': string;
   'library.sheets.cfTemplates': unknown[];
   'library.sheets.cfVariables': unknown[];

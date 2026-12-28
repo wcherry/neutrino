@@ -111,6 +111,8 @@ pub const PLAIN: &[Spec] = &[
     Spec { key: "drive.quickAccessDays", kind: Kind::Enum(&["3", "7", "30", "90"]), scopes: USER_ORG },
     Spec { key: "onboarding.toursSeen", kind: Kind::Set(TOURS), scopes: USER },
     Spec { key: "onboarding.welcome", kind: Kind::Enum(&[WELCOME_PENDING, WELCOME_DONE]), scopes: USER },
+    // Day at a Glance is a separate app that signs in with Neutrino. Its server owns the fields inside.
+    Spec { key: "dayAtAGlance.settings", kind: Kind::Object { max_bytes: 16384 }, scopes: USER },
 ];
 
 pub fn spec(key: &str) -> Option<&'static Spec> {
@@ -232,6 +234,15 @@ mod tests {
         assert!(check("onboarding.welcome", json!("later")).is_err());
         assert!(check("onboarding.welcome", json!(true)).is_err());
         let scopes = spec("onboarding.welcome").expect("declared").scopes;
+        assert!(scopes.user && !scopes.org && !scopes.team);
+    }
+
+    #[test]
+    fn day_at_a_glance_keeps_one_object_only_the_user_sets() {
+        assert!(check("dayAtAGlance.settings", json!({ "newsTopics": ["science", "personal finance"] })).is_ok());
+        assert!(check("dayAtAGlance.settings", json!(["science"])).is_err());
+        assert!(check("dayAtAGlance.settings", json!({ "blob": "x".repeat(16384) })).is_err());
+        let scopes = spec("dayAtAGlance.settings").expect("declared").scopes;
         assert!(scopes.user && !scopes.org && !scopes.team);
     }
 
