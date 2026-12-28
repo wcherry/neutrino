@@ -291,13 +291,13 @@ export function shiftReferencesFromOtherSheet(
 }
 
 /** Gives a different answer each time it is asked. */
-const VOLATILE = /\b(RAND|RANDBETWEEN|RANDARRAY|NOW)\s*\(/i;
+export const VOLATILE = /\b(RAND|RANDBETWEEN|RANDARRAY|NOW)\s*\(/i;
 
 /**
  * Which formulas read each cell, in the order of `formulaIds`. Worked out per distinct formula
  * text, not per formula: twenty totals of one column are one list, shared by every cell in it.
  */
-function dependentsOf(cells: Map<string, CellProps>, formulaIds: string[]): Map<string, string[]> {
+export function dependentsOf(cells: Map<string, CellProps>, formulaIds: string[]): Map<string, string[]> {
     const order = new Map<string, number>();
     const readersByRaw = new Map<string, string[]>();
     formulaIds.forEach((id, i) => {

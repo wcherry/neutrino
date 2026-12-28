@@ -74,12 +74,15 @@ test.describe('D — sheets', () => {
         id: 'D2',
         title: 'Scroll vertically and horizontally on the L sheet',
         fixture: `L (${SCALE.cells.L} cells)`,
-        // loafMax: the longest frame while the sheet loads (stage 5's D2 target).
-        budgets: { scrollDownDroppedRatio: 0.1, scrollAcrossDroppedRatio: 0.1, loafMax: 200 },
+        // loadLongestTask is the sheet opening, before the scroll; loafMax is the scroll alone.
+        budgets: { scrollDownDroppedRatio: 0.1, scrollAcrossDroppedRatio: 0.1, loafMax: 200, loadLongestTask: 200 },
       },
       async (s) => {
         await openSheet(page, sheets.L.id);
+        await waitForSheetContent(page);
         await waitForIdle(page);
+        s.record('loadLongestTask', await page.evaluate(() =>
+          Math.max(0, ...(window.__perf?.longTasks ?? []).map((task) => task.duration))));
         await s.resetMetrics();
 
         await s.frameRate('scrollDown', () =>
@@ -101,6 +104,7 @@ test.describe('D — sheets', () => {
       },
       async (s) => {
         await openSheet(page, sheets.L.id);
+        await waitForSheetContent(page);
         await waitForIdle(page);
         await s.resetMetrics();
 
@@ -126,6 +130,7 @@ test.describe('D — sheets', () => {
       },
       async (s) => {
         await openSheet(page, sheets.M.id);
+        await waitForSheetContent(page);
         await waitForIdle(page);
         await s.resetMetrics();
 
@@ -158,6 +163,7 @@ test.describe('D — sheets', () => {
       },
       async (s) => {
         await openSheet(page, sheets.L.id);
+        await waitForSheetContent(page);
         await waitForIdle(page);
 
         // Select before opening the panel: a new rule takes the current
@@ -235,6 +241,7 @@ test.describe('D — sheets', () => {
       },
       async (s) => {
         await openSheet(page, sheets.M.id);
+        await waitForSheetContent(page);
         await waitForIdle(page);
         await s.resetMetrics();
 
@@ -262,6 +269,7 @@ test.describe('D — sheets', () => {
       },
       async (s) => {
         await openSheet(page, sheets.L.id);
+        await waitForSheetContent(page);
         await waitForIdle(page);
         await s.resetMetrics();
 
@@ -293,6 +301,7 @@ test.describe('D — sheets', () => {
       },
       async (s) => {
         await openSheet(page, sheets.L.id);
+        await waitForSheetContent(page);
         await waitForIdle(page);
         await s.resetMetrics();
 
