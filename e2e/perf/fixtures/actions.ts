@@ -188,6 +188,46 @@ export async function toggleFilterChip(page: Page, label: string): Promise<void>
   await page.getByRole('group', { name: 'Filter files' }).getByText(label, { exact: true }).click();
 }
 
+// ── Navigation ──────────────────────────────────────────────────────────────
+
+/** What is on screen once a page has arrived: a visible element, holding `text` if given. */
+export interface Arrival {
+  selector: string;
+  text?: string;
+}
+
+/**
+ * Click `link` and return the milliseconds from that click to `arrival` being painted.
+ *
+ * Timed in the page. From out here the clock also runs while Playwright finds the link, checks it
+ * is stable and polls for the result, which on a slow runner came to as much as the navigation.
+ * The click's own timestamp is when the input arrived, so time it spent queued behind a busy main
+ * thread still counts.
+ */
+export async function timeNavigation(page: Page, link: Locator, arrival: Arrival): Promise<number> {
+  await page.evaluate(({ selector, text }) => {
+    const arrived = () => Array.from(document.querySelectorAll(selector))
+      .some((el) => el.checkVisibility() && (!text || !!el.textContent?.includes(text)));
+    // Something already on screen says nothing about the page being navigated to.
+    if (arrived()) throw new Error(`"${selector}" is on screen before the navigation`);
+    const store = window as unknown as { __hop?: Promise<number> };
+    store.__hop = new Promise((resolve) => {
+      window.addEventListener('click', (click) => {
+        const check = () => {
+          // A task queued from a frame callback runs once that frame is painted.
+          if (arrived()) setTimeout(() => resolve(performance.now() - click.timeStamp), 0);
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }, { capture: true, once: true });
+    });
+  }, arrival);
+  await link.click();
+  await expect(page.locator(arrival.selector).filter({ hasText: arrival.text ?? '' }).first())
+    .toBeVisible({ timeout: RENDER_TIMEOUT });
+  return page.evaluate(() => (window as unknown as { __hop: Promise<number> }).__hop);
+}
+
 // ── Search ──────────────────────────────────────────────────────────────────
 
 /** Open the command palette and return its search field and its rows for `text`. */

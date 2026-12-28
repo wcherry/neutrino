@@ -16,7 +16,9 @@ import { signIn } from '../fixtures/session';
 import { seedFiles } from '../fixtures/seed';
 import { SCALE } from '../fixtures/env';
 import {
+  type Arrival,
   driveRows,
+  timeNavigation,
   waitForFirstRow,
   waitForIdle,
 } from '../fixtures/actions';
@@ -110,27 +112,11 @@ test.describe('A — shell and navigation', () => {
     const session = await signIn(request, page, 'a4');
     await seedFiles(session, 'S');
 
-    const hops: { label: string; href: string; ready: (p: typeof page) => Promise<void> }[] = [
-      {
-        label: 'docs',
-        href: '/docs',
-        ready: async (p) => expect(p.getByRole('heading', { level: 1 })).toContainText('Documents'),
-      },
-      {
-        label: 'sheets',
-        href: '/sheets',
-        ready: async (p) => expect(p.getByRole('heading', { level: 1 })).toContainText('Spreadsheets'),
-      },
-      {
-        label: 'calendar',
-        href: '/calendar',
-        ready: async (p) => expect(p.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible(),
-      },
-      {
-        label: 'drive',
-        href: '/drive',
-        ready: async (p) => waitForFirstRow(p),
-      },
+    const hops: { label: string; link: string; arrival: Arrival }[] = [
+      { label: 'docs', link: 'Docs', arrival: { selector: 'h1', text: 'Documents' } },
+      { label: 'sheets', link: 'Sheets', arrival: { selector: 'h1', text: 'Spreadsheets' } },
+      { label: 'calendar', link: 'Calendar', arrival: { selector: '[data-testid="period-label"]' } },
+      { label: 'drive', link: 'My Drive', arrival: { selector: '[role="listitem"][aria-label^="perf-file-"]' } },
     ];
 
     await perf.scenario(
@@ -147,19 +133,9 @@ test.describe('A — shell and navigation', () => {
         await s.resetMetrics();
 
         const sidebar = page.getByRole('navigation', { name: 'Primary navigation' });
-        const labels: Record<string, string> = {
-          docs: 'Docs',
-          sheets: 'Sheets',
-          calendar: 'Calendar',
-          drive: 'My Drive',
-        };
-
         let worst = 0;
         for (const hop of hops) {
-          const start = Date.now();
-          await sidebar.getByRole('link', { name: labels[hop.label] }).click();
-          await hop.ready(page);
-          const elapsed = Date.now() - start;
+          const elapsed = await timeNavigation(page, sidebar.getByRole('link', { name: hop.link }), hop.arrival);
           s.record(`hop_${hop.label}`, elapsed);
           worst = Math.max(worst, elapsed);
         }
