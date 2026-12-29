@@ -10,6 +10,7 @@ use yrs::{ReadTxn, StateVector, Transact, Update};
 use crate::docs::collab::repository::CollabRepository;
 use crate::docs::collab::state::{CollabState, DocRoom};
 use crate::shared::collab_protocol::{read_var_bytes, read_varint, write_var_bytes, write_varint};
+use crate::shared::live_access::{FileAccess, LiveAccess};
 use crate::shared::TokenService;
 
 /// Encode a y-websocket SyncStep2 message (full state sent to new client).
@@ -66,6 +67,9 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
 /// Speaks the y-websocket protocol, so edits and cursors are exchanged as CRDT updates and
 /// converge without a server-side merge. Authenticates from `?token=<jwt>`, since a browser
 /// cannot set headers on a WebSocket handshake.
+///
+/// Drive's own rules decide who gets in: owners and editors write, anyone else who can open the
+/// file follows, and access is read again while the socket is open.
 #[utoipa::path(
     get,
     path = "/api/v1/docs/{id}/ws",
@@ -76,6 +80,7 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
     responses(
         (status = 101, description = "WebSocket upgrade — y-websocket protocol for real-time collaboration"),
         (status = 401, description = "Unauthorized"),
+        (status = 404, description = "No such file, or no access to it"),
     ),
     tag = "docs-collab"
 )]
@@ -87,30 +92,13 @@ pub async fn collab_ws(
     collab_state: web::Data<Arc<CollabState>>,
     collab_repo: web::Data<Arc<CollabRepository>>,
     token_service: web::Data<Arc<TokenService>>,
+    file_access: web::Data<Arc<FileAccess>>,
 ) -> Result<HttpResponse, actix_web::Error> {
     let file_id = path.into_inner();
 
-    // Authenticate via ?token=<jwt> query param (standard for WebSocket auth)
-    let token = req.uri().query().and_then(|q| {
-        q.split('&')
-            .find(|kv| kv.starts_with("token="))
-            .map(|kv| kv["token=".len()..].to_string())
-    });
-
-    let _claims = match token {
-        Some(ref t) => match token_service.validate_access_token(t) {
-            Ok(c) => c,
-            Err(_) => {
-                return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
-                    "error": {"code": "UNAUTHORIZED", "message": "Invalid token"}
-                })));
-            }
-        },
-        None => {
-            return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
-                "error": {"code": "UNAUTHORIZED", "message": "Token required"}
-            })));
-        }
+    let mut live = match LiveAccess::open(&req, &file_id, &token_service, &file_access).await {
+        Ok(live) => live,
+        Err(refusal) => return Ok(refusal),
     };
 
     let room = collab_state.get_or_create_room(&file_id);
@@ -140,6 +128,14 @@ pub async fn collab_ws(
             .aggregate_continuations()
             .max_continuation_size(16 * 1024 * 1024);
 
+        // Before anything else, so a follower's editor never offers its copy to the room.
+        if let Some(notice) = live.read_only_notice() {
+            if session.binary(notice).await.is_err() {
+                decrement_and_save(&room_clone, &repo_clone, &file_id_clone).await;
+                return;
+            }
+        }
+
         // Send full document state to the newly connected client (SyncStep2)
         let initial_state = {
             let txn = room_clone.doc.transact();
@@ -154,6 +150,7 @@ pub async fn collab_ws(
             return;
         }
 
+        let mut closing = None;
         loop {
             tokio::select! {
                 msg = stream.next() => {
@@ -179,6 +176,21 @@ pub async fn collab_ws(
                                     }
                                 }
                                 Some(ParsedMessage::Update(update_bytes)) => {
+                                    match live.may_write().await {
+                                        Ok(true) => {}
+                                        Ok(false) => {
+                                            if let Some(notice) = live.read_only_notice() {
+                                                if session.binary(notice).await.is_err() {
+                                                    break;
+                                                }
+                                            }
+                                            continue;
+                                        }
+                                        Err(reason) => {
+                                            closing = Some(reason);
+                                            break;
+                                        }
+                                    }
                                     // Apply update to the shared doc, then broadcast to peers
                                     {
                                         let mut txn = room_clone.doc.transact_mut();
@@ -216,6 +228,17 @@ pub async fn collab_ws(
                         _ => {}
                     }
                 }
+                _ = live.due() => {
+                    if let Err(reason) = live.recheck().await {
+                        closing = Some(reason);
+                        break;
+                    }
+                    if let Some(notice) = live.read_only_notice() {
+                        if session.binary(notice).await.is_err() {
+                            break;
+                        }
+                    }
+                }
                 Ok(broadcast) = rx.recv() => {
                     if session.binary(broadcast).await.is_err() {
                         break;
@@ -224,6 +247,9 @@ pub async fn collab_ws(
             }
         }
 
+        if let Some(reason) = closing {
+            let _ = session.close(Some(reason)).await;
+        }
         decrement_and_save(&room_clone, &repo_clone, &file_id_clone).await;
     });
 

@@ -9,6 +9,7 @@ import {
   encodeSyncStep1,
   encodeUpdate,
   encodeAwarenessMessage,
+  MESSAGE_READ_ONLY,
   colorFromName,
   HEARTBEAT_INTERVAL_MS,
   STALE_TIMEOUT_MS,
@@ -37,7 +38,12 @@ export interface PresenceState {
    * Only the writer should autosave or create versions.
    */
   isLocalWriter: boolean;
+  /** True when the server says this person may follow the document but not change it. */
+  readOnly: boolean;
 }
+
+/** When someone who can't write "joined", for writer election: after everybody who can. */
+const NEVER_THE_WRITER = Number.MAX_SAFE_INTEGER;
 
 interface AwarenessPayload {
   clientId: string;
@@ -71,6 +77,11 @@ export function usePresence({
   const [remoteUsers, setRemoteUsers] = useState<RemoteUser[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const [syncReady, setSyncReady] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
+  const readOnlyRef = useRef(false);
+  // Whether the Y.Doc holds anything the room has too. Someone read-only who arrives in an empty
+  // room is shown the stored file from a copy the room never hears about.
+  const sharedContentRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const clientIdRef = useRef<string>(
     Math.random().toString(36).slice(2) + Date.now().toString(36)
@@ -102,7 +113,7 @@ export function usePresence({
    * updates is idempotent on the server, so flushing twice is harmless.
    */
   const flushPendingUpdates = useCallback(() => {
-    if (!pendingUpdatesRef.current) return;
+    if (!pendingUpdatesRef.current || readOnlyRef.current) return;
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     pendingUpdatesRef.current = false;
@@ -118,7 +129,7 @@ export function usePresence({
         clientId: clientIdRef.current,
         user: { name: userName, color: myColor },
         cursor,
-        joinedAt: localJoinedAtRef.current,
+        joinedAt: readOnlyRef.current ? NEVER_THE_WRITER : localJoinedAtRef.current,
         ...(disconnecting ? { disconnecting: true } : {}),
       };
       const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
@@ -138,6 +149,31 @@ export function usePresence({
     console.log('[collab] connecting to WS for doc', docId);
     seedSentRef.current = false;
     pendingUpdatesRef.current = false;
+    sharedContentRef.current = false;
+    readOnlyRef.current = false;
+    setReadOnly(false);
+
+    /**
+     * Apply what the room sent. If all this client holds is its own unshared copy of the stored
+     * file, that copy goes first: the room's is the same document under other ids, and merging the
+     * two would show it twice.
+     */
+    const applyFromRoom = (update: Uint8Array) => {
+      ydoc.transact(() => {
+        if (!sharedContentRef.current) {
+          const arriving = new Y.Doc();
+          Y.applyUpdate(arriving, update);
+          if (arriving.getXmlFragment('default').length > 0) {
+            const body = ydoc.getXmlFragment('default');
+            if (readOnlyRef.current && body.length > 0) body.delete(0, body.length);
+            sharedContentRef.current = true;
+          }
+          arriving.destroy();
+        }
+        Y.applyUpdate(ydoc, update);
+      });
+    };
+
     const ws = new WebSocket(wsUrl);
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
@@ -190,7 +226,7 @@ export function usePresence({
           console.log('[collab] received SyncStep2, update size:', updateBytes.length, 'bytes');
           shouldBroadcastRef.current = false;
           try {
-            Y.applyUpdate(ydoc, updateBytes);
+            applyFromRoom(updateBytes);
           } catch (err) {
             console.error('[collab] failed to apply SyncStep2 update:', err);
           }
@@ -202,7 +238,7 @@ export function usePresence({
           console.log('[collab] received Update from peer, size:', updateBytes.length, 'bytes');
           shouldBroadcastRef.current = false;
           try {
-            Y.applyUpdate(ydoc, updateBytes);
+            applyFromRoom(updateBytes);
           } catch (err) {
             console.error('[collab] failed to apply peer Update:', err);
           }
@@ -246,6 +282,11 @@ export function usePresence({
         } catch {
           // Ignore malformed awareness messages
         }
+      } else if (msgType === MESSAGE_READ_ONLY) {
+        readOnlyRef.current = true;
+        setReadOnly(true);
+        // Peers may have heard from us already, as somebody who could be the writer.
+        sendAwarenessRef.current(null);
       } else {
         console.warn('[collab] unknown message type:', msgType);
       }
@@ -254,7 +295,7 @@ export function usePresence({
     // ── Observe Y.Doc and send Updates when local edits happen ──
     const onYDocUpdate = (update: Uint8Array, origin: unknown) => {
       // Only broadcast updates that originated locally (not from applying remote updates)
-      if (!shouldBroadcastRef.current) return;
+      if (!shouldBroadcastRef.current || readOnlyRef.current) return;
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
@@ -268,6 +309,7 @@ export function usePresence({
         return;
       }
       seedSentRef.current = true;
+      sharedContentRef.current = true;
       console.log('[collab] local Y.Doc update, sending to server, size:', update.length, 'bytes');
       ws.send(encodeUpdate(update));
     };
@@ -372,7 +414,7 @@ export function usePresence({
   // Tiebreak by clientId (lexicographic) so exactly one client wins.
   // Unknown joinedAt (legacy peer) is treated as 0 — they win by default to
   // avoid two clients writing simultaneously in mixed-version sessions.
-  const isLocalWriter = remoteUsers.every(u => {
+  const isLocalWriter = !readOnly && remoteUsers.every(u => {
     const remoteJoinedAt = u.joinedAt ?? 0;
     if (localJoinedAtRef.current === remoteJoinedAt) {
       return clientIdRef.current < u.clientId;
@@ -380,5 +422,5 @@ export function usePresence({
     return localJoinedAtRef.current < remoteJoinedAt;
   });
 
-  return { remoteUsers, isConnected, syncReady, isLocalWriter };
+  return { remoteUsers, isConnected, syncReady, isLocalWriter, readOnly };
 }

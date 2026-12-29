@@ -10,6 +10,7 @@ pub mod drive_events;
 pub mod errors;
 pub mod file_events;
 pub mod helper;
+pub mod live_access;
 pub mod logger;
 pub mod mail;
 pub mod pagination;

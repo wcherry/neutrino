@@ -8,7 +8,10 @@ use tokio::sync::broadcast;
 use crate::drive::permissions::service::PermissionsService;
 use crate::drive::storage::native_types::LIST;
 use crate::drive::storage::service::StorageService;
+use crate::shared::live_access::FileAccess;
 use crate::shared::ApiError;
+
+pub use crate::shared::live_access::Access;
 
 /// A message for every socket on a file but the one that sent it.
 #[derive(Clone, Debug)]
@@ -70,12 +73,6 @@ impl RelayState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    Read,
-    Write,
-}
-
 /// The file kinds the relay serves. A list is the only one so far; another app joins by being
 /// added here and following the snapshot rules in agent_docs/lists-app.md.
 const RELAYED_MIME_TYPES: &[&str] = &[LIST];
@@ -83,55 +80,26 @@ const RELAYED_MIME_TYPES: &[&str] = &[LIST];
 /// Answers "may this user use the relay for this file, and how?" from Drive's own rules, so
 /// sharing and unsharing a file governs its live channel exactly as it governs its body.
 pub struct RelayAccess {
-    permissions: Arc<PermissionsService>,
-    storage: Arc<StorageService>,
+    files: FileAccess,
 }
 
 impl RelayAccess {
     pub fn new(permissions: Arc<PermissionsService>, storage: Arc<StorageService>) -> Self {
         RelayAccess {
-            permissions,
-            storage,
+            files: FileAccess::new(permissions, storage),
         }
     }
 
-    /// `Ok(None)` when the file does not exist, is in the trash, is not a relayed kind, or the
-    /// user has no access to it. `Err` when the question could not be answered (the database
-    /// failed): that is not a refusal, and the caller must not end anyone's access over it.
+    /// `FileAccess::check`, for the kinds the relay serves.
     pub fn check(&self, user_id: &str, file_id: &str) -> Result<Option<Access>, ApiError> {
-        let Some(file) = self.storage.find_file_any_user(file_id)? else {
-            return Ok(None);
-        };
-        if file.deleted_at.is_some() || !RELAYED_MIME_TYPES.contains(&file.mime_type.as_str()) {
-            return Ok(None);
-        }
-        let role = self
-            .permissions
-            .get_effective_role(user_id, "file", file_id)?;
-        Ok(role.as_deref().map(access_for_role))
-    }
-}
-
-/// Writing matches the autosave endpoint: owners and editors. Everyone else who can open the
-/// file follows along read-only.
-pub fn access_for_role(role: &str) -> Access {
-    match role {
-        "owner" | "editor" => Access::Write,
-        _ => Access::Read,
+        self.files
+            .check_kind(user_id, file_id, |mime| RELAYED_MIME_TYPES.contains(&mime))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_owners_and_editors_write() {
-        assert_eq!(access_for_role("owner"), Access::Write);
-        assert_eq!(access_for_role("editor"), Access::Write);
-        assert_eq!(access_for_role("commenter"), Access::Read);
-        assert_eq!(access_for_role("viewer"), Access::Read);
-    }
 
     #[test]
     fn a_room_lives_while_someone_is_in_it() {

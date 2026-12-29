@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tracing::warn;
 
 use crate::shared::collab_protocol::{read_varint, write_varint};
+use crate::shared::live_access::{FileAccess, LiveAccess};
 use crate::shared::TokenService;
 use crate::sheets::presence::state::SheetPresenceState;
 
@@ -44,6 +45,9 @@ fn parse_message(data: &[u8]) -> ParsedMessage {
 /// Awareness only: it carries who is here and where their selection is, not cell edits — a
 /// sheet's content is saved through the Drive autosave endpoint rather than merged as a CRDT.
 /// Authenticates from `?token=<jwt>`.
+///
+/// Drive's own rules decide who gets in: owners and editors write, anyone else who can open the
+/// file follows, and access is read again while the socket is open.
 #[utoipa::path(
     get,
     path = "/api/v1/sheets/{id}/ws",
@@ -54,6 +58,7 @@ fn parse_message(data: &[u8]) -> ParsedMessage {
     responses(
         (status = 101, description = "WebSocket upgrade — awareness-only presence protocol"),
         (status = 401, description = "Unauthorized"),
+        (status = 404, description = "No such file, or no access to it"),
     ),
     tag = "sheets-presence"
 )]
@@ -64,29 +69,14 @@ pub async fn sheet_presence_ws(
     path: web::Path<String>,
     presence_state: web::Data<Arc<SheetPresenceState>>,
     token_service: web::Data<Arc<TokenService>>,
+    file_access: web::Data<Arc<FileAccess>>,
 ) -> Result<HttpResponse, actix_web::Error> {
     let sheet_id = path.into_inner();
 
-    let token = req.uri().query().and_then(|q| {
-        q.split('&')
-            .find(|kv| kv.starts_with("token="))
-            .map(|kv| kv["token=".len()..].to_string())
-    });
-
-    match token {
-        Some(ref t) => {
-            if token_service.validate_access_token(t).is_err() {
-                return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
-                    "error": {"code": "UNAUTHORIZED", "message": "Invalid token"}
-                })));
-            }
-        }
-        None => {
-            return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
-                "error": {"code": "UNAUTHORIZED", "message": "Token required"}
-            })));
-        }
-    }
+    let mut live = match LiveAccess::open(&req, &sheet_id, &token_service, &file_access).await {
+        Ok(live) => live,
+        Err(refusal) => return Ok(refusal),
+    };
 
     let room = presence_state.get_or_create_room(&sheet_id);
     room.session_count.fetch_add(1, Ordering::SeqCst);
@@ -108,6 +98,7 @@ pub async fn sheet_presence_ws(
             return;
         }
 
+        let mut closing = None;
         loop {
             tokio::select! {
                 msg = stream.next() => {
@@ -132,6 +123,14 @@ pub async fn sheet_presence_ws(
                                     let _ = room_clone.tx.send(msg);
                                 }
                                 ParsedMessage::CellUpdate(cell_bytes) => {
+                                    match live.may_write().await {
+                                        Ok(true) => {}
+                                        Ok(false) => continue,
+                                        Err(reason) => {
+                                            closing = Some(reason);
+                                            break;
+                                        }
+                                    }
                                     let mut msg = Vec::new();
                                     write_varint(&mut msg, 2);
                                     msg.extend_from_slice(&cell_bytes);
@@ -149,6 +148,12 @@ pub async fn sheet_presence_ws(
                         _ => {}
                     }
                 }
+                _ = live.due() => {
+                    if let Err(reason) = live.recheck().await {
+                        closing = Some(reason);
+                        break;
+                    }
+                }
                 Ok(broadcast) = rx.recv() => {
                     if session.binary(broadcast).await.is_err() {
                         break;
@@ -157,6 +162,9 @@ pub async fn sheet_presence_ws(
             }
         }
 
+        if let Some(reason) = closing {
+            let _ = session.close(Some(reason)).await;
+        }
         room_clone.session_count.fetch_sub(1, Ordering::SeqCst);
     });
 

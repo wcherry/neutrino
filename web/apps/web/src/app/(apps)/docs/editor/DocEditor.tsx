@@ -752,6 +752,8 @@ export function DocEditor() {
    */
   const [bodyReady, setBodyReady] = useState(false);
   const bodyReadyRef = useRef(false);
+  /** The server says this person may follow the document but not change it (`usePresence`). */
+  const readOnlyRef = useRef(false);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const pageResizeObsRef = useRef<ResizeObserver | null>(null);
   // Drive's picture of this document: page one, redrawn when page one changes.
@@ -1167,6 +1169,8 @@ export function DocEditor() {
       // the load below skip the stored body as "unsaved changes". What the
       // collab room syncs in lands in the Y.Doc, which the load checks itself.
       if (!bodyReadyRef.current) return;
+      // Following along: what changes here is other people's work, and theirs to save.
+      if (readOnlyRef.current) return;
       // Only marked dirty here; the document is serialised when the save runs, not per keystroke.
       pendingContent.current = '';
       // A transition: the first edit flipping the status would otherwise re-render the whole editor
@@ -1196,7 +1200,7 @@ export function DocEditor() {
   (editorRef as React.MutableRefObject<typeof editor>).current = editor;
 
   // ── Presence / cursor awareness + Yjs doc sync (feature gap #4) ─────────────
-  const { remoteUsers, syncReady, isLocalWriter } = usePresence({
+  const { remoteUsers, syncReady, isLocalWriter, readOnly } = usePresence({
     docId,
     userName: currentUser?.name ?? 'Anonymous',
     authToken,
@@ -1214,6 +1218,7 @@ export function DocEditor() {
   // needing to re-create them (avoids stale closure issues with debounce timers).
   const isLocalWriterRef = useRef(true);
   isLocalWriterRef.current = isLocalWriter;
+  readOnlyRef.current = readOnly;
 
   // When we're not the writer, find which remote user holds the write lock so
   // we can highlight their avatar with a ring.
@@ -1478,12 +1483,14 @@ export function DocEditor() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [officeMode, editor, officeContent, syncReady, ydoc]);
 
-  // The editor mounts read-only (issue #265); this opens it once the body is in.
+  // The editor mounts read-only (issue #265); this opens it once the body is in, for someone who
+  // may edit. For anyone else it stays shut: the server would drop their changes (#381).
   // `setEditable` redraws, which also swaps the placeholder's loading text.
   useEffect(() => {
-    if (!editor || !bodyReady || editor.isEditable) return;
-    editor.setEditable(true, false);
-  }, [editor, bodyReady]);
+    const editable = bodyReady && !readOnly;
+    if (!editor || editor.isEditable === editable) return;
+    editor.setEditable(editable, false);
+  }, [editor, bodyReady, readOnly]);
 
   // `_meta` is applied once per document — the first stored content we see for
   // it wins. A later refetch must not reapply it, or a stale response would put
@@ -2691,7 +2698,7 @@ export function DocEditor() {
             className={styles.saveBtn}
             onClick={handleManualSave}
             disabled={officeVersionMutation.isPending || !isLocalWriter}
-            title={isLocalWriter ? 'Save version (Ctrl+S)' : 'Another collaborator is the active writer'}
+            title={isLocalWriter ? 'Save version (Ctrl+S)' : readOnly ? 'You can view this document but not edit it' : 'Another collaborator is the active writer'}
           >
             Save
           </button>

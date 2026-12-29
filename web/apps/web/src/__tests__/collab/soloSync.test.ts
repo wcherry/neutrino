@@ -15,6 +15,7 @@ import { readVarint } from '@neutrino/collab-core';
 import { useSheetPresence, type CellSyncItem } from '@/hooks/useSheetPresence';
 import { useSlidePresence } from '@/hooks/useSlidePresence';
 import { usePresence } from '@/hooks/usePresence';
+import { useDiagramCollab } from '@/app/(apps)/diagrams/editor/hooks/useDiagramCollab';
 
 const TOKEN = 'test-token';
 
@@ -276,5 +277,131 @@ describe('usePresence — Y.Doc sync', () => {
     act(() => { ydoc.getText('content').insert(1, 'b'); });
 
     expect(syncMessages(ws, 2)).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Followers: people who can open the file but not change it (#381)
+// ---------------------------------------------------------------------------
+
+/** The server's "permission denied", as it sends it. */
+const READ_ONLY = new Uint8Array([2, 0, 9, ...new TextEncoder().encode('read-only')]);
+
+/** A Yjs sync message from the server: 1 is the room's full state, 2 a peer's edit. */
+function syncMessage(subType: 1 | 2, update: Uint8Array): Uint8Array {
+  const len = update.length;
+  const head = len < 128 ? [len] : [(len & 0x7f) | 0x80, len >> 7];
+  return new Uint8Array([0, subType, ...head, ...update]);
+}
+
+function body(ydoc: Y.Doc): string {
+  return ydoc.getXmlFragment('default').toString();
+}
+
+function write(ydoc: Y.Doc, text: string) {
+  const p = new Y.XmlElement('paragraph');
+  p.insert(0, [new Y.XmlText(text)]);
+  ydoc.getXmlFragment('default').push([p]);
+}
+
+describe('usePresence — following without edit access', () => {
+  async function follow(ydoc: Y.Doc) {
+    const hook = renderHook(() =>
+      usePresence({ docId: 'd1', userName: 'Me', authToken: TOKEN, editor: null, enabled: true, ydoc })
+    );
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const ws = FakeWebSocket.instances[0];
+    await act(async () => { ws.onopen?.(); });
+    ws.sent = [];
+    await act(async () => { ws.receive(READ_ONLY); });
+    return { hook, ws };
+  }
+  const empty = () => syncMessage(1, Y.encodeStateAsUpdate(new Y.Doc()));
+
+  it('never sends content, alone or with company', async () => {
+    const ydoc = new Y.Doc();
+    const { hook, ws } = await follow(ydoc);
+    await act(async () => { ws.receive(empty()); });
+    expect(hook.result.current).toMatchObject({ readOnly: true, syncReady: true });
+    act(() => { write(ydoc, 'stored'); });
+    await act(async () => { ws.receive(peerAwareness('peer-1')); });
+    act(() => { write(ydoc, 'more'); });
+    act(() => { hook.unmount(); });
+    expect(syncMessages(ws, 2)).toHaveLength(0);
+  });
+
+  it('shows the document once when an editor arrives after them', async () => {
+    const ydoc = new Y.Doc();
+    const { ws } = await follow(ydoc);
+    await act(async () => { ws.receive(empty()); });
+    act(() => { write(ydoc, 'stored'); }); // the editor showing the stored file
+
+    const editor = new Y.Doc();
+    write(editor, 'stored');
+    await act(async () => { ws.receive(syncMessage(2, Y.encodeStateAsUpdate(editor))); });
+    expect(body(ydoc)).toBe('<paragraph>stored</paragraph>');
+
+    const before = Y.encodeStateVector(editor);
+    write(editor, 'new');
+    await act(async () => { ws.receive(syncMessage(2, Y.encodeStateAsUpdate(editor, before))); });
+    expect(body(ydoc)).toBe(body(editor));
+  });
+
+  it('is never the writer, whoever came first', async () => {
+    const { hook, ws } = await follow(new Y.Doc());
+    expect(hook.result.current.isLocalWriter).toBe(false);
+    const announced = jsonMessages(ws, 1).at(-1)!;
+    expect(announced.joinedAt).toBe(Number.MAX_SAFE_INTEGER);
+
+    // On the other side: an editor who joined later than the follower did still saves.
+    FakeWebSocket.instances = [];
+    const other = renderHook(() =>
+      usePresence({ docId: 'd1', userName: 'Ed', authToken: TOKEN, editor: null, enabled: true, ydoc: new Y.Doc() })
+    );
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await act(async () => {
+      FakeWebSocket.instances[0].receive(peerAwareness('follower', { joinedAt: announced.joinedAt }));
+    });
+    expect(other.result.current.isLocalWriter).toBe(true);
+  });
+
+  it('keeps shared work on screen when an editor is made a viewer', async () => {
+    const ydoc = new Y.Doc();
+    const hook = renderHook(() =>
+      usePresence({ docId: 'd1', userName: 'Me', authToken: TOKEN, editor: null, enabled: true, ydoc })
+    );
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const ws = FakeWebSocket.instances[0];
+    await act(async () => { ws.receive(empty()); });
+    act(() => { write(ydoc, 'mine'); });
+    await act(async () => { ws.receive(READ_ONLY); });
+    const peer = new Y.Doc();
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(ydoc));
+    const before = Y.encodeStateVector(peer);
+    write(peer, 'theirs');
+    await act(async () => { ws.receive(syncMessage(2, Y.encodeStateAsUpdate(peer, before))); });
+    expect(body(ydoc)).toBe(body(peer));
+    expect(hook.result.current.readOnly).toBe(true);
+  });
+});
+
+describe('useDiagramCollab — following without edit access', () => {
+  it('sends no changes and still shows other people\'s', async () => {
+    const onRemoteDocument = vi.fn();
+    const hook = renderHook(() =>
+      useDiagramCollab({ diagramId: 'g1', userName: 'Me', authToken: TOKEN, enabled: true, onRemoteDocument })
+    );
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const ws = FakeWebSocket.instances[0];
+    await act(async () => { ws.onopen?.(); ws.receive(READ_ONLY); });
+    await act(async () => { ws.receive(peerAwareness('peer-1')); });
+    act(() => { hook.result.current.broadcastDocument({ mine: true } as never); });
+
+    const peer = new Y.Doc();
+    peer.getText('content').insert(0, '{"theirs":true}');
+    await act(async () => { ws.receive(syncMessage(2, Y.encodeStateAsUpdate(peer))); });
+    expect(onRemoteDocument).toHaveBeenLastCalledWith({ theirs: true });
+    act(() => { hook.unmount(); });
+    expect(syncMessages(ws, 2)).toHaveLength(0);
   });
 });
