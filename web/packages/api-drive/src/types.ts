@@ -234,7 +234,8 @@ export interface FolderCreateRequest {
 
 export interface FolderUpdateRequest {
   name?: string;
-  parentId?: string;
+  /** Move into folder (null = move to root) */
+  parentId?: string | null;
   isStarred?: boolean;
 }
 

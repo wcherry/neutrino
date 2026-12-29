@@ -31,6 +31,8 @@ import styles from './MoveFolderDialog.module.css';
 interface Props {
   itemName: string;
   currentFolderId?: string | null;
+  /** What is being moved. Left out of the list: a folder can't go inside itself. */
+  movingIds?: string[];
   /**
    * Teams the item may be moved into. Empty (the default) offers My Drive alone, which is what
    * every caller moving a folder or a selection gets: the server moves one *file* into a team and
@@ -75,6 +77,7 @@ interface Location {
 export function MoveFolderDialog({
   itemName,
   currentFolderId,
+  movingIds = [],
   teams = [],
   onMove,
   onPick,
@@ -115,7 +118,7 @@ export function MoveFolderDialog({
   const isLoading = team ? library.isLoading : drive.isLoading;
   const folders: Array<{ id: string; name: string; color?: string | null }> = team
     ? (library.data?.folders ?? [])
-    : ((drive.data?.folders ?? []) as FolderItem[]);
+    : ((drive.data?.folders ?? []) as FolderItem[]).filter((f) => !movingIds.includes(f.id));
 
   function navigateInto(next: { id: string; name: string }) {
     setLocation((prev) => ({ ...prev, folderId: next.id }));

@@ -11,8 +11,8 @@
 
 use crate::drive::filesystem::{
     dto::{
-        BulkMoveRequest, CreateFolderRequest, FileResponse, FolderContentsQuery,
-        FolderContentsResponse, FolderResponse, UpdateFileRequest, UpdateFolderRequest,
+        CreateFolderRequest, FileResponse, FolderContentsQuery, FolderContentsResponse,
+        FolderResponse, UpdateFileRequest, UpdateFolderRequest,
     },
     service::FilesystemService,
 };
@@ -199,20 +199,6 @@ impl LinkFoldersService {
 
         if let Some(dest) = parent_id.as_deref() {
             self.require_folder(&scope, dest)?;
-            // Into itself or its own subtree would cut it loose from the tree.
-            if self.repo.folder_in_subtree(folder_id, dest)? {
-                return Err(ApiError::bad_request(
-                    "A folder cannot be moved into itself",
-                ));
-            }
-            self.filesystem.bulk_move(
-                &scope.owner_id,
-                BulkMoveRequest {
-                    file_ids: vec![],
-                    folder_ids: vec![folder_id.to_string()],
-                    target_folder_id: Some(dest.to_string()),
-                },
-            )?;
         }
 
         self.filesystem.update_folder(
@@ -221,6 +207,7 @@ impl LinkFoldersService {
             UpdateFolderRequest {
                 name,
                 color: None,
+                parent_id: parent_id.map(Some),
                 is_starred: None,
             },
         )
