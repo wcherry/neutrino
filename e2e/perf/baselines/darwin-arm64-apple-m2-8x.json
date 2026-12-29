@@ -181,16 +181,12 @@
       "recordedAt": "2026-10-21T22:12:49.604Z"
     },
     "A4/hop_calendar": {
-      "median": 51,
-      "recordedAt": "2026-10-21T22:12:49.604Z"
+      "median": 77.5,
+      "recordedAt": "2026-12-28T00:00:00.000Z"
     },
     "A4/hop_docs": {
-      "median": 141,
-      "recordedAt": "2026-10-21T22:12:49.604Z"
-    },
-    "A4/hop_sheets": {
-      "median": 84,
-      "recordedAt": "2026-10-21T22:12:49.604Z"
+      "median": 117.8,
+      "recordedAt": "2026-12-28T00:00:00.000Z"
     },
     "A4/inp": {
       "median": 40,

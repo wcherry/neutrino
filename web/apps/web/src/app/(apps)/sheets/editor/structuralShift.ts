@@ -21,8 +21,8 @@
 //   this is what prevents an unstyled gap after a structural edit.
 
 import type { CellProps, CFRule, TableRegion } from './types';
-import { parseCellId, numToAlpha, alphaToNum, parseDeps } from './utils';
-import { CIRCULAR_REFERENCE, cellsOnCycles, computeCell, propagateDeps, type SheetRef } from './formula';
+import { parseCellId, numToAlpha, alphaToNum } from './utils';
+import { CIRCULAR_REFERENCE, cellsOnCycles, computeCell, precedentsOf, propagateDeps, type SheetRef } from './formula';
 import { TABLE_STYLES } from './styles/tableStyles';
 import { computeTableStylePatches } from './styles/applyTableStyle';
 
@@ -84,8 +84,12 @@ export function shiftCellMap(cells: Map<string, CellProps>, axis: Axis, op: Stru
     for (const [id, c] of cells) {
         const newId = shiftedId(id, axis, op, index);
         if (newId === null) continue;
-        let newCell: CellProps = { ...c, id: newId };
         const info = anchorInfo.get(id);
+        if (newId === id && !info) {
+            shifted.set(id, c);
+            continue;
+        }
+        let newCell: CellProps = { ...c, id: newId };
         if (info) {
             newCell = { ...newCell, [spanKey]: info.newSpan };
         }
@@ -93,12 +97,8 @@ export function shiftCellMap(cells: Map<string, CellProps>, axis: Axis, op: Stru
     }
 
     // Pass 2: fix up mergeAnchor pointers on member cells.
-    const result = new Map<string, CellProps>();
     for (const [newId, c] of shifted) {
-        if (!c.mergeAnchor) {
-            result.set(newId, c);
-            continue;
-        }
+        if (!c.mergeAnchor) continue;
         const oldAnchorId = c.mergeAnchor;
         const info = anchorInfo.get(oldAnchorId);
         let newAnchorId: string | null;
@@ -113,13 +113,13 @@ export function shiftCellMap(cells: Map<string, CellProps>, axis: Axis, op: Stru
             anchorStillMerge = newAnchorId !== null;
         }
         if (newAnchorId === null || !anchorStillMerge) {
-            result.set(newId, { ...c, mergeAnchor: undefined });
+            shifted.set(newId, { ...c, mergeAnchor: undefined });
         } else {
-            result.set(newId, { ...c, mergeAnchor: newAnchorId });
+            shifted.set(newId, { ...c, mergeAnchor: newAnchorId });
         }
     }
 
-    return result;
+    return shifted;
 }
 
 // ── shiftRect ────────────────────────────────────────────────────────────────
@@ -290,6 +290,41 @@ export function shiftReferencesFromOtherSheet(
     return result;
 }
 
+/** Gives a different answer each time it is asked. */
+export const VOLATILE = /\b(RAND|RANDBETWEEN|RANDARRAY|NOW)\s*\(/i;
+
+/**
+ * Which formulas read each cell, in the order of `formulaIds`. Worked out per distinct formula
+ * text, not per formula: twenty totals of one column are one list, shared by every cell in it.
+ */
+export function dependentsOf(cells: Map<string, CellProps>, formulaIds: string[]): Map<string, string[]> {
+    const order = new Map<string, number>();
+    const readersByRaw = new Map<string, string[]>();
+    formulaIds.forEach((id, i) => {
+        order.set(id, i);
+        const raw = cells.get(id)!.raw!;
+        const readers = readersByRaw.get(raw);
+        if (readers) readers.push(id);
+        else readersByRaw.set(raw, [id]);
+    });
+    const dependents = new Map<string, string[]>();
+    // Cells read by several different formulas, whose lists are joined and put in order at the end.
+    const several = new Map<string, string[][]>();
+    for (const [raw, readers] of readersByRaw) {
+        for (const depId of precedentsOf(raw)) {
+            const first = dependents.get(depId);
+            if (!first) { dependents.set(depId, readers); continue; }
+            const lists = several.get(depId);
+            if (lists) lists.push(readers);
+            else several.set(depId, [first, readers]);
+        }
+    }
+    for (const [depId, lists] of several) {
+        dependents.set(depId, lists.flat().sort((a, b) => order.get(a)! - order.get(b)!));
+    }
+    return dependents;
+}
+
 /**
  * Brings deps, dependents and values back in line after formulas were rewritten
  * or cells moved. Mutates `cells`. Only a value that actually changed cascades:
@@ -299,24 +334,34 @@ export function shiftReferencesFromOtherSheet(
 export function rebuildFormulaGraph(cells: Map<string, CellProps>, allSheets?: SheetRef[]): void {
     const formulaIds: string[] = [];
     for (const [id, cell] of cells) {
-        const deps = parseDeps(cell.raw ?? '');
         if (cell.raw?.startsWith('=')) formulaIds.push(id);
-        cells.set(id, { ...cell, deps, dependents: [] });
     }
-    for (const id of formulaIds) {
-        for (const depId of cells.get(id)!.deps ?? []) {
-            const referenced = cells.get(depId) ?? { id: depId, raw: '', value: '', edit: false };
-            cells.set(depId, { ...referenced, dependents: [...(referenced.dependents ?? []), id] });
-        }
+    const dependents = dependentsOf(cells, formulaIds);
+    for (const [id, cell] of cells) {
+        const deps = precedentsOf(cell.raw ?? '');
+        const readBy = dependents.get(id) ?? [];
+        // Most cells are plain values nothing reads; they are left as they are.
+        if (!deps.length && !readBy.length && !cell.deps?.length && !cell.dependents?.length) continue;
+        cells.set(id, { ...cell, deps, dependents: readBy });
+    }
+    for (const [id, readBy] of dependents) {
+        if (!cells.has(id)) cells.set(id, { id, raw: '', value: '', edit: false, dependents: readBy });
     }
     // Cycles are found once for the whole sheet; asking computeCell to check
     // each formula would walk every chain from every cell on it.
     const onCycle = cellsOnCycles(cells, formulaIds);
+    // The same formula text has the same value until some value changes.
+    const known = new Map<string, string>();
     for (const id of formulaIds) {
         if (onCycle.has(id)) continue;
         const cell = cells.get(id)!;
-        const { value } = computeCell(cell.raw ?? '', cells, allSheets);
-        if (value === cell.value) continue;
+        const raw = cell.raw ?? '';
+        const value = known.get(raw) ?? computeCell(raw, cells, allSheets).value;
+        if (value === cell.value) {
+            if (!VOLATILE.test(raw)) known.set(raw, value);
+            continue;
+        }
+        known.clear();
         cells.set(id, { ...cell, value });
         propagateDeps(id, cells, new Set([id]), allSheets);
     }

@@ -1,5 +1,6 @@
 import type { CellProps, SheetFile } from '../types';
-import { computeCell, type SheetRef } from '../formula';
+import { CIRCULAR_REFERENCE, cellsOnCycles, computeCell, precedentsOf, type SheetRef } from '../formula';
+import { VOLATILE, dependentsOf } from '../structuralShift';
 
 /**
  * First pass: build a CellProps map from saved cell records, carrying over the
@@ -15,6 +16,9 @@ export function buildRawSheetMap(sheetData: SheetFile['sheets'][0]): Map<string,
     );
 }
 
+/** Reads cells its text does not name (OFFSET), or names on another sheet. */
+const READS_UNLISTED = /!|\bOFFSET\s*\(/i;
+
 /**
  * Second pass: evaluate all formulas in a sheet with access to all sheets
  * (needed for cross-sheet references like =Beta!C4).
@@ -26,22 +30,32 @@ export function buildRawSheetMap(sheetData: SheetFile['sheets'][0]): Map<string,
  * propagateDeps can cascade recalculation when a cell value changes.
  */
 export function evaluateSheetMap(map: Map<string, CellProps>, allSheets: SheetRef[]): Map<string, CellProps> {
-    // Pass 1: evaluate formulas and collect deps for every cell.
+    // Pass 1: what each formula reads, and what reads each cell. One list per cell: adding to it a
+    // formula at a time held a sheet of long ranges for seconds as it opened.
+    const formulaIds: string[] = [];
     for (const [id, cell] of map) {
-        const { value, deps } = computeCell(cell.raw || '', map, allSheets, id);
-        map.set(id, { ...cell, value, deps });
+        map.set(id, { ...cell, deps: precedentsOf(cell.raw || '') });
+        if (cell.raw?.startsWith('=')) formulaIds.push(id);
     }
-    // Pass 2: build the reverse dependency graph (dependents).
-    // For every formula cell, register it as a dependent on each cell it references.
+    const dependents = dependentsOf(map, formulaIds);
+    const onCycle = cellsOnCycles(map, formulaIds);
+    // Pass 2: evaluate. The same formula text has the same value until a cell some formula reads
+    // changes; one that reads cells the graph does not list is always worked out.
+    const known = new Map<string, string>();
     for (const [id, cell] of map) {
-        if (!cell.deps?.length) continue;
-        for (const depId of cell.deps) {
-            const referenced = map.get(depId) ?? { id: depId, value: '', raw: '', edit: false };
-            const existingDependents = referenced.dependents ?? [];
-            if (!existingDependents.includes(id)) {
-                map.set(depId, { ...referenced, dependents: [...existingDependents, id] });
-            }
+        const raw = cell.raw || '';
+        let value: string;
+        if (onCycle.has(id)) value = CIRCULAR_REFERENCE;
+        else {
+            value = known.get(raw) ?? computeCell(raw, map, allSheets).value;
+            if (raw.startsWith('=') && !READS_UNLISTED.test(raw) && !VOLATILE.test(raw)) known.set(raw, value);
         }
+        if (value === cell.value) continue;
+        map.set(id, { ...cell, value });
+        if (dependents.has(id)) known.clear();
+    }
+    for (const [id, readBy] of dependents) {
+        map.set(id, { ...(map.get(id) ?? { id, value: '', raw: '', edit: false }), dependents: readBy });
     }
     return map;
 }

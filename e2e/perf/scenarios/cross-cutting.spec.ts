@@ -17,7 +17,7 @@ import { expect, test } from '../fixtures/perf';
 import { signIn } from '../fixtures/session';
 import { seedDoc, seedFiles, seedNotes, seedSheet } from '../fixtures/seed';
 import { SCALE } from '../fixtures/env';
-import { openDoc, typeSlowly, waitForFirstRow, waitForIdle } from '../fixtures/actions';
+import { indexSeededFiles, openDoc, openPalette, typeSlowly, waitForFirstRow, waitForIdle } from '../fixtures/actions';
 
 /** Navigations in the F3 sweep. */
 const SWEEP_ROUTES = [
@@ -183,6 +183,8 @@ test.describe('F — cross-cutting', () => {
     const session = await signIn(request, page, 'search');
     await seedNotes(session, Math.min(200, SCALE.files.M));
     await seedFiles(session, 'M');
+    // The last of each: the sync works through the account, so these say it has got there.
+    await indexSeededFiles(page, `perf-file-${String(SCALE.files.M - 1).padStart(5, '0')}`);
 
     await perf.scenario(
       {
@@ -197,8 +199,7 @@ test.describe('F — cross-cutting', () => {
         await waitForIdle(page);
         await s.resetMetrics();
 
-        const search = page.locator('header').getByRole('searchbox', { name: 'Search' });
-        await search.click();
+        const { search, hits } = await openPalette(page);
 
         // Typed character by character so each keystroke is its own
         // interaction — the index is queried client-side on every one of them,
@@ -206,9 +207,8 @@ test.describe('F — cross-cutting', () => {
         // the time to the first result alone.
         const start = Date.now();
         await typeSlowly(search, 'perf', 60);
-        await expect(
-          page.getByTestId('topbar-search-result').first().or(page.getByTestId('topbar-search-empty')),
-        ).toBeVisible({ timeout: 60_000 });
+        // The palette lists commands too, so a result is a row naming a seeded file or note.
+        await expect(hits('perf-').first()).toBeVisible({ timeout: 60_000 });
         s.record('firstResult', Date.now() - start);
 
         await typeSlowly(search, '-file-000', 60);

@@ -774,6 +774,19 @@ describe('structural edits keep formulas working', () => {
         expect(cells.get('A3')?.value).toBe('10');
     });
 
+    it('lists every reader of a cell in sheet order, however many formulas are the same', () => {
+        const cells = sheet({ A1: '1', B1: '=SUM(A1:A2)', B2: '=A1', B3: '=SUM(A1:A2)', B4: '=A9' });
+        expect(cells.get('A1')?.dependents).toEqual(['B1', 'B2', 'B3']);
+        expect(cells.get('A2')).toMatchObject({ value: '', dependents: ['B1', 'B3'] });
+        expect(cells.get('A9')?.dependents).toEqual(['B4']);
+    });
+
+    it('works a repeated formula out again once something it reads has changed', () => {
+        // Row 2 goes: the first total changes, then what it feeds, then the same total again.
+        const cells = shift(sheet({ A1: '1', A2: '2', A3: '4', B1: '=SUM(A1:A3)', C1: '=B1+1', D1: '=SUM(A1:A3)', E1: '=B1+1' }), 'row', 'delete', 2);
+        expect(['B1', 'C1', 'D1', 'E1'].map(id => cells.get(id)?.value)).toEqual(['5', '6', '5', '6']);
+    });
+
     it('a deleted input recalculates the range over it and whatever reads that', () => {
         const cells = shift(sheet({ A1: '1', A2: '2', A3: '4', B1: '=SUM(A1:A3)', C1: '=B1*10' }), 'row', 'delete', 2);
         expect(cells.get('B1')).toMatchObject({ raw: '=SUM(A1:A2)', value: '5' });

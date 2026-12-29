@@ -152,7 +152,7 @@ Every run produces a self-contained directory under `/tmp/neutrino-e2e/<run-id>/
 │   └── ...
 ├── service-logs/           # Per-service runtime logs
 │   ├── auth/               # Written live by the service
-│   ├── auth.log            # Docker stdout/stderr captured at teardown
+│   ├── auth.docker.log     # Docker stdout/stderr captured at teardown
 │   └── ...
 ├── browser-logs/           # Console messages + network log per test (JSON)
 ├── playwright-artifacts/   # Traces, screenshots, videos (outputDir)

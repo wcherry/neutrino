@@ -423,9 +423,9 @@ async function buildDocxBytes(
   model: DocModel,
   title: string,
 ): Promise<Uint8Array> {
-  const { writeDocx } = await import('@/lib/ooxml/docx/write');
+  const { writeDocxOffThread } = await import('@/lib/ooxml/docx/writeOffThread');
   const { collectImageBytes } = await import('@/lib/ooxml/docx/images');
-  return writeDocx(model, { title, images: await collectImageBytes(model) });
+  return writeDocxOffThread(model, { title, images: await collectImageBytes(model) });
 }
 
 function buildHtmlBlob(title: string, html: string): Blob {

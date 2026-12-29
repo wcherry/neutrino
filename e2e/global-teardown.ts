@@ -23,15 +23,17 @@ function readRunDir(): string {
 function saveServiceLogs(runDir: string): void {
   console.log('Saving service logs...');
   for (const svc of SERVICES) {
-    const logFile = path.join(runDir, 'service-logs', `${svc}.log`);
+    // Not `${svc}.log`: that is the service's own log, written into this directory by the
+    // container's user, and on Linux the runner may not write to it.
+    const logFile = path.join(runDir, 'service-logs', `${svc}.docker.log`);
     try {
       execSync(
         `docker compose -f "${COMPOSE_FILE}" logs --no-color "${svc}" > "${logFile}" 2>&1`,
         { env: { ...process.env }, shell: '/bin/bash' },
       );
-    } catch {
+    } catch (err) {
       // Non-fatal: service may not have started
-      fs.writeFileSync(logFile, `(failed to retrieve logs for ${svc})\n`);
+      console.warn(`Teardown: could not save the logs of ${svc}:`, err);
     }
   }
 }

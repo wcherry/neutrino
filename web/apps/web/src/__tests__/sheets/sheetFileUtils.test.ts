@@ -212,3 +212,30 @@ describe('sheetFileToSheetsData', () => {
         expect(sheetFileToSheetsData(file)).toEqual([]);
     });
 });
+
+describe('evaluateSheetMap with repeated formulas', () => {
+    const evaluate = (raws: Record<string, string>) => {
+        const cells = Object.fromEntries(Object.entries(raws).map(([id, raw]) => [id, { id, raw, value: '' }]));
+        const map = buildRawSheetMap({ cells } as unknown as Parameters<typeof buildRawSheetMap>[0]);
+        return evaluateSheetMap(map, [{ name: 'Sheet1', data: map }]);
+    };
+
+    it('gives every copy its value and lists each as a reader, in sheet order', () => {
+        const map = evaluate({ A1: '1', A2: '2', B1: '=SUM(A1:A3)', B2: '=A2', B3: '=SUM(A1:A3)' });
+        expect(['B1', 'B2', 'B3'].map(id => map.get(id)?.value)).toEqual(['3', '2', '3']);
+        expect(map.get('A2')?.dependents).toEqual(['B1', 'B2', 'B3']);
+        expect(map.get('A3')).toMatchObject({ value: '', dependents: ['B1', 'B3'] });
+    });
+
+    it('works a copy out again when something it reads changed in between', () => {
+        // The first copy runs before A2 is worked out, the second after.
+        const map = evaluate({ B1: '=SUM(A1:A2)', A1: '1', A2: '=A1+1', B2: '=SUM(A1:A2)' });
+        expect(map.get('B2')?.value).toBe('3');
+    });
+
+    it('marks a formula that reaches itself, but not a copy of it that does not', () => {
+        const map = evaluate({ A1: '=SUM(A1:A2)', A2: '2', B1: '=A2*2' });
+        expect(map.get('A1')?.value).toBe('#REF!');
+        expect(map.get('B1')?.value).toBe('4');
+    });
+});

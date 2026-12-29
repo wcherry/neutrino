@@ -122,7 +122,12 @@ function makeCrossSheetId(sheetName: string, cellId: string): string {
 
 function getNumValues(arg: FuncArg, data: Map<string, CellProps>): number[] {
     if (isRange(arg)) {
-        return arg.map(id => parseFloat(data.get(id)?.value ?? '')).filter(n => !isNaN(n));
+        const numbers: number[] = [];
+        for (const id of arg) {
+            const n = parseFloat(data.get(id)?.value ?? '');
+            if (!isNaN(n)) numbers.push(n);
+        }
+        return numbers;
     }
     const n = typeof arg === 'number' ? arg : parseFloat(String(arg));
     return isNaN(n) ? [] : [n];
@@ -1328,7 +1333,7 @@ export function computeCell(
     selfId?: string,
 ): { value: string; deps: string[] } {
     if(raw==undefined) return {value: "", deps: []};
-    const deps = parseDeps(raw);
+    const deps = precedentsOf(raw);
     if (!raw.startsWith('=')) return { value: groupedNumberValue(raw) ?? raw, deps };
     // A formula that reaches its own cell has no value. Without this it read
     // whatever the cell held before (G4 = G3+G2+G4 added G4's old total to
@@ -1349,15 +1354,24 @@ export function computeCell(
 /** The value of a formula that depends on itself, directly or through other cells. */
 export const CIRCULAR_REFERENCE = '#REF!';
 
-// Dependency lists of formulas met while walking precedents, keyed by formula
-// text: a chain of a thousand cells is walked once per edit, and re-parsing every
-// formula along it each time would cost more than evaluating them.
+// Dependency lists keyed by formula text. A formula is parsed again each time it
+// recalculates, and listing a whole column's cells costs more than adding them up.
+// Bounded by cells listed, not formulas: one range can name tens of thousands.
+const MAX_CACHED_PRECEDENTS = 500_000;
 const precedentCache = new Map<string, string[]>();
-function precedentsOf(raw: string): string[] {
+let cachedPrecedents = 0;
+
+/** `parseDeps`, remembered. The list is shared between callers: never change it in place. */
+export function precedentsOf(raw: string): string[] {
+    if (!raw.startsWith('=')) return [];
     let deps = precedentCache.get(raw);
     if (!deps) {
-        if (precedentCache.size > 5000) precedentCache.clear();
         deps = parseDeps(raw);
+        cachedPrecedents += deps.length + 1;
+        if (cachedPrecedents > MAX_CACHED_PRECEDENTS) {
+            precedentCache.clear();
+            cachedPrecedents = deps.length + 1;
+        }
         precedentCache.set(raw, deps);
     }
     return deps;
@@ -1397,7 +1411,14 @@ export function cellsOnCycles(cells: Map<string, CellProps>, formulaIds: Iterabl
     const onStack = new Set<string>();
     const stack: string[] = [];
     let next = 0;
-    const edges = (id: string) => (cells.get(id)?.deps ?? []).filter(d => cells.get(d)?.raw?.startsWith('='));
+    // Formulas over the same cells share one `deps` list (`precedentsOf`), so it is filtered once.
+    const formulasIn = new Map<string[], string[]>();
+    const edges = (id: string) => {
+        const deps = cells.get(id)?.deps ?? [];
+        let out = formulasIn.get(deps);
+        if (!out) formulasIn.set(deps, out = deps.filter(d => cells.get(d)?.raw?.startsWith('=')));
+        return out;
+    };
 
     for (const root of formulaIds) {
         if (index.has(root)) continue;

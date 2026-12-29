@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  html-to-image@1.11.13:
+    hash: abe6b9d56423cdce7afe18f64e96be47ef53b67d93a4f31e1b1a3e513a77d0c3
+    path: patches/html-to-image@1.11.13.patch
+
 importers:
 
   .:
@@ -328,8 +333,8 @@ importers:
         specifier: ^11.9.0
         version: 11.12.0
       html-to-image:
-        specifier: ^1.11.11
-        version: 1.11.11
+        specifier: ~1.11.13
+        version: 1.11.13(patch_hash=abe6b9d56423cdce7afe18f64e96be47ef53b67d93a4f31e1b1a3e513a77d0c3)
       html-to-pdfmake:
         specifier: ^2.5.33
         version: 2.5.34
@@ -3856,8 +3861,8 @@ packages:
     resolution: {integrity: sha512-n6l5uca7/y5joxZ3LUePhzmBFUJ+U2YWzhMa8XUTecSeSlQiZdF5XAd/Q3/WUl0VsXgUwWi8I7CNIwdI5WN1SQ==}
     engines: {node: '>=20.10'}
 
-  html-to-image@1.11.11:
-    resolution: {integrity: sha512-9gux8QhvjRO/erSnDPv28noDZcPZmYE7e1vFsBLKLlRlKDSqNJYebj6Qz1TGd5lsRV+X+xYyjCKjuZdABinWjA==}
+  html-to-image@1.11.13:
+    resolution: {integrity: sha512-cuOPoI7WApyhBElTTb9oqsawRvZ0rHhaHwghRLlTuffoD1B2aDemlCruLeZrUIIdvG7gs9xeELEPm6PhuASqrg==}
 
   html-to-pdfmake@2.5.34:
     resolution: {integrity: sha512-NCutnZWrOA2MJYiqXG8/x1g7gneZu4LlhzdExtKS1tVHyjxgn91gENV/RXP+avqRcSUYx9kMR3dUEfv8C5UW5Q==}
@@ -8521,7 +8526,7 @@ snapshots:
 
   html-tags@5.1.0: {}
 
-  html-to-image@1.11.11: {}
+  html-to-image@1.11.13(patch_hash=abe6b9d56423cdce7afe18f64e96be47ef53b67d93a4f31e1b1a3e513a77d0c3): {}
 
   html-to-pdfmake@2.5.34: {}
 

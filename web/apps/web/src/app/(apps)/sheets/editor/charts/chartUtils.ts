@@ -314,8 +314,15 @@ export function buildTreemapData(labels: string[], datasets: ChartDataset[]): Tr
  */
 export const MAX_DRAWN_POINTS = 200;
 
-/** Bars are one mark per category per series, so their categories share a budget across series. */
-export const MAX_DRAWN_BARS = 400;
+/**
+ * Bars are one mark per category per series, so their categories share a budget across series.
+ * A new chart is 480 px wide: many more than this and each bar is under a pixel, while Recharts
+ * still pays for every one.
+ */
+export const MAX_DRAWN_BARS = 240;
+
+/** Categories in the chart dialog's preview, which is redrawn on every change made there. */
+export const MAX_PREVIEW_POINTS = 30;
 
 /** Lines and areas: thinned by Largest-Triangle-Three-Buckets, which keeps the shape of the curve. */
 const SHAPE_TYPES = new Set<ChartType>(['line', 'area', 'combo']);

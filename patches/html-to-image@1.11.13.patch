@@ -1,0 +1,21 @@
+diff --git a/es/clone-node.js b/es/clone-node.js
+index 114cbf214f65cda237dbba67458c2b68fadf421e..df731ba0b07c3f4e90c74f832ed28095d6158a3f 100644
+--- a/es/clone-node.js
++++ b/es/clone-node.js
+@@ -90,13 +90,15 @@ function cloneCSSStyle(nativeNode, clonedNode, options) {
+         targetStyle.transformOrigin = sourceStyle.transformOrigin;
+     }
+     else {
++        // Asked once: it walks the prototype chain, and used to for every property.
++        const isIFrame = isInstanceOfElement(nativeNode, HTMLIFrameElement);
+         getStyleProperties(options).forEach((name) => {
+             let value = sourceStyle.getPropertyValue(name);
+             if (name === 'font-size' && value.endsWith('px')) {
+                 const reducedFont = Math.floor(parseFloat(value.substring(0, value.length - 2))) - 0.1;
+                 value = `${reducedFont}px`;
+             }
+-            if (isInstanceOfElement(nativeNode, HTMLIFrameElement) &&
++            if (isIFrame &&
+                 name === 'display' &&
+                 value === 'inline') {
+                 value = 'block';

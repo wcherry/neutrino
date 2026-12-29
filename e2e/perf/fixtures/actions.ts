@@ -188,6 +188,78 @@ export async function toggleFilterChip(page: Page, label: string): Promise<void>
   await page.getByRole('group', { name: 'Filter files' }).getByText(label, { exact: true }).click();
 }
 
+// ── Navigation ──────────────────────────────────────────────────────────────
+
+/** What is on screen once a page has arrived: a visible element, holding `text` if given. */
+export interface Arrival {
+  selector: string;
+  text?: string;
+}
+
+/**
+ * Click `link` and return the milliseconds from that click to `arrival` being painted.
+ *
+ * Timed in the page. From out here the clock also runs while Playwright finds the link, checks it
+ * is stable and polls for the result, which on a slow runner came to as much as the navigation.
+ * The click's own timestamp is when the input arrived, so time it spent queued behind a busy main
+ * thread still counts.
+ */
+export async function timeNavigation(page: Page, link: Locator, arrival: Arrival): Promise<number> {
+  await page.evaluate(({ selector, text }) => {
+    const arrived = () => Array.from(document.querySelectorAll(selector))
+      .some((el) => el.checkVisibility() && (!text || !!el.textContent?.includes(text)));
+    // Something already on screen says nothing about the page being navigated to.
+    if (arrived()) throw new Error(`"${selector}" is on screen before the navigation`);
+    const store = window as unknown as { __hop?: Promise<number> };
+    store.__hop = new Promise((resolve) => {
+      window.addEventListener('click', (click) => {
+        const check = () => {
+          // A task queued from a frame callback runs once that frame is painted.
+          if (arrived()) setTimeout(() => resolve(performance.now() - click.timeStamp), 0);
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }, { capture: true, once: true });
+    });
+  }, arrival);
+  await link.click();
+  await expect(page.locator(arrival.selector).filter({ hasText: arrival.text ?? '' }).first())
+    .toBeVisible({ timeout: RENDER_TIMEOUT });
+  return page.evaluate(() => (window as unknown as { __hop: Promise<number> }).__hop);
+}
+
+// ── Search ──────────────────────────────────────────────────────────────────
+
+/** Open the command palette and return its search field and its rows for `text`. */
+export async function openPalette(page: Page): Promise<{ search: Locator; hits: (text: string) => Locator }> {
+  await page.getByRole('button', { name: 'Search and commands' }).click();
+  const palette = page.getByRole('dialog', { name: 'Search and commands' });
+  const search = palette.getByRole('combobox');
+  await expect(search).toBeFocused();
+  return { search, hits: (text) => palette.getByRole('option').filter({ hasText: text }) };
+}
+
+/**
+ * Build the search index for what the spec seeded, and wait until `text` is found in it.
+ *
+ * The index syncs in the background and then not again for five minutes, and signing in already
+ * spent that sync on an empty account. Without this the search runs against an empty index.
+ */
+export async function indexSeededFiles(page: Page, text: string): Promise<void> {
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('neutrino:search:lastSync:')) localStorage.removeItem(key);
+    }
+  });
+  await page.goto('/drive');
+  const { search, hits } = await openPalette(page);
+  await expect(async () => {
+    await search.fill('');
+    await search.fill(text);
+    await expect(hits(text).first()).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: RENDER_TIMEOUT });
+}
+
 // ── Editors ─────────────────────────────────────────────────────────────────
 
 /**
@@ -211,11 +283,41 @@ export async function openDoc(page: Page, fileId: string): Promise<void> {
     .toBeVisible({ timeout: RENDER_TIMEOUT });
 }
 
+/**
+ * Click a button in the Docs toolbar, wherever the toolbar has put it.
+ *
+ * At the suite's viewport the toolbar does not fit, so it folds groups into one button each, from
+ * the far end back (issue #57). A folded group's buttons are in a panel that opens from it and
+ * stays open while it is used.
+ */
+export async function clickDocTool(page: Page, group: string, title: string): Promise<void> {
+  const tool = page.getByTitle(title, { exact: true });
+  const folded = page.locator('[data-tool][data-folded]').getByRole('button', { name: group, exact: true });
+  await expect(tool.or(folded).first()).toBeVisible();
+  if (!(await tool.isVisible())) await folded.click();
+  await tool.click();
+}
+
+/**
+ * Open a sheet and wait for the grid to paint — which it does before the workbook is in. Follow
+ * with `waitForSheetContent` for anything that edits.
+ */
 export async function openSheet(page: Page, fileId: string): Promise<void> {
   await page.goto(`/sheets/editor?id=${fileId}`);
   await expect(page.locator('[data-type="cell"][id="A1"]')).toBeVisible({
     timeout: RENDER_TIMEOUT,
   });
+}
+
+/**
+ * Wait until an open sheet accepts edits: its stored workbook has been applied.
+ *
+ * Until then the editor is locked (issue #265) and ignores a right-click, among others. The main
+ * thread can be idle all through that, while the file downloads and is parsed in a worker, so
+ * `waitForIdle` alone does not cover it.
+ */
+export async function waitForSheetContent(page: Page): Promise<void> {
+  await expect(page.getByTestId('formula-bar-input')).toBeEditable({ timeout: RENDER_TIMEOUT });
 }
 
 export async function openSlides(page: Page, fileId: string): Promise<void> {
