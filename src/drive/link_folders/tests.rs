@@ -295,6 +295,26 @@ fn a_guest_reaches_the_shared_folder_and_nothing_outside_it() {
 }
 
 #[test]
+fn a_null_expiry_removes_the_links_expiry_and_a_missing_one_keeps_it() {
+    let f = Fixture::new();
+    f.link(LinkRole::Editor, None);
+    let patch = |json: &str| {
+        f.sharing
+            .update_share_link(
+                "owner",
+                "folder",
+                "shared",
+                serde_json::from_str(json).expect("request"),
+            )
+            .expect("patch link")
+            .expires_at
+    };
+    assert!(patch(r#"{"expiresAt":"2099-01-01T00:00:00"}"#).is_some());
+    assert!(patch(r#"{"isActive":true}"#).is_some());
+    assert_eq!(patch(r#"{"expiresAt":null}"#), None);
+}
+
+#[test]
 fn disabling_deleting_or_expiring_the_link_ends_the_session() {
     let f = Fixture::new();
     let guest = f.session(&f.link(LinkRole::Editor, None), None);
@@ -1004,9 +1024,11 @@ async fn a_drive_token_works_inside_its_folder_only() {
     assert_eq!(s, 200);
     let (s, _) = call!("PATCH", "/api/v1/drive/files/top.txt", t, Some(json!({"folderId": "outside"})));
     assert_eq!(s, 404, "can't move a file out of reach");
-    // `folderId: null` deserialises as "no change", so this moves nothing.
-    let (s, moved) = call!("PATCH", "/api/v1/drive/files/top.txt", t, Some(json!({"folderId": null})));
-    assert_eq!((s, moved["folderId"].as_str()), (200, Some("shared")));
+    // `folderId: null` is a move to the Drive root, which is out of reach too.
+    let (s, _) = call!("PATCH", "/api/v1/drive/files/top.txt", t, Some(json!({"folderId": null})));
+    assert_eq!(s, 403, "can't move a file to the Drive root");
+    let (s, kept) = call!("PATCH", "/api/v1/drive/files/top.txt", t, Some(json!({"name": "top.txt"})));
+    assert_eq!((s, kept["folderId"].as_str()), (200, Some("shared")));
     let (s, _) = call!("POST", "/api/v1/drive/folders", t, Some(json!({"name": "new", "parentId": "outside"})));
     assert_eq!(s, 404);
     let (s, _) = call!("POST", "/api/v1/drive/folders", t, Some(json!({"name": "reports", "parentId": "shared"})));

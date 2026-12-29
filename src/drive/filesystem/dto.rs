@@ -1,6 +1,6 @@
 use crate::drive::filesystem::model::{FolderRecord, ShortcutRecord};
 use crate::drive::storage::model::FileRecord;
-use crate::shared::ListQueryParams;
+use crate::shared::{double_option, ListQueryParams};
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -19,6 +19,8 @@ pub struct CreateFolderRequest {
 pub struct UpdateFolderRequest {
     pub name: Option<String>,
     /// Set color label (null to clear)
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub color: Option<Option<String>>,
     pub is_starred: Option<bool>,
 }
@@ -56,6 +58,8 @@ impl From<FolderRecord> for FolderResponse {
 pub struct UpdateFileRequest {
     pub name: Option<String>,
     /// Move to folder (null = move to root)
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub folder_id: Option<Option<String>>,
     pub is_starred: Option<bool>,
 }

@@ -3628,6 +3628,42 @@ fn a_team_colour_is_a_colour_and_nothing_else() {
     assert!(f.service.update_team(&team.id, req, &owner).is_ok());
 }
 
+#[test]
+fn a_null_clears_a_team_setting_and_a_missing_one_keeps_it() {
+    let f = Fixture::new();
+    let owner = user("u1", "owner@example.com");
+    let team = f.create_team("Design", &owner);
+    let patch = |json: &str| {
+        let req = serde_json::from_str(json).expect("request");
+        let t = f.service.update_team(&team.id, req, &owner).expect("update");
+        (t.description, t.avatar_color, t.avatar_emoji)
+    };
+    let set = (Some("About".into()), Some("#16a34a".into()), Some("🎨".into()));
+    assert_eq!(
+        patch(r##"{"description":"About","avatarColor":"#16a34a","avatarEmoji":"🎨"}"##),
+        set
+    );
+    assert_eq!(patch(r#"{"name":"Design team"}"#), set);
+    assert_eq!(
+        patch(r#"{"description":null,"avatarColor":null,"avatarEmoji":null}"#),
+        (None, None, None)
+    );
+}
+
+#[test]
+fn a_null_clears_a_page_field_and_a_missing_one_keeps_it() {
+    let page = |json: &str| serde_json::from_str::<UpdatePageRequest>(json).expect("request");
+    let cleared = page(r#"{"icon":null,"coverImage":null,"parentPageId":null}"#);
+    assert_eq!(cleared.icon, Some(None));
+    assert_eq!(cleared.cover_image, Some(None));
+    assert_eq!(cleared.parent_page_id, Some(None));
+
+    let untouched = page("{}");
+    assert_eq!(untouched.icon, None);
+    assert_eq!(untouched.cover_image, None);
+    assert_eq!(untouched.parent_page_id, None);
+}
+
 // ── Key requests ─────────────────────────────────────────────────────────────
 
 mod key_requests {
