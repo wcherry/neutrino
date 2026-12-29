@@ -4,6 +4,7 @@ pub mod api_error;
 pub mod auth;
 pub mod collab_protocol;
 pub mod content_version;
+pub mod double_option;
 pub mod drive_client;
 pub mod drive_events;
 pub mod errors;
@@ -17,6 +18,7 @@ pub mod presence_room;
 pub use ai::{AiClient, AiCredentials};
 pub use api_error::ApiError;
 pub use content_version::{ContentVersionCheck, ContentVersionQuery};
+pub use double_option::double_option;
 pub use helper::get_env_or_secret;
 pub use logger::init_logging;
 

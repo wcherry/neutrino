@@ -1,18 +1,6 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use crate::shared::double_option;
+use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
-
-/// Tell an absent field from one explicitly sent as `null`.
-///
-/// A plain `Option<T>` collapses the two, which is fine for a create but not for a patch:
-/// the task editor needs "clear the notes" and "leave the notes alone" to be different
-/// requests, and with a plain `Option` clearing a field was simply unreachable.
-fn double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: Deserializer<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Some)
-}
 
 // ── Task List Request types ───────────────────────────────────────────────────
 

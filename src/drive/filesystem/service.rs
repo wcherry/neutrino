@@ -438,3 +438,126 @@ impl FilesystemService {
         Ok(BulkResult { affected: count })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! The patches are read from JSON, as the handlers read them: the bug these cover (#407) was
+    //! in telling a missing field from a `null` one, which a request built in Rust can't show.
+
+    use super::*;
+    use crate::auth::password_policy::PasswordPolicyRepository;
+    use crate::auth::repository::AuthRepository;
+    use crate::auth::service::AuthService;
+    use crate::drive::encryption::repository::EncryptionRepository;
+    use crate::drive::feature_flags::{gate::FeatureGate, repository::FeatureFlagsRepository};
+    use crate::drive::permissions::repository::PermissionsRepository;
+    use crate::drive::storage::store::LocalFileStore;
+    use crate::drive::workspace::{repository::WorkspaceRepository, service::WorkspaceService};
+    use crate::schema::{files, folders};
+    use crate::shared::{DbPool, TokenService};
+    use diesel::prelude::*;
+    use diesel::r2d2::ConnectionManager;
+    use diesel_migrations::MigrationHarness;
+
+    /// `report.txt` inside `work`, a red folder that is itself inside `parent`.
+    fn drive() -> FilesystemService {
+        let pool: DbPool = diesel::r2d2::Pool::builder()
+            .max_size(1)
+            .build(ConnectionManager::<SqliteConnection>::new(":memory:"))
+            .expect("pool");
+        {
+            let mut conn = pool.get().expect("conn");
+            conn.run_pending_migrations(crate::MIGRATIONS)
+                .expect("migrations");
+            for (id, parent, color) in [("parent", None, None), ("work", Some("parent"), Some("red"))] {
+                diesel::insert_into(folders::table)
+                    .values((
+                        folders::id.eq(id),
+                        folders::user_id.eq("owner"),
+                        folders::parent_id.eq(parent),
+                        folders::name.eq(id),
+                        folders::color.eq(color),
+                    ))
+                    .execute(&mut conn)
+                    .expect("folder");
+            }
+            diesel::insert_into(files::table)
+                .values((
+                    files::id.eq("report"),
+                    files::user_id.eq("owner"),
+                    files::name.eq("report.txt"),
+                    files::size_bytes.eq(1),
+                    files::mime_type.eq("text/plain"),
+                    files::storage_path.eq("report"),
+                    files::folder_id.eq("work"),
+                ))
+                .execute(&mut conn)
+                .expect("file");
+        }
+
+        let permissions = Arc::new(PermissionsService::new(
+            Arc::new(PermissionsRepository::new(pool.clone())),
+            Arc::new(WorkspaceService::new(Arc::new(WorkspaceRepository::new(
+                pool.clone(),
+            )))),
+            Arc::new(EncryptionRepository::new(pool.clone())),
+            Arc::new(AuthService::new(
+                Arc::new(AuthRepository::new(pool.clone())),
+                Arc::new(TokenService::new_with_expiry("test-secret".into(), 3600, 0)),
+                Arc::new(PasswordPolicyRepository::new(pool.clone())),
+            )),
+            FeatureGate::new(Arc::new(FeatureFlagsRepository::new(pool.clone()))),
+        ));
+        let dir = std::env::temp_dir().join(format!("neutrino-patch-{}", Uuid::new_v4()));
+        FilesystemService::new(
+            Arc::new(FilesystemRepository::new(pool)),
+            Arc::new(LocalFileStore::new(dir).expect("store")),
+            permissions,
+        )
+    }
+
+    fn patch_file(drive: &FilesystemService, json: &str) -> FileResponse {
+        let req = serde_json::from_str(json).expect("request");
+        drive.update_file("owner", "report", req).expect("update")
+    }
+
+    fn patch_folder(drive: &FilesystemService, json: &str) -> FolderResponse {
+        let req = serde_json::from_str(json).expect("request");
+        drive.update_folder("owner", "work", req).expect("update")
+    }
+
+    #[test]
+    fn a_null_folder_id_moves_the_file_to_the_top_level() {
+        let drive = drive();
+        assert_eq!(patch_file(&drive, r#"{"folderId":null}"#).folder_id, None);
+    }
+
+    #[test]
+    fn a_missing_folder_id_leaves_the_file_where_it_is() {
+        let drive = drive();
+        let file = patch_file(&drive, r#"{"name":"final.txt"}"#);
+        assert_eq!(file.name, "final.txt");
+        assert_eq!(file.folder_id.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn a_folder_id_moves_the_file_there() {
+        let drive = drive();
+        let file = patch_file(&drive, r#"{"folderId":"parent"}"#);
+        assert_eq!(file.folder_id.as_deref(), Some("parent"));
+    }
+
+    #[test]
+    fn a_null_colour_clears_the_folders_colour() {
+        let drive = drive();
+        assert_eq!(patch_folder(&drive, r#"{"color":null}"#).color, None);
+    }
+
+    #[test]
+    fn a_missing_colour_leaves_the_folders_colour_alone() {
+        let drive = drive();
+        let folder = patch_folder(&drive, r#"{"name":"Work"}"#);
+        assert_eq!(folder.name, "Work");
+        assert_eq!(folder.color.as_deref(), Some("red"));
+    }
+}

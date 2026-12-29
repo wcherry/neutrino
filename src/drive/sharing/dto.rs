@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::drive::sharing::model::ShareLinkRecord;
+use crate::shared::double_option;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -171,6 +172,8 @@ pub struct UpdateShareLinkRequest {
     pub visibility: Option<LinkVisibility>,
     pub role: Option<LinkRole>,
     /// ISO 8601 datetime string. Pass null to remove expiration.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub expires_at: Option<Option<String>>,
     pub is_active: Option<bool>,
     /// Set or change the password; null removes it. Any change ends every open guest session.
@@ -187,15 +190,6 @@ pub struct UpdateShareLinkRequest {
     pub sealed_seed: Option<Option<String>>,
     #[serde(default)]
     pub sealed_seed_key_version: Option<i32>,
-}
-
-/// Tells an absent field (`None`) from an explicit null (`Some(None)`).
-fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(d).map(Some)
 }
 
 /// Response when resolving a share link token (public endpoint).

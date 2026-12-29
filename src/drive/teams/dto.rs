@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::shared::double_option;
+
 use super::model::{Team, TeamJoinRequest, TeamMember, TeamPage, TeamPageVersion};
 
 // ── Team ─────────────────────────────────────────────────────────────────────
@@ -176,8 +178,14 @@ pub struct ApproveJoinRequestRequest {
 pub struct UpdateTeamRequest {
     pub name: Option<String>,
     /// Doubly wrapped so `{"description": null}` clears it and an absent key leaves it alone.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub description: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub avatar_color: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub avatar_emoji: Option<Option<String>>,
     pub visibility: Option<String>,
     pub default_page_id: Option<String>,
@@ -307,9 +315,15 @@ pub struct CreatePageRequest {
 pub struct UpdatePageRequest {
     pub title: Option<String>,
     pub content_md: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub icon: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub cover_image: Option<Option<String>>,
     /// Doubly wrapped: `null` moves the page to the top level, an absent key leaves it where it is.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
     pub parent_page_id: Option<Option<String>>,
     pub sort_order: Option<i32>,
     pub published: Option<bool>,
