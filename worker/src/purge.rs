@@ -22,8 +22,7 @@
 //! never purges. Re-deriving the work from `deleted_at` on every sweep has
 //! neither problem: a restored account simply stops matching the query.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::Path;
 
 use diesel::prelude::*;
 use diesel::sql_types::Text;
@@ -37,12 +36,6 @@ use crate::{Conn, DbPool};
 /// deleting their account. The worker is a separate crate and cannot import
 /// it, so the two copies have to be changed together.
 pub const PURGE_GRACE_DAYS: i64 = 30;
-
-/// How often the sweep runs.
-///
-/// The window is measured in days, so an hour of slack is invisible, and a
-/// sweep that finds nothing is one indexed query.
-pub const SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
 
 // The main app's `users` table. Only the columns the sweep reads are mirrored
 // here; the rest of the purge is raw SQL, since naming 60-odd tables in Diesel

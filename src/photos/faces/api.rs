@@ -1,12 +1,12 @@
 use crate::photos::faces::{
     dto::{
-        DetectFacesResponse, FaceResponse, ListFacesResponse, UpdateFaceRequest,
+        FaceResponse, ListFacesResponse, UpdateFaceRequest,
     },
     service::FacesService,
 };
 use crate::shared::auth::AuthenticatedUser;
 use crate::shared::ApiError;
-use actix_web::{delete, get, post, put, web, HttpResponse};
+use actix_web::{delete, get, put, web, HttpResponse};
 use std::sync::Arc;
 use utoipa::OpenApi;
 
@@ -39,35 +39,6 @@ pub async fn list_faces(
     let photo_id = path.into_inner();
     let result = state.faces_service.list_faces(&photo_id, &user.user_id)?;
     Ok(web::Json(result))
-}
-
-/// Request face detection for a photo.
-///
-/// Enqueues a worker job and returns 202 immediately rather than blocking — the detected faces
-/// appear through the list endpoints once the worker has run.
-#[utoipa::path(
-    post,
-    path = "/api/v1/photos/{photoId}/faces/detect",
-    params(("photoId" = String, Path, description = "Photo ID")),
-    responses(
-        (status = 202, description = "Detection job enqueued", body = DetectFacesResponse),
-        (status = 403, description = "Access denied"),
-        (status = 404, description = "Photo not found"),
-    ),
-    security(("bearer_auth" = [])),
-    tag = "faces"
-)]
-#[post("/photos/{photoId}/faces/detect")]
-pub async fn detect_faces(
-    state: web::Data<FacesApiState>,
-    user: AuthenticatedUser,
-    path: web::Path<String>,
-) -> Result<HttpResponse, ApiError> {
-    let photo_id = path.into_inner();
-    let resp = state
-        .faces_service
-        .request_detection(&photo_id, &user.user_id)?;
-    Ok(HttpResponse::Accepted().json(resp))
 }
 
 /// List every face detected across the caller's library.
@@ -159,7 +130,6 @@ pub async fn delete_face(
 pub fn configure_faces(cfg: &mut web::ServiceConfig) {
     // Register static/more-specific paths before the `{photoId}` catch-alls.
     cfg.service(list_all_faces)
-        .service(detect_faces)
         .service(list_faces)
         .service(update_face)
         .service(delete_face);
@@ -169,7 +139,6 @@ pub fn configure_faces(cfg: &mut web::ServiceConfig) {
 #[openapi(
     paths(
         list_faces,
-        detect_faces,
         list_all_faces,
         update_face,
         delete_face,
@@ -180,7 +149,6 @@ pub fn configure_faces(cfg: &mut web::ServiceConfig) {
         ListFacesResponse,
        
         UpdateFaceRequest,
-        DetectFacesResponse,
     )),
     tags((
         name = "faces",

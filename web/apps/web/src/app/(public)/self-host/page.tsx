@@ -66,7 +66,6 @@ const optionalVars = [
   { name: 'BACKUP_INTERVAL_HOURS', default: '24', desc: 'Hours between scheduled backups. 0 turns the schedule off and keeps the copy made before an upgrade.' },
   { name: 'BACKUP_KEEP', default: '7', desc: 'How many backups to keep. Older ones are deleted.' },
   { name: 'JOBS_PER_WORKER', default: '4', desc: 'Maximum concurrent background jobs per worker.' },
-  { name: 'FACE_MODEL_PATH', default: 'models/seeta_fd_frontal_v1.0.bin', desc: 'Face-detection model, read by the worker at startup. Already set correctly inside the Docker image; a binary install needs the file on disk and this pointed at it.' },
   { name: 'GOOGLE_CLIENT_ID', default: '(optional)', desc: 'Google OAuth client ID, for calendar sync.' },
   { name: 'GOOGLE_CLIENT_SECRET', default: '(optional)', desc: 'Google OAuth client secret.' },
   { name: 'GOOGLE_REDIRECT_URI', default: '<origin>/calendar/settings/oauth/google/callback', desc: 'OAuth redirect URI. Derived from the address the browser reached the app on, so it normally needs no setting — register that URL in the Google console. Set it only to override.' },
@@ -206,8 +205,8 @@ export default function SelfHostPage() {
             <div className={styles.callout}>
               <strong>Give it a restart policy.</strong> If either process stops, the
               container stops with it, rather than staying up while quietly doing none of
-              the background work — face detection, account deletion and version pruning
-              all live in the worker. <code className={styles.inlineCode}>--restart
+              the background work: account deletion and version pruning live in the
+              worker. <code className={styles.inlineCode}>--restart
               unless-stopped</code> (below) is what brings it back.
             </div>
             <Code>{`# Generate your secrets once and keep them
@@ -273,8 +272,8 @@ docker compose logs -f neutrino`}</Code>
             <h2 className={styles.h2}>Install from a binary</h2>
             <p className={styles.p}>
               If you would rather not run Docker, grab a release, give it a config and run
-              it under systemd. The download holds the server, the worker, the web app and
-              the face-detection model. It runs on Debian 12, Ubuntu 24.04 and anything
+              it under systemd. The download holds the server, the worker and the web app.
+              It runs on Debian 12, Ubuntu 24.04 and anything
               newer, with OpenSSL 3 installed.
             </p>
             <Code>{`# Fetch the latest release and check it arrived intact
@@ -297,7 +296,6 @@ WORKER_SECRET=replace-me-too
 DATABASE_URL=/var/lib/neutrino/neutrino.db
 STORAGE_PATH=/var/lib/neutrino/storage
 WEB_DIR=/opt/neutrino/web
-FACE_MODEL_PATH=/opt/neutrino/models/seeta_fd_frontal_v1.0.bin
 PUBLIC_URL=https://neutrino.example.com
 PORT=8080
 LOG_LEVEL=info`}</Code>
@@ -326,8 +324,8 @@ sudo systemctl enable --now neutrino
 sudo systemctl status neutrino`}</Code>
             <p className={styles.p}>
               That unit runs the server only. Unlike the Docker image, a binary install
-              does not start the worker for you, and without it face detection never runs,
-              deleted accounts are never erased and version history is never pruned. Give
+              does not start the worker for you, and without it deleted
+              accounts are never erased and version history is never pruned. Give
               it a unit of its own, sharing the same environment file so both processes
               agree on the database and storage paths:
             </p>
@@ -353,11 +351,6 @@ ReadWritePaths=/var/lib/neutrino
 WantedBy=multi-user.target`}</Code>
             <Code>{`sudo systemctl enable --now neutrino-worker
 sudo systemctl status neutrino-worker`}</Code>
-            <p className={styles.p}>
-              The worker reads the face-detection model that{' '}
-              <code className={styles.inlineCode}>FACE_MODEL_PATH</code> points at, and exits
-              on startup if it can&apos;t load it.
-            </p>
           </section>
 
           <section id="first-run" className={styles.block}>
@@ -527,14 +520,12 @@ sudo systemctl start neutrino neutrino-worker`}</Code>
               so a crash loop can be coming from either. The last lines before each exit
               say which: the start script prints{' '}
               <code className={styles.inlineCode}>worker exited</code> or{' '}
-              <code className={styles.inlineCode}>server exited</code> with its status. A
-              worker that dies at startup is usually the face-detection model — see{' '}
-              <code className={styles.inlineCode}>FACE_MODEL_PATH</code>.
+              <code className={styles.inlineCode}>server exited</code> with its status.
             </p>
 
-            <h3 className={styles.h3}>Faces, deletions or old versions are never processed</h3>
+            <h3 className={styles.h3}>Deletions or old versions are never processed</h3>
             <p className={styles.p}>
-              All three are the worker&apos;s: face grouping, erasing accounts once their
+              Both are the worker&apos;s: erasing accounts once their
               deletion grace window closes, and pruning version history. If you overrode the
               container&apos;s command, or run from a binary install without a second unit for
               it, the worker is not running. Look for{' '}

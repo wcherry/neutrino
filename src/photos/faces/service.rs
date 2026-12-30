@@ -1,8 +1,6 @@
-use crate::jobs::dto::CreateJobRequest;
-use crate::jobs::service::JobsService;
 use crate::photos::faces::{
     dto::{
-        DetectFacesResponse, FaceBoundingBox, FaceResponse, ListFacesResponse,
+        FaceBoundingBox, FaceResponse, ListFacesResponse,
         UpdateFaceRequest,
     },
     model::{FaceChanges, FaceRecord},
@@ -12,48 +10,20 @@ use crate::photos::photos::repository::PhotosRepository;
 use crate::shared::ApiError;
 use std::sync::Arc;
 
-/// Job type the background worker handles for face detection.
-const FACE_SCAN_JOB_TYPE: &str = "face_scan";
-
 pub struct FacesService {
     repo: Arc<FacesRepository>,
     photos_repo: Arc<PhotosRepository>,
-    jobs_service: Arc<JobsService>,
 }
 
 impl FacesService {
     pub fn new(
         repo: Arc<FacesRepository>,
         photos_repo: Arc<PhotosRepository>,
-        jobs_service: Arc<JobsService>,
-    ) -> Self {
+        ) -> Self {
         FacesService {
             repo,
             photos_repo,
-            jobs_service,
         }
-    }
-
-    /// Enqueue a background job to detect faces in a photo. Caller must own it.
-    pub fn request_detection(
-        &self,
-        photo_id: &str,
-        user_id: &str,
-    ) -> Result<DetectFacesResponse, ApiError> {
-        let photo = self.photos_repo.get_photo(photo_id)?;
-        if photo.user_id != user_id {
-            return Err(ApiError::new(403, "FORBIDDEN", "Access denied"));
-        }
-        let path = self.jobs_service.file_abs_path(&photo.file_id)?;
-        let req = CreateJobRequest {
-            job_type: FACE_SCAN_JOB_TYPE.to_string(),
-            payload: serde_json::json!({ "photoId": photo_id, "path": path }),
-            timeout_secs: 120,
-            file: None,
-            user_id: None,
-        };
-        let job = self.jobs_service.create_job(req)?;
-        Ok(DetectFacesResponse { job_id: job.id })
     }
 
     /// Update a face's person assignment or bounding box. Caller must own it.

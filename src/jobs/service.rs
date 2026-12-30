@@ -129,14 +129,6 @@ impl JobsService {
         Ok((abs.to_string_lossy().into_owned(), BASE64.encode(key_bytes)))
     }
 
-    /// Resolves a stored file's absolute path on disk (for handing to the worker).
-    pub fn file_abs_path(&self, file_id: &str) -> Result<String, ApiError> {
-        let (storage_path, _mime) = self.repo.get_file_info(file_id)?;
-        let full = std::path::Path::new(&self.storage_path).join(&storage_path);
-        let abs = std::fs::canonicalize(&full).unwrap_or(full);
-        Ok(abs.to_string_lossy().into_owned())
-    }
-
     pub fn list_jobs(&self) -> Result<Vec<JobResponse>, ApiError> {
         let jobs = self.repo.list_jobs()?;
         Ok(jobs.iter().map(|j| self.to_response(j)).collect())
