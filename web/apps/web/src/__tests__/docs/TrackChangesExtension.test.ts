@@ -23,23 +23,6 @@ import type { EditorState } from '@tiptap/pm/state';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-/** Build a minimal EditorState mock for testing isSuggestingMode */
-function makeMockState(suggestingMode: boolean): EditorState {
-  // We only need `trackChangesPluginKey.getState(state)` to work.
-  // PluginKey.getState(state) reads state.plugins to find its plugin,
-  // so we simulate that directly via the key's internal map.
-  const stateObj = {} as EditorState;
-  // Patch the PluginKey to return our desired value for this mock state
-  // by using the plugin key's spec directly.
-  (trackChangesPluginKey as unknown as { _stateOverride: Record<string, unknown> })._stateOverride = undefined;
-
-  // Instead, directly mock by checking what isSuggestingMode does:
-  // isSuggestingMode calls trackChangesPluginKey.getState(state)?.suggestingMode
-  // We can test the function by replacing getState temporarily.
-  void stateObj;
-  return { _suggestingMode: suggestingMode } as unknown as EditorState;
-}
-
 describe('TrackChangesExtension — metadata', () => {
   it('extension has name "trackChanges"', () => {
     expect(TrackChangesExtension.name).toBe('trackChanges');
@@ -58,7 +41,7 @@ describe('TrackChangesExtension — metadata', () => {
   });
 
   it('trackChangesPluginKey key string contains "trackChanges"', () => {
-    expect(trackChangesPluginKey.key).toContain('trackChanges');
+    expect((trackChangesPluginKey as unknown as { key: string }).key).toContain('trackChanges');
   });
 });
 

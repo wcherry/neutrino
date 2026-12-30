@@ -21,7 +21,7 @@ interface TocEntry { level: number; text: string; pos: number }
 
 function getTocEntries(editor: Editor): TocEntry[] {
   const entries: TocEntry[] = [];
-  editor.state.doc.descendants((node: { type: { name: string }; textContent: string; attrs: { level: number } }, pos: number) => {
+  editor.state.doc.descendants((node, pos) => {
     if (node.type.name === 'heading') {
       const level = node.attrs.level;
       const text = node.textContent;

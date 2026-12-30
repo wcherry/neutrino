@@ -24,7 +24,7 @@ function find(text: string): { from: number; to: number } {
 }
 
 const decorationClasses = () =>
-  (commentAnchorKey.getState(editor.state)!.decorations.find() as { type: { attrs: { class: string } } }[])
+  (commentAnchorKey.getState(editor.state)!.decorations.find() as unknown as { type: { attrs: { class: string } } }[])
     .map((d) => d.type.attrs.class);
 
 /** Comment on `text`: mark it pending, then anchor the new comment. */

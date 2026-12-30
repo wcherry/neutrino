@@ -91,7 +91,7 @@ vi.mock('@/hooks/useEncryptedDocumentContent', () => ({
 // implementation instead parses in SheetEditor.tsx after receiving raw bytes
 // from the hook, this specific assertion (not the getFileMetadata
 // fallback-call assertions) would need to move accordingly.
-const mockReadXlsx = vi.fn(() => Promise.resolve({
+const mockReadXlsx = vi.fn((..._args: unknown[]) => Promise.resolve({
   sheets: [{ name: 'Sheet1', cells: {} }],
 }));
 vi.mock('@/lib/ooxml/xlsx/read', () => ({

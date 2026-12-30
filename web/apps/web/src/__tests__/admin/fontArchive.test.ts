@@ -18,7 +18,7 @@ import {
 } from '@/app/(apps)/admin/fontArchive';
 
 /** Bytes that will not compress away, so an entry is as big as it looks. */
-function incompressible(bytes: number): Uint8Array {
+function incompressible(bytes: number): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(bytes);
   for (let i = 0; i < bytes; i++) out[i] = (i * 2654435761) % 256;
   return out;

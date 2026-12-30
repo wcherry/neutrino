@@ -137,7 +137,7 @@ vi.mock('../../app/(apps)/slides/editor/InsertDiagramDialog', () => ({ InsertDia
 
 // pptxImport is dynamically imported (`await import('./pptxImport')`) by the
 // existing manual-Import path — office mode is expected to reuse it.
-const mockImportFromPptx = vi.fn(() =>
+const mockImportFromPptx = vi.fn((..._args: unknown[]) =>
   Promise.resolve({
     slides: [{ id: 's1', background: { type: 'color', value: '#fff' }, elements: [], notes: '', transition: 'fade' }],
     theme: { name: 'default', primaryColor: '#000', backgroundColor: '#fff', textColor: '#000', accentColor: '#000', fontFamily: 'Inter', defaultTransition: 'fade' },

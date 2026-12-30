@@ -20,7 +20,8 @@ const perfRun = process.env.PERF === '1';
 const chromium = {
   name: 'chromium',
   testDir: './tests',
-  use: { ...devices['Desktop Chrome'] },
+  // Wide enough that no toolbar folds buttons into its "more" menu.
+  use: { ...devices['Desktop Chrome'], viewport: { width: 1920, height: 1000 } },
 };
 
 const perf = {

@@ -80,7 +80,7 @@ vi.mock('@neutrino/auth', () => ({
   useAuth: () => ({ user: null, isLoading: false }),
 }));
 
-const mockAutosaveEncrypted = vi.fn(() => Promise.resolve({ contentVersion: 2 }));
+const mockAutosaveEncrypted = vi.fn((..._args: unknown[]) => Promise.resolve({ contentVersion: 2 }));
 
 vi.mock('@/lib/api', () => ({
   ApiClientError: class ApiClientError extends Error {

@@ -1,0 +1,89 @@
+# Runs on every pull request, and before an image is published (ghcr-publish.yml calls it).
+# The full browser suite runs nightly instead (browser-nightly.yml).
+name: Tests
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request replaces its older run. A publish is never cancelled.
+  group: tests-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  web-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.4.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 23
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Tokens only — no literal colours, px font sizes or numeric z-indexes in CSS
+        run: pnpm --dir web lint:css
+      - name: Tokens only — no literal colours in the packages' inline styles
+        run: pnpm --dir web lint:colours
+      - name: ESLint (includes literal colours in the web app's inline styles)
+        run: pnpm --dir web/apps/web lint
+      - name: Types — web app and its packages
+        run: pnpm --dir web/apps/web type-check
+      - name: Types — LG Photos app
+        run: pnpm --dir web/apps/photos-lg type-check
+
+  web-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.4.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 23
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run --shard=${{ matrix.part }}/3
+        working-directory: web
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Line numbers in a panic are enough, and full debug info fills the runner's disk.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  # Sign-in, encryption, sharing and one round trip per editor, against the image that would ship.
+  browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/browser-tests
+        with:
+          args: >-
+            tests/auth/login.spec.ts tests/auth/register.spec.ts tests/auth/logout-session.spec.ts
+            tests/drive/e2e-encryption.spec.ts tests/drive/file-lifecycle.spec.ts
+            tests/docs/doc-lifecycle.spec.ts tests/docs/doc-encryption.spec.ts
+            tests/sheets/sheet-lifecycle.spec.ts tests/sheets/sheet-encryption.spec.ts
+            tests/slides/slide-lifecycle.spec.ts tests/notes/note-lifecycle.spec.ts
+            tests/cross-cutting/multi-user-sharing.spec.ts
+          artifact: browser-smoke

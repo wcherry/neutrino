@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-// @ts-expect-error — a build script, deliberately plain ESM with no types.
 import { shortCommit, formatVersionFile } from '../../scripts/write-version.mjs';
 
 /** The regex `next.config.ts` reads the generated file back with. */

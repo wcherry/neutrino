@@ -43,7 +43,7 @@ import {
     computeStructuralShift,
     type RectBounds,
 } from '../../app/(apps)/sheets/editor/structuralShift';
-import { TABLE_STYLES } from '../../app/(apps)/sheets/editor/styles/tableStyles';
+import { TABLE_STYLES, type RegularTableStyle } from '../../app/(apps)/sheets/editor/styles/tableStyles';
 import { computeTableStylePatches } from '../../app/(apps)/sheets/editor/styles/applyTableStyle';
 import { numToAlpha } from '../../app/(apps)/sheets/editor/utils';
 import { propagateDeps } from '../../app/(apps)/sheets/editor/formula';
@@ -494,7 +494,7 @@ describe('computeStructuralShift', () => {
     }
 
     it('inserting a row strictly inside a banded table region grows its bounds and recolors with no unstyled gap', () => {
-        const style = TABLE_STYLES.find(s => s.id === 'blue-banded')!;
+        const style = TABLE_STYLES.find(s => s.id === 'blue-banded') as RegularTableStyle;
         const region: TableRegion = { id: 't1', styleId: 'blue-banded', minR: 1, maxR: 4, minC: 1, maxC: 2 };
         // A sentinel cell well outside the region, on a row below the insertion
         // point — must survive completely untouched.
@@ -524,7 +524,7 @@ describe('computeStructuralShift', () => {
     });
 
     it('inserting a column before a header+totals region shifts the whole region and follows header-column coloring', () => {
-        const style = TABLE_STYLES.find(s => s.id === 'red-header-totals')!;
+        const style = TABLE_STYLES.find(s => s.id === 'red-header-totals') as RegularTableStyle;
         const region: TableRegion = { id: 't1', styleId: 'red-header-totals', minR: 1, maxR: 3, minC: 3, maxC: 5 }; // C1:E3
 
         const result = computeStructuralShift(emptyInput({
@@ -545,7 +545,7 @@ describe('computeStructuralShift', () => {
     });
 
     it('deleting a non-edge row from inside a region shrinks bounds by 1 and recolors correctly', () => {
-        const style = TABLE_STYLES.find(s => s.id === 'blue-banded')!;
+        const style = TABLE_STYLES.find(s => s.id === 'blue-banded') as RegularTableStyle;
         const region: TableRegion = { id: 't1', styleId: 'blue-banded', minR: 1, maxR: 5, minC: 1, maxC: 2 };
 
         const result = computeStructuralShift(emptyInput({
@@ -560,7 +560,7 @@ describe('computeStructuralShift', () => {
     });
 
     it('deleting the header row of a region does not crash and recolors the new top row as the header', () => {
-        const style = TABLE_STYLES.find(s => s.id === 'blue-banded')!;
+        const style = TABLE_STYLES.find(s => s.id === 'blue-banded') as RegularTableStyle;
         const region: TableRegion = { id: 't1', styleId: 'blue-banded', minR: 1, maxR: 5, minC: 1, maxC: 2 };
 
         const result = computeStructuralShift(emptyInput({
@@ -575,7 +575,7 @@ describe('computeStructuralShift', () => {
     });
 
     it('deleting the total row of a region does not crash and moves the total-row look to the new last row', () => {
-        const style = TABLE_STYLES.find(s => s.id === 'blue-header-totals')!;
+        const style = TABLE_STYLES.find(s => s.id === 'blue-header-totals') as RegularTableStyle;
         const region: TableRegion = { id: 't1', styleId: 'blue-header-totals', minR: 1, maxR: 4, minC: 1, maxC: 2 };
 
         const result = computeStructuralShift(emptyInput({

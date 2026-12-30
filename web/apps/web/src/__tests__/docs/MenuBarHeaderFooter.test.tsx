@@ -37,7 +37,10 @@ vi.mock('@neutrino/ui', () => ({
   ModalBody: () => null,
 }));
 
-import { HamburgerMenu } from '../../app/(apps)/docs/editor/MenuBar';
+import { HamburgerMenu as FullHamburgerMenu } from '../../app/(apps)/docs/editor/MenuBar';
+
+/** The menu with only the handlers a test is about. */
+const HamburgerMenu = FullHamburgerMenu as React.ComponentType<Partial<React.ComponentProps<typeof FullHamburgerMenu>>>;
 
 function menu(label: string): Item[] {
   const found = captured.find(i => i.label === label);
