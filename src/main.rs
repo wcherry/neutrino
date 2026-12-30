@@ -1140,8 +1140,6 @@ async fn main() -> std::io::Result<()> {
     let photos_service = Arc::new(PhotosService::new(
         photos_photos_repo.clone(),
         drive_client_for_photos,
-        config.internal_url.clone(),
-        config.worker_secret.clone(),
     ));
     // Empty the photo trash on the schedule the clients promise the user.
     //
@@ -1422,6 +1420,14 @@ async fn main() -> std::io::Result<()> {
         preferences: preferences_service,
     });
 
+    // The people in somebody's photos, sealed on their device.
+    let photos_people_state = web::Data::new(photos::people::api::PeopleApiState {
+        service: Arc::new(photos::people::service::PeopleService::new(
+            pool.clone(),
+            private_store.clone(),
+        )),
+    });
+
     // ── Search index sync ─────────────────────────────────────────────────────
     //
     // No server-side search: this only stores the encrypted index snapshot a
@@ -1529,6 +1535,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(links::api::LinksApiDoc::openapi());
         doc.merge(photos::albums::api::AlbumsApiDoc::openapi());
         doc.merge(photos::faces::api::FacesApiDoc::openapi());
+        doc.merge(photos::people::api::PeopleApiDoc::openapi());
         doc.merge(photos::persons::api::PersonsApiDoc::openapi());
         doc.merge(photos::photos::api::PhotosApiDoc::openapi());
         doc.merge(photos::suggestions::api::SuggestionsApiDoc::openapi());
@@ -1648,6 +1655,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .app_data(photos_state.clone())
             .app_data(photos_albums_state.clone())
             .app_data(photos_faces_state.clone())
+            .app_data(photos_people_state.clone())
             .app_data(photos_persons_state.clone())
             .app_data(photos_suggestions_state.clone())
             .app_data(photos_ai_state.clone())
@@ -1767,6 +1775,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     .configure(photos::photos::api::configure_photos)
                     .configure(photos::albums::api::configure_albums)
                     .configure(photos::faces::api::configure_faces)
+                    .configure(photos::people::api::configure_people)
                     .configure(photos::persons::api::configure_persons)
                     .configure(photos::suggestions::api::configure_suggestions)
                     .configure(photos::ai::api::configure)

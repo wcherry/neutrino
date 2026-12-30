@@ -235,26 +235,18 @@ describe('photosApi.listPhotos', () => {
     expect(mockRequest).toHaveBeenCalledWith('/api/v1/photos?archivedOnly=true');
   });
 
-  it('keeps person filters on the dedicated photos endpoint', async () => {
-    mockRequest.mockResolvedValue({ photos: [], total: 0 });
+  it('lists the whole library page by page, archived photos too, each picture once', async () => {
+    const files = Array.from({ length: 200 }, (_, i) => fileItem({ id: `f${i}` }));
+    // One uploaded while this was going on pushed the last of the first page onto the second.
+    listFiles.mockResolvedValueOnce(listing(files, 202)).mockResolvedValueOnce(listing([files[199]!, fileItem({ id: 'old' })], 202));
+    mockRequest.mockResolvedValue({ photos: [photoRecord({ id: 'p-old', fileId: 'old', isArchived: true })], total: 1 });
 
-    await photosApi.listPhotos({ personIds: ['p1', 'p2'], excludePersonIds: ['p3'] });
+    const all = await photosApi.listWholeLibrary();
 
-    expect(listFiles).not.toHaveBeenCalled();
-    expect(mockRequest).toHaveBeenCalledWith(
-      '/api/v1/photos?personIds=p1%2Cp2&excludePersonIds=p3',
-    );
-  });
-
-  it('treats empty person-id arrays as unfiltered and uses Drive', async () => {
-    listFiles.mockResolvedValue(listing([]));
-
-    await photosApi.listPhotos({ personIds: [], excludePersonIds: [] });
-
-    expect(listFiles).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'photo' }),
-    );
-    expect(mockRequest).not.toHaveBeenCalled();
+    expect(listFiles).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 200 }));
+    expect(all).toHaveLength(201);
+    expect(all.at(-1)).toMatchObject({ id: 'p-old', isArchived: true });
+    expect(all[0]).toMatchObject({ fileId: 'f0', isDriveOnly: true });
   });
 
   /**

@@ -1,10 +1,10 @@
 'use client';
 
 import React from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Spinner, StoredImage } from '@neutrino/ui';
+import { StoredImage } from '@neutrino/ui';
 import { Image as ImageIcon } from 'lucide-react';
-import { personsApi, storageApi, type PersonResponse, type PhotoResponse } from '@/lib/api';
+import { storageApi, type PhotoResponse } from '@/lib/api';
+import { timeline, type PersonView } from '@/lib/people/view';
 import styles from './PersonTimelinePanel.module.css';
 
 function isImageMime(mime: string) {
@@ -32,29 +32,8 @@ function TimelinePhoto({ photo }: { photo: PhotoResponse }) {
   );
 }
 
-export function PersonTimelinePanel({ person }: { person: PersonResponse }) {
-  const timelineQuery = useQuery({
-    queryKey: ['personTimeline', person.id],
-    queryFn: () => personsApi.getPersonTimeline(person.id),
-  });
-
-  if (timelineQuery.isLoading) {
-    return (
-      <div className={styles.loading}>
-        <Spinner size="sm" />
-      </div>
-    );
-  }
-
-  if (timelineQuery.isError) {
-    return <p className={styles.empty}>Failed to load timeline.</p>;
-  }
-
-  const groups = timelineQuery.data?.groups ?? [];
-
-  if (groups.length === 0) {
-    return <p className={styles.empty}>No photos with date information yet.</p>;
-  }
+export function PersonTimelinePanel({ person }: { person: PersonView }) {
+  const groups = timeline(person);
 
   return (
     <div className={styles.timeline}>

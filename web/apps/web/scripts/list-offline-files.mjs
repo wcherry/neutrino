@@ -3,7 +3,7 @@
  * connection, once somebody keeps a file on their device. The pages are those a kept file is opened
  * from; the scripts are all of them, as which page loads which part later is not written anywhere.
  */
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const out = new URL('../out', import.meta.url).pathname;
@@ -14,9 +14,12 @@ if (!existsSync(out)) {
   process.exit(0);
 }
 
+// Finding faces needs the photos themselves, so a connection: its 14 MB stay out.
+const findsFaces = (path) => path.endsWith('.js') && readFileSync(join(out, path)).includes('ssdMobilenetv1');
+
 const under = (dir) => readdirSync(join(out, dir), { recursive: true })
   .map((name) => `/${dir}/${name}`)
-  .filter((path) => !path.endsWith('.map') && statSync(join(out, path)).isFile());
+  .filter((path) => !/\.(map|bin)$/.test(path) && statSync(join(out, path)).isFile() && !findsFaces(path));
 
 for (const page of PAGES) {
   if (!existsSync(join(out, page, 'index.html'))) {

@@ -1208,6 +1208,17 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    photo_people (user_id) {
+        user_id -> Text,
+        version -> Integer,
+        size_bytes -> BigInt,
+        wrapped_key -> Text,
+        key_version -> Integer,
+        updated_at -> Text,
+    }
+}
+
 // ── OAuth ─────────────────────────────────────────────────────────────────────
 
 diesel::table! {

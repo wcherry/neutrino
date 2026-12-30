@@ -49,15 +49,3 @@ pub struct UpdateFaceRequest {
     /// Correct the detected bounding box.
     pub bounding_box: Option<FaceBoundingBox>,
 }
-
-/// Worker-to-service: submit a detected face for a photo.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SaveFaceRequest {
-    pub bounding_box: FaceBoundingBox,
-    /// Base64-encoded thumbnail of the cropped face (null if crop failed)
-    pub thumbnail: Option<String>,
-    pub thumbnail_mime_type: Option<String>,
-    /// L2-normalized ArcFace embedding vector (512 floats). Null if recognition model not loaded.
-    pub embedding: Option<Vec<f32>>,
-}

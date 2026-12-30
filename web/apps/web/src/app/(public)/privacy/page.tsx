@@ -63,6 +63,11 @@ export default function PrivacyPage() {
         Photos show for a file is stored in a form we can read. We are changing this so that it is
         end-to-end encrypted with the file it belongs to.
       </p>
+      <p>
+        <strong>The people in your photos</strong> are found on your own device, if you ask Photos to. Who is in which
+        photo, what their faces look like and the names you give them are end-to-end encrypted. If you named people
+        before this changed, we may still hold a readable copy of that. We are deleting those copies.
+      </p>
       <p>Even with end-to-end encryption, our servers can see:</p>
       <ul>
         <li>file and folder sizes, types, and when they were created, changed and opened;</li>

@@ -2,23 +2,29 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { StoredImage } from '@neutrino/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Users, Image as ImageIcon, Pencil, Check, GitMerge, Trash2, Clock, FolderPlus, Link } from 'lucide-react';
-import { personsApi, storageApi, type PersonResponse } from '@/lib/api';
+import { Image as ImageIcon, Pencil, Check, GitMerge, Trash2, Clock, FolderPlus, Link } from 'lucide-react';
+import { storageApi } from '@/lib/api';
+import { oftenSeenWith, type PersonView } from '@/lib/people/view';
+import { FaceCrop } from './FaceCrop';
 import { PersonTimelinePanel } from './PersonTimelinePanel';
 import styles from './PersonPhotosPanel.module.css';
 
 interface Props {
-  person: PersonResponse;
-  allPersons: PersonResponse[];
-  onPersonUpdated: (updated: PersonResponse) => void;
-  onPersonDeleted: () => void;
+  person: PersonView;
+  /** Everybody shown, for merging and for who is often in the same photos. */
+  everybody: PersonView[];
+  onRename: (name: string) => void;
+  onMerge: (from: PersonView) => void;
+  onRemoveFace: (faceId: string) => void;
+  onAlbum: (album: boolean) => void;
 }
+
+/** A page of a big family's favourite would otherwise be a thousand previews. */
+const MOST_FACES = 60;
 
 type ActiveTab = 'photos' | 'timeline';
 
-export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPersonDeleted }: Props) {
-  const queryClient = useQueryClient();
+export function PersonPhotosPanel({ person, everybody, onRename, onMerge, onRemoveFace, onAlbum }: Props) {
   const [activeTab, setActiveTab] = useState<ActiveTab>('photos');
 
   // ── Rename state ──────────────────────────────────────────────────────────
@@ -34,91 +40,20 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
     setNameInput(person.name ?? '');
   }, [person.name]);
 
-  const renameMutation = useMutation({
-    mutationFn: (name: string) => personsApi.renamePerson(person.id, name),
-    onSuccess: (updated) => {
-      setIsRenaming(false);
-      onPersonUpdated(updated);
-    },
-  });
-
   function commitRename() {
     const trimmed = nameInput.trim();
     if (trimmed && trimmed !== (person.name ?? '')) {
-      renameMutation.mutate(trimmed);
-    } else {
-      setIsRenaming(false);
+      onRename(trimmed);
     }
+    setIsRenaming(false);
   }
 
   // ── Merge state ───────────────────────────────────────────────────────────
   const [showMerge, setShowMerge] = useState(false);
-  const mergeTargets = allPersons.filter((p) => p.id !== person.id);
+  const mergeTargets = everybody.filter((p) => p.id !== person.id);
 
-  const mergeMutation = useMutation({
-    mutationFn: (sourceId: string) => personsApi.mergePersons(person.id, sourceId),
-    onSuccess: (updated) => {
-      setShowMerge(false);
-      onPersonUpdated(updated);
-      queryClient.invalidateQueries({ queryKey: ['personPhotos', person.id] });
-    },
-  });
-
-  // ── Remove face ───────────────────────────────────────────────────────────
-  const removeFaceMutation = useMutation({
-    mutationFn: (faceId: string) => personsApi.removeFace(person.id, faceId),
-    onSuccess: () => {
-      if (person.faceCount <= 1) {
-        onPersonDeleted();
-      } else {
-        const updated: PersonResponse = {
-          ...person,
-          faceCount: person.faceCount - 1,
-          faces: person.faces.filter((f) => f.id !== removeFaceMutation.variables),
-        };
-        onPersonUpdated(updated);
-      }
-      queryClient.invalidateQueries({ queryKey: ['personPhotos', person.id] });
-    },
-  });
-
-  // ── Smart Album ───────────────────────────────────────────────────────────
-  const smartAlbumMutation = useMutation({
-    mutationFn: () => personsApi.createSmartAlbum(person.id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['albums'] });
-    },
-  });
-
-  // ── Photos query ──────────────────────────────────────────────────────────
-  const { data, isLoading } = useQuery({
-    queryKey: ['personPhotos', person.id],
-    queryFn: () => personsApi.listPersonPhotos(person.id),
-    staleTime: 60_000,
-  });
-
-  // ── Relationships query ───────────────────────────────────────────────────
-  const { data: relData } = useQuery({
-    queryKey: ['personRelationships'],
-    queryFn: () => personsApi.getRelationships(),
-    staleTime: 5 * 60_000,
-  });
-
-  const photos = data?.photos ?? [];
-  const avatarSrc =
-    person.coverThumbnail && person.coverThumbnailMimeType
-      ? `data:${person.coverThumbnailMimeType};base64,${person.coverThumbnail}`
-      : null;
-
-  // Filter relationships involving this person.
-  const coPersonIds = new Set(allPersons.map((p) => p.id));
-  const relationships = (relData?.relationships ?? []).filter(
-    (r) =>
-      (r.personAId === person.id || r.personBId === person.id) &&
-      r.photoCount >= 2 &&
-      coPersonIds.has(r.personAId) &&
-      coPersonIds.has(r.personBId)
-  ).slice(0, 5);
+  const photos = person.photos;
+  const relationships = oftenSeenWith(person, everybody);
 
   return (
     <div className={styles.panel}>
@@ -126,13 +61,7 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
       <div className={styles.header}>
         <div className={styles.headerInfo}>
           <div className={styles.avatar}>
-            {avatarSrc ? (
-              <img src={avatarSrc} alt="Person" className={styles.avatarImg} />
-            ) : (
-              <div className={styles.avatarPlaceholder}>
-                <Users size={18} />
-              </div>
-            )}
+            <FaceCrop face={person.faces[0]} className={styles.avatarImg} />
           </div>
           <div className={styles.headerText}>
             {isRenaming ? (
@@ -152,7 +81,6 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
                 <button
                   className={styles.iconAction}
                   onClick={commitRename}
-                  disabled={renameMutation.isPending}
                   title="Save name"
                 >
                   <Check size={13} />
@@ -173,7 +101,7 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
               </div>
             )}
             <span className={styles.headerCount}>
-              {person.faceCount} photo{person.faceCount !== 1 ? 's' : ''}
+              {photos.length} photo{photos.length !== 1 ? 's' : ''}
             </span>
           </div>
         </div>
@@ -181,9 +109,9 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
           {person.name && (
             <button
               className={styles.iconAction}
-              onClick={() => smartAlbumMutation.mutate()}
-              disabled={smartAlbumMutation.isPending}
-              title="Create / refresh smart album for this person"
+              onClick={() => onAlbum(!person.album)}
+              aria-pressed={person.album}
+              title={person.album ? 'Remove from Albums' : 'Show under Albums'}
             >
               <FolderPlus size={14} />
             </button>
@@ -204,11 +132,10 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
                     <button
                       key={target.id}
                       className={styles.mergeOption}
-                      disabled={mergeMutation.isPending}
-                      onClick={() => mergeMutation.mutate(target.id)}
+                      onClick={() => { setShowMerge(false); onMerge(target); }}
                     >
                       {target.name ?? 'Unknown person'}
-                      <span className={styles.mergeOptionCount}>({target.faceCount})</span>
+                      <span className={styles.mergeOptionCount}>({target.photos.length})</span>
                     </button>
                   ))}
                 </div>
@@ -221,33 +148,20 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
       {/* Faces strip */}
       {person.faces.length > 0 && (
         <div className={styles.facesSection}>
-          <p className={styles.sectionLabel}>Faces in this cluster</p>
+          <p className={styles.sectionLabel}>Faces</p>
           <div className={styles.facesStrip}>
-            {person.faces.map((face) => {
-              const src =
-                face.thumbnail && face.thumbnailMimeType
-                  ? `data:${face.thumbnailMimeType};base64,${face.thumbnail}`
-                  : null;
-              return (
+            {person.faces.slice(0, MOST_FACES).map((face) => (
                 <div key={face.id} className={styles.faceItem}>
-                  {src ? (
-                    <img src={src} alt="" className={styles.faceThumb} />
-                  ) : (
-                    <div className={styles.faceThumbPlaceholder}>
-                      <Users size={14} />
-                    </div>
-                  )}
+                  <FaceCrop face={face} className={styles.faceThumb} />
                   <button
                     className={styles.faceRemoveBtn}
-                    onClick={() => removeFaceMutation.mutate(face.id)}
-                    disabled={removeFaceMutation.isPending}
-                    title="Remove this face from cluster"
+                    onClick={() => onRemoveFace(face.id)}
+                    title="This is somebody else"
                   >
                     <Trash2 size={10} />
                   </button>
                 </div>
-              );
-            })}
+            ))}
           </div>
         </div>
       )}
@@ -257,25 +171,13 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
         <div className={styles.facesSection}>
           <p className={styles.sectionLabel}><Link size={10} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />Often seen with</p>
           <div className={styles.relationshipsRow}>
-            {relationships.map((r) => {
-              const otherId = r.personAId === person.id ? r.personBId : r.personAId;
-              const otherThumb = r.personAId === person.id ? r.personBThumbnail : r.personAThumbnail;
-              const otherMime = r.personAId === person.id ? r.personBThumbnailMimeType : r.personAThumbnailMimeType;
-              const otherName = r.personAId === person.id ? r.personBName : r.personAName;
-              const src = otherThumb && otherMime ? `data:${otherMime};base64,${otherThumb}` : null;
-              const otherPerson = allPersons.find((p) => p.id === otherId);
-              return (
-                <div key={otherId} className={styles.relationshipChip} title={`${r.photoCount} shared photos`}>
-                  {src ? (
-                    <img src={src} alt="" className={styles.relationshipAvatar} />
-                  ) : (
-                    <div className={styles.relationshipAvatarPlaceholder}><Users size={10} /></div>
-                  )}
-                  <span className={styles.relationshipName}>{otherName ?? otherPerson?.name ?? 'Unknown'}</span>
-                  <span className={styles.relationshipCount}>{r.photoCount}</span>
-                </div>
-              );
-            })}
+            {relationships.map(({ person: other, photos: count }) => (
+              <div key={other.id} className={styles.relationshipChip} title={`${count} shared photos`}>
+                <FaceCrop face={other.faces[0]} className={styles.relationshipAvatar} />
+                <span className={styles.relationshipName}>{other.name ?? 'Unknown'}</span>
+                <span className={styles.relationshipCount}>{count}</span>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -302,8 +204,6 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
       <div className={styles.body}>
         {activeTab === 'timeline' ? (
           <PersonTimelinePanel person={person} />
-        ) : isLoading ? (
-          <p className={styles.hint}>Loading photos…</p>
         ) : photos.length === 0 ? (
           <p className={styles.hint}>No photos found</p>
         ) : (

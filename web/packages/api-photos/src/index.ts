@@ -402,8 +402,6 @@ export const photosApi = {
   async listPhotos(opts?: {
     archivedOnly?: boolean;
     starredOnly?: boolean;
-    personIds?: string[];
-    excludePersonIds?: string[];
   }): Promise<ListPhotosResponse> {
     // The unfiltered listing is served by the generic Drive *file* listing
     // (`/api/v1/drive/files?type=photo`), which ignores folder structure. It
@@ -412,13 +410,11 @@ export const photosApi = {
     // Google Takeout import files every picture under a `Google Photos`
     // folder, so a 2,500-photo library listed as nothing at all.
     //
-    // The photo-specific filters (archived/starred/person) aren't expressible
+    // The photo-specific filters (archived/starred) aren't expressible
     // here, so those keep hitting the dedicated photos endpoint.
     const hasFilters =
       opts?.archivedOnly ||
-      opts?.starredOnly ||
-      opts?.personIds?.length ||
-      opts?.excludePersonIds?.length;
+      opts?.starredOnly;
     if (!hasFilters) {
       const { items, total } = await storageApi.listFiles({
         type: 'photo',
@@ -454,10 +450,24 @@ export const photosApi = {
     const qs = buildQuery({
       archivedOnly: opts?.archivedOnly,
       starredOnly: opts?.starredOnly,
-      personIds: opts?.personIds?.length ? opts.personIds.join(',') : undefined,
-      excludePersonIds: opts?.excludePersonIds?.length ? opts.excludePersonIds.join(',') : undefined,
     });
     return request<ListPhotosResponse>(`/api/v1/photos${qs}`);
+  },
+
+  /** Every picture in the library, archived ones included, newest first. */
+  async listWholeLibrary(): Promise<PhotoResponse[]> {
+    const files: FileItem[] = [];
+    for (let offset = 0; ; offset += LIBRARY_PAGE_SIZE) {
+      const { items } = await storageApi.listFiles({
+        type: 'photo', limit: LIBRARY_PAGE_SIZE, offset, orderBy: 'createdAt', direction: 'desc',
+      });
+      files.push(...items);
+      if (items.length < LIBRARY_PAGE_SIZE) break;
+    }
+    const records = await photosApi.listPhotosByFiles(files.map((f) => f.id));
+    const byFile = new Map(records.map((r) => [r.fileId, r]));
+    // A photo that arrives between two pages moves one already read onto the second.
+    return [...new Map(files.map((f) => [f.id, byFile.get(f.id) ?? { ...fileToPhoto(f), isDriveOnly: true }])).values()];
   },
 
   /**
@@ -648,75 +658,60 @@ export const photosApi = {
   },
 };
 
-export const facesApi = {
-  async listFaces(photoId: string): Promise<ListFacesResponse> {
-    return request<ListFacesResponse>(`/api/v1/photos/${photoId}/faces`);
+/** Another device has saved since this one read the document. */
+export const isPeopleConflict = (e: unknown) => e instanceof ApiClientError && e.statusCode === 409;
+
+export interface SealedPeople {
+  version: number;
+  /** The document's key, sealed to version `keyVersion` of the user's own key. */
+  wrappedKey: string;
+  keyVersion: number;
+  sealed: Uint8Array;
+}
+
+/** The document that says who is in the user's photos, which only their devices can open. */
+export const peopleApi = {
+  async read(): Promise<SealedPeople | null> {
+    let headers: Headers | undefined;
+    try {
+      const body = await request<Blob>('/api/v1/photos/people/document', {}, {
+        responseType: 'blob',
+        onHeaders: (h) => { headers = h; },
+      });
+      return {
+        version: Number(headers!.get('x-version')),
+        wrappedKey: headers!.get('x-wrapped-key')!,
+        keyVersion: Number(headers!.get('x-key-version')),
+        sealed: new Uint8Array(await body.arrayBuffer()),
+      };
+    } catch (e) {
+      if (e instanceof ApiClientError && e.statusCode === 404) return null;
+      throw e;
+    }
   },
 
-  /** Enqueue a background job to detect faces in a photo. */
-  async detectFaces(photoId: string): Promise<DetectFacesResponse> {
-    return request<DetectFacesResponse>(`/api/v1/photos/${photoId}/faces/detect`, {
-      method: 'POST',
-    });
+  /** `baseVersion` is the version this was made from, or 0. Rejects with `isPeopleConflict`. */
+  async save(baseVersion: number, people: Omit<SealedPeople, 'version'>): Promise<number> {
+    const { version } = await request<{ version: number }>(
+      `/api/v1/photos/people/document?baseVersion=${baseVersion}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'x-wrapped-key': people.wrappedKey,
+          'x-key-version': String(people.keyVersion),
+        },
+        body: new Blob([people.sealed as BlobPart]),
+      },
+    );
+    return version;
   },
 };
 
-export const suggestionsApi = {
-  async listSuggestions(): Promise<ListSuggestionsResponse> {
-    return request<ListSuggestionsResponse>('/api/v1/photos/suggestions');
-  },
-  async acceptSuggestion(id: string): Promise<void> {
-    return request<void>(`/api/v1/photos/suggestions/${id}/accept`, { method: 'POST' });
-  },
-  async rejectSuggestion(id: string): Promise<void> {
-    return request<void>(`/api/v1/photos/suggestions/${id}/reject`, { method: 'POST' });
-  },
-};
-
-export const personsApi = {
-  async listPersons(): Promise<ListPersonsResponse> {
-    return request<ListPersonsResponse>('/api/v1/photos/persons/list');
-  },
-  async listPersonPhotos(personId: string): Promise<ListPhotosResponse> {
-    return request<ListPhotosResponse>(`/api/v1/photos/persons/${personId}/photos`);
-  },
-  async getPersonTimeline(personId: string): Promise<PersonTimelineResponse> {
-    return request<PersonTimelineResponse>(`/api/v1/photos/persons/${personId}/timeline`);
-  },
-  async getRelationships(): Promise<PersonRelationshipsResponse> {
-    return request<PersonRelationshipsResponse>('/api/v1/photos/persons/relationships');
-  },
-  async createSmartAlbum(personId: string): Promise<AlbumResponse> {
-    return request<AlbumResponse>(`/api/v1/photos/persons/${personId}/smart-album`, {
-      method: 'POST',
-    });
-  },
-  async renamePerson(personId: string, name: string): Promise<PersonResponse> {
-    return request<PersonResponse>(`/api/v1/photos/persons/${personId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-  },
-  async mergePersons(targetId: string, sourceId: string): Promise<PersonResponse> {
-    return request<PersonResponse>(`/api/v1/photos/persons/${targetId}/merge`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sourceId }),
-    });
-  },
-  async reassignFace(personId: string, faceId: string, targetPersonId: string): Promise<void> {
-    return request<void>(`/api/v1/photos/persons/${personId}/faces/${faceId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetPersonId }),
-    });
-  },
-  async removeFace(personId: string, faceId: string): Promise<void> {
-    return request<void>(`/api/v1/photos/persons/${personId}/faces/${faceId}`, {
-      method: 'DELETE',
-    });
-  },
+/** What the server found before faces were found on the device: read once, to bring it over. */
+export const serverPeopleApi = {
+  listPersons: () => request<ListPersonsResponse>('/api/v1/photos/persons/list'),
+  listFaces: () => request<ListFacesResponse>('/api/v1/faces'),
 };
 
 export const albumsApi = {
