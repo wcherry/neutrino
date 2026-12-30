@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import 'leaflet/dist/leaflet.css';
+import { bundleMarkers } from '@/lib/leafletIcons';
 import styles from './PhotoInfoPanel.module.css';
 
 interface Props {
@@ -19,13 +20,7 @@ export function   LocationMap({ lat, lng }: Props) {
     import('leaflet').then((L) => {
       if (!containerRef.current || mapRef.current) return;
 
-      // Use default icon images from CDN to avoid webpack asset issues
-      delete (L.Icon.Default.prototype as unknown as Record<string, unknown>)._getIconUrl;
-      L.Icon.Default.mergeOptions({
-        iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-        iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-        shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-      });
+      bundleMarkers(L);
 
       const map = L.map(containerRef.current, { zoomControl: true, attributionControl: false }).setView([lat, lng], 13);
 

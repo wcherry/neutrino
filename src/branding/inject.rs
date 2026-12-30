@@ -41,6 +41,7 @@ use super::dto::BrandingResponse;
 use super::service::BrandingService;
 use crate::preferences::dto::OrgLayer;
 use crate::preferences::service::PreferencesService;
+use crate::shared::security_headers::{page_policy_version, protect_page};
 
 /// What the middleware reads the brand and the org layer from.
 pub struct InstanceHead {
@@ -181,7 +182,7 @@ pub async fn inject_instance(
     };
 
     let snippet = head.snippet();
-    let tag = tag_of(&snippet);
+    let tag = tag_of(&format!("{snippet}{}", page_policy_version()));
 
     let headers = req.headers_mut();
     headers.remove(IF_MODIFIED_SINCE);
@@ -227,11 +228,10 @@ pub async fn inject_instance(
     let (res, body) = res.into_parts();
     let bytes = to_bytes(body).await.map_err(|e| actix_web::error::ErrorInternalServerError(e.into()))?;
     let html = String::from_utf8_lossy(&bytes);
-    let body = match inject_into(&html, &snippet) {
-        Some(injected) => injected.into_bytes(),
-        None => bytes.to_vec(),
-    };
-    let mut res = res.set_body(BoxBody::new(body));
+    let html = inject_into(&html, &snippet).unwrap_or_else(|| html.into_owned());
+    let mut res = res.set_body(BoxBody::new(()));
+    protect_page(&mut res, &html);
+    let mut res = res.set_body(BoxBody::new(html));
     res.headers_mut().remove(CONTENT_LENGTH);
     retag(&mut res);
     Ok(ServiceResponse::new(req, res))

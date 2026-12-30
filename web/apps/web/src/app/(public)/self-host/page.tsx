@@ -58,6 +58,8 @@ const commonVars = [
 ];
 
 const optionalVars = [
+  { name: 'CLIENT_IP_HEADER', default: '(the connecting address)', desc: 'Set this behind a reverse proxy, so limits on sign-up and sign-in count people rather than the proxy: x-forwarded-for, or a header your proxy sets, such as cf-connecting-ip. Leave it unset when the server is reached directly.' },
+  { name: 'CORS_ALLOWED_ORIGINS', default: '(none)', desc: 'Other websites whose pages may use this server’s API, separated by commas. The web app and every Neutrino app work without it.' },
   { name: 'JWT_ACCESS_EXPIRY_SECS', default: '900', desc: 'Access token lifetime in seconds.' },
   { name: 'JWT_REFRESH_EXPIRY_SECS', default: '604800', desc: 'Refresh token lifetime in seconds. Defaults to 7 days.' },
   { name: 'JOBS_PER_WORKER', default: '4', desc: 'Maximum concurrent background jobs per worker.' },

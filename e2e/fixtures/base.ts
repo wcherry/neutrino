@@ -49,7 +49,18 @@ export const test = base.extend({
       });
     });
 
+    // Pages are served with a content policy (agent_docs/security-headers.md). Breaking it is a
+    // failure even while browsers only report it.
+    const violations: string[] = [];
+    page.on('console', msg => {
+      if (/Content Security Policy|Refused to (load|execute|evaluate|connect|frame|run)/i.test(msg.text())) {
+        violations.push(msg.text());
+      }
+    });
+
     await use(page);
+
+    expect.soft(violations, 'the page broke its content policy').toEqual([]);
 
     // Save browser logs after each test
     const runDir = process.env.RUN_DIR ?? '/tmp/neutrino-e2e/default';

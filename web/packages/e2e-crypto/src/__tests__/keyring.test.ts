@@ -106,7 +106,7 @@ describe('keyring serialisation', () => {
     const keyring = createKeyring(USER);
     const serialized = serializeKeyring(keyring);
 
-    expect(JSON.stringify(serialized)).not.toContain('pk');
+    expect(JSON.stringify(serialized)).not.toMatch(/"(pk|publicKey)"/);
     expect(deserializeKeyring(serialized).entries[0].publicKey).toEqual(
       keyring.entries[0].publicKey,
     );

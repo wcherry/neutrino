@@ -1,5 +1,4 @@
 use crate::shared::{init_logging, DbPool};
-use actix_cors::Cors;
 use actix_files;
 use actix_web::{
     body::MessageBody,
@@ -1443,6 +1442,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
     let openapi = {
         let mut doc = NeutrinoApiDoc::openapi();
         doc.merge(auth::api::AuthApiDoc::openapi());
+        doc.merge(shared::security_headers::SecurityHeadersApiDoc::openapi());
         doc.merge(auth::signup_guard::api::SignupGuardApiDoc::openapi());
         doc.merge(auth::invites::api::InvitesApiDoc::openapi());
         doc.merge(auth::password_reset::api::PasswordResetApiDoc::openapi());
@@ -1526,11 +1526,20 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         );
     }
 
+    let public_url = config.public_url.clone();
+    let cors_allowed_origins = config.cors_allowed_origins.clone();
+    let served_over_https = web::Data::new(shared::security_headers::ServedOverHttps(
+        public_url.starts_with("https://"),
+    ));
+    let policy_reports = web::Data::new(shared::security_headers::PolicyReports::default());
+
     HttpServer::new(move || {
         App::new()
             // Shared app data
             .app_data(web::PayloadConfig::new(max_upload_bytes))
             .app_data(primary_pool_data.clone())
+            .app_data(served_over_https.clone())
+            .app_data(policy_reports.clone())
             .app_data(token_service_data.clone())
             .app_data(drive_event_broadcaster_data.clone())
             // Auth
@@ -1631,7 +1640,8 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .wrap(Compress::default())
             .wrap(NormalizePath::new(TrailingSlash::MergeOnly))
             .wrap(Logger::default())
-            .wrap(Cors::permissive())
+            .wrap(from_fn(shared::security_headers::security_headers))
+            .wrap(shared::security_headers::cors(&public_url, &cors_allowed_origins))
             // Swagger UI
             .service(
                 SwaggerUi::new("/swagger-ui/{_:.*}").url("/api-docs/openapi.json", openapi.clone()),
@@ -1655,6 +1665,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     .wrap(from_fn(shared::drive_events::broadcast_drive_changes))
                     // One `audit_events` row per request made with a personal access token.
                     .wrap(from_fn(auth::access_tokens::audit::record_token_requests))
+                    .service(shared::security_headers::csp_report)
                     .configure(auth::api::configure)
                     .configure(auth::signup_guard::api::configure)
                     .configure(auth::invites::api::configure)

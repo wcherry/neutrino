@@ -32,8 +32,8 @@ Node.js background service. The Android TV app cannot run there.
 | L4 | Support **webOS 22 and later** (Chromium 87+). The owner's TV is newer than that. | webOS 6 is Chromium 79 and webOS 5 is 68 [engine]; each step back costs compatibility work. |
 | L5 | Same screens and behaviour as the Android TV app. | One design to maintain. Month grouping, On This Day, shuffle order and Live Photo parsing are ported from Kotlin with their test cases. |
 
-No feature flag. No change to file encryption. The server already accepts requests from any origin
-(`Cors::permissive()`), and the API uses bearer tokens; webOS gives packaged apps no cookies.
+No feature flag. No change to file encryption. The server accepts requests from apps loaded from a
+file (`security-headers.md`), and the API uses bearer tokens; webOS gives packaged apps no cookies.
 
 ## 3. Setup: the same scan
 
