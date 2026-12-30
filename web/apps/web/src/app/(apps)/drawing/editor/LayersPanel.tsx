@@ -1,5 +1,6 @@
 'use client';
 
+import { useDismiss } from '@neutrino/commands';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -125,8 +126,10 @@ export function LayersPanel({
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  useDismiss(() => setAddOpen(false), addOpen);
   const [adjustmentsOpen, setAdjustmentsOpen] = useState(false);
   const [menuNodeId, setMenuNodeId] = useState<string | null>(null);
+  useDismiss(() => setMenuNodeId(null), menuNodeId !== null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const renameRef = useRef<HTMLInputElement>(null);

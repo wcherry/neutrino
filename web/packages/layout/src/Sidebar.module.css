@@ -30,7 +30,7 @@
   height: 2rem;
   border-radius: var(--radius-md);
   background-color: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   flex-shrink: 0;
 }
 
@@ -68,7 +68,7 @@
 
 .upload-btn:hover {
   background-color: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   border-style: solid;
 }
 
@@ -79,9 +79,9 @@
 
 @keyframes upload-flash {
   0%        { background-color: var(--color-accent-subtle); color: var(--color-accent-text); }
-  25%       { background-color: var(--color-accent);        color: var(--palette-gray-100); }
+  25%       { background-color: var(--color-accent);        color: var(--color-text-on-accent); }
   50%       { background-color: var(--color-accent-subtle); color: var(--color-accent-text); }
-  75%, 100% { background-color: var(--color-accent);        color: var(--palette-gray-100); }
+  75%, 100% { background-color: var(--color-accent);        color: var(--color-text-on-accent); }
 }
 
 .upload-btn.drag-over {
@@ -167,8 +167,8 @@
 .nav-badge {
   font-size: 0.6875rem;
   font-weight: var(--font-semibold);
-  background-color: var(--color-neutral-200);
-  color: var(--color-text-muted);
+  background-color: var(--color-border);
+  color: var(--color-text-secondary);
   border-radius: var(--radius-full);
   padding: 1px 6px;
   flex-shrink: 0;
@@ -206,7 +206,7 @@
 
 .quota-track {
   height: 4px;
-  background-color: var(--color-neutral-200);
+  background-color: var(--color-border);
   border-radius: var(--radius-full);
   overflow: hidden;
   margin-bottom: var(--space-2);

@@ -102,7 +102,7 @@ export function ColorPickerPopover({ color, onChange, onOpen, disabled, title, c
     return (
         <>
             <div ref={wrapperRef} style={{ display: 'inline-flex' }}>
-                <ToolbarButton onClick={handleOpen} onMouseDown={(e) => e.preventDefault()} disabled={disabled} title={title} type="button">
+                <ToolbarButton onClick={handleOpen} onMouseDown={(e) => e.preventDefault()} disabled={disabled} title={title} aria-label={title ?? 'Color'} aria-haspopup="dialog" aria-expanded={open} type="button">
                     {children ?? (
                         <span style={{
                             display: 'inline-block',

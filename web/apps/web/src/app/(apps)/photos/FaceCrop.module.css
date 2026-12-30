@@ -4,7 +4,7 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: var(--color-surface-subtle, var(--color-neutral-100));
+  background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
 }
 

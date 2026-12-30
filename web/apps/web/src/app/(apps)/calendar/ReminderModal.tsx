@@ -61,8 +61,8 @@ export default function ReminderModal({ initial, scope, onClose, onSave, isPendi
         <form id="reminder-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {scope && <div className={styles.formHint} data-testid="edit-scope">Saving to: {scopeLabel(scope, 'reminder')}</div>}
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Title</label>
-            <input
+            <label htmlFor="reminder-modal-title" className={styles.formLabel}>Title</label>
+            <input id="reminder-modal-title"
               className={styles.formInput}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -72,8 +72,8 @@ export default function ReminderModal({ initial, scope, onClose, onSave, isPendi
             />
           </div>
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Due</label>
-            <input
+            <label htmlFor="reminder-modal-due" className={styles.formLabel}>Due</label>
+            <input id="reminder-modal-due"
               className={styles.formInput}
               type="datetime-local"
               value={dueTime}

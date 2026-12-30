@@ -145,12 +145,12 @@
 
 .locationTabActive {
   border-color: var(--palette-sky-51);
-  color: var(--palette-sky-51);
-  background: var(--palette-blue-95);
+  color: var(--color-accent-text);
+  background: var(--color-accent-subtle);
 }
 
 .locationTabActive:hover {
-  background: var(--palette-blue-91);
+  background: var(--color-accent-subtle);
 }
 
 /* ── Drive folder browser ── */
@@ -190,14 +190,14 @@
   border: none;
   padding: 0;
   font-size: var(--text-xs);
-  color: var(--palette-sky-51);
+  color: var(--color-accent-text);
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .driveBreadcrumbBtn:hover {
-  color: var(--palette-sky-39);
+  color: var(--color-accent-text);
 }
 
 .driveBreadcrumbBtn:disabled {
@@ -220,7 +220,7 @@
 }
 
 .driveFolderStateError {
-  color: var(--palette-red-50);
+  color: var(--color-error);
 }
 
 .driveFolderItem {
@@ -360,9 +360,9 @@
 .errorMsg {
   margin: 0;
   font-size: var(--text-xs);
-  color: var(--palette-red-50);
+  color: var(--color-error);
   padding: 6px 10px;
-  background: var(--palette-red-95);
+  background: var(--color-error-subtle);
   border-radius: calc(6px * var(--radius-scale));
 }
 

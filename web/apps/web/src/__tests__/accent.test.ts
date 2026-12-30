@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { accentPalette, accentCss, contrast, parseHex, DARK_GROUND, LIGHT_GROUND } from '@/lib/accent';
+import { accentPalette, accentCss, contrast, parseHex, DARK_GROUND, DARK_SURFACE, LIGHT_GROUND } from '@/lib/accent';
 
 describe('the accent colour (U3)', () => {
   it('keeps a legible colour as chosen', () => {
@@ -12,7 +12,10 @@ describe('the accent colour (U3)', () => {
     for (const hex of ['#ffd400', '#7fd1ff', '#13945a', '#1a1a80', '#000000', '#ffffff']) {
       const p = accentPalette(hex)!;
       expect(contrast(parseHex(p.light)!, LIGHT_GROUND), `${hex} light`).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(parseHex(p.dark)!, DARK_GROUND), `${hex} dark`).toBeGreaterThanOrEqual(4.5);
+      for (const ground of [DARK_GROUND, DARK_SURFACE]) {
+        // The same two pairs as text in the accent, and text on it.
+        expect(contrast(parseHex(p.dark)!, ground), `${hex} dark`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 

@@ -30,6 +30,7 @@ import {
   type ListPerson,
 } from '@neutrino/api-lists';
 import { useEditorExit } from '@/lib/editorReturn';
+import { useFileTitle } from '@/lib/pageTitle';
 import { EditorSaveState } from '@/components/editorChrome/EditorTitle';
 import { EditorShellActions } from '@/components/editorChrome/EditorShellActions';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
@@ -58,6 +59,7 @@ export function ListEditor() {
   const [shareOpen, setShareOpen] = useState(false);
   const [showProperties, setShowProperties] = useState(false);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  useFileTitle(title);
 
   const by = useMemo<ListPerson | undefined>(
     () => (me ? { userId: me.id, name: me.name || me.email } : undefined),
@@ -187,6 +189,7 @@ export function ListEditor() {
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
           placement="bottom-end"
+          label="List settings"
           trigger={
             <button type="button" className={styles.iconBtn} data-tour="lists-settings" aria-label="List settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((v) => !v)}>
               <Settings2 size={16} />

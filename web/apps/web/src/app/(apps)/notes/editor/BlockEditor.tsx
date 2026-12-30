@@ -1,5 +1,6 @@
 'use client';
 
+import { useDismiss } from '@neutrino/commands';
 import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Block, BlockType, BlockEditorProps, FocusRequest, FormatRequest, MarkdownAction } from './blockEditorTypes';
@@ -50,6 +51,7 @@ function BlockEditor({
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [formatRequest, setFormatRequest] = useState<FormatRequest | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; id: string; start: number; end: number } | null>(null);
+  useDismiss(() => setContextMenu(null), !!contextMenu);
   // Where the caret last was. A menu click moves focus out of the textarea
   // (which then leaves edit mode), so the selection has to be remembered.
   const lastSelection = useRef<{ id: string; start: number; end: number } | null>(null);
@@ -311,7 +313,14 @@ function BlockEditor({
                 key={item.label}
                 role="menuitem"
                 className={styles.contextItem}
+                tabIndex={-1}
                 onMouseDown={(e) => {
+                  e.preventDefault();
+                  requestFormat(contextMenu.id, item.action, contextMenu.start, contextMenu.end);
+                  setContextMenu(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
                   e.preventDefault();
                   requestFormat(contextMenu.id, item.action, contextMenu.start, contextMenu.end);
                   setContextMenu(null);

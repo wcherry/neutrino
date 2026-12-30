@@ -79,7 +79,7 @@
 .input:focus {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.15);
-  background: var(--palette-gray-100);
+  background: var(--color-surface);
 }
 
 .matchCount {
@@ -92,7 +92,7 @@
 }
 
 .noMatch {
-  color: var(--palette-red-50);
+  color: var(--color-error);
 }
 
 .optGroup {
@@ -172,7 +172,7 @@
 
 .replaceBtn:hover:not(:disabled) {
   background: var(--color-surface-hover);
-  border-color: var(--palette-gray-76);
+  border-color: var(--color-border);
 }
 
 .replaceBtn:disabled {

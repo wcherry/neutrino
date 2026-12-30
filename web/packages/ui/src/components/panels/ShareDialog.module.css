@@ -165,8 +165,8 @@
 }
 
 .revokeBtn:hover {
-  color: var(--color-danger, var(--palette-red-50-2));
-  background: var(--color-danger-subtle, var(--palette-red-97));
+  color: var(--color-error);
+  background: var(--color-error-subtle);
 }
 
 .revokeBtn:disabled {
@@ -369,7 +369,7 @@
 
 .calendarDaySelected {
   background: var(--color-accent);
-  color: var(--color-on-accent, var(--palette-gray-100));
+  color: var(--color-on-accent, var(--color-text-on-accent));
 }
 
 .calendarDayPlaceholder {

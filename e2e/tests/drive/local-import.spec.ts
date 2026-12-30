@@ -261,7 +261,7 @@ test.describe('Drive — import folders from the computer', () => {
 
     // Classic's topbar calls the button "User menu"; Flow/Blended's avatar
     // button is "Account". Either look may be the default for a new account.
-    await page.getByRole('button', { name: /^(User menu|Account)$/ }).first().click();
+    await page.getByRole('button', { name: /(User menu|Account)$/ }).first().click();
     await page.getByRole('menuitem', { name: 'Import' }).click();
 
     await expect(page).toHaveURL(/\/import/, { timeout: 10_000 });

@@ -114,8 +114,8 @@ export function AddAttachmentModal({ onClose, onCreate, isPending }: AddAttachme
 
             {mode === 'note' ? (
               <div className={styles.formGroup}>
-                <label className={styles.formLabel}>Note</label>
-                <textarea
+                <label htmlFor="event-detail-note" className={styles.formLabel}>Note</label>
+                <textarea id="event-detail-note"
                   className={`${styles.formInput} ${styles.formTextarea}`}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}

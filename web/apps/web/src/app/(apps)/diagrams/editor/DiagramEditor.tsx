@@ -38,6 +38,7 @@ import { pageToPng, selectionPage, selectionSize } from './io/selectionImage';
 import { useDocumentPreview } from '@/hooks/useDocumentPreview';
 import { blobToPreviewJpeg } from '@/lib/documentPreview';
 import { writeCanvasClip } from '@/lib/canvasClipboard';
+import { useFileTitle } from '@/lib/pageTitle';
 import type { SaveAsOptions } from '@/components/SaveAsDialog';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 import type { DiagramDocument, EditorSelection, SelectionMode, FreehandStroke, DiagramShape, DiagramConnector } from '../types';
@@ -192,6 +193,7 @@ function OpenDiagram({ diagramId }: { diagramId: string }) {
   const [drawColor, setDrawColor] = useState('#1e293b');
   const [textDefaults, setTextDefaults] = useState({ fontSize: 14, fontFamily: 'Inter', textColor: '#111827' });
   const [title, setTitle] = useState('Untitled diagram');
+  useFileTitle(title);
   const [titleEditing, setTitleEditing] = useState(false);
   const [saveAsFormat, setSaveAsFormat] = useState<DiagramFormat | null>(null);
   const canvasWrapperRef = useRef<HTMLDivElement>(null);

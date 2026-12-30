@@ -133,7 +133,7 @@ test.describe('Diagrams — the SVG storage format', () => {
     });
 
     await page.getByRole('button', { name: 'Open menu' }).click();
-    await page.getByRole('button', { name: 'Save a copy as SVG…' }).click();
+    await page.getByRole('menuitem', { name: 'Save a copy as SVG…' }).click();
 
     await expect(page.getByText('SVG Image (.svg) — reopens in Diagrams')).toBeVisible({
       timeout: 5_000,

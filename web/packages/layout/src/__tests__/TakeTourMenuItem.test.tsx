@@ -13,7 +13,7 @@ describe('"Take the … tour" in the account menu', () => {
   it('replays the tour from the classic user menu', async () => {
     const onTakeTour = vi.fn();
     render(<Topbar user={user} onTakeTour={onTakeTour} tourLabel="Take the Drive tour" />);
-    await userEvent.click(screen.getByRole('button', { name: 'User menu' }));
+    await userEvent.click(screen.getByRole('button', { name: /User menu/ }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Take the Drive tour' }));
     expect(onTakeTour).toHaveBeenCalledOnce();
   });
@@ -47,7 +47,7 @@ describe('tour targets in the shell', () => {
     );
     const corner = document.querySelector('[data-tour="top-right"]')!;
     expect(corner).toContainElement(screen.getByRole('button', { name: 'Search and commands' }));
-    expect(corner).toContainElement(screen.getByRole('button', { name: 'User menu' }));
+    expect(corner).toContainElement(screen.getByRole('button', { name: /User menu/ }));
     expect(document.querySelector('[data-tour="storage"]')).toContainElement(screen.getByRole('progressbar'));
     classic.unmount();
 

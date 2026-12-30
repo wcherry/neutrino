@@ -65,6 +65,7 @@ import { SheetTabBar } from './components/SheetTabBar';
 import { SheetZoomProvider } from './zoom';
 import { PanelRail, ShareButton, ZoomSlider, type RailPanel, type RailSide, type RailSpec } from '@neutrino/ui';
 import { useRailState } from '@/lib/panelLayouts';
+import { useFileTitle } from '@/lib/pageTitle';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
 import { useCharts } from './charts/useCharts';
 import { ChartLayer } from './charts/ChartLayer';
@@ -350,6 +351,7 @@ export function SheetEditor() {
         onRemoteChange: useCallback((change: ScreenChange) => onRemoteChangeRef.current(change), []),
         presence: useCallback(() => selectionAnchorRef.current ?? null, []),
     });
+    useFileTitle(persist.title);
 
     // ── Who else is here ─────────────────────────────────────────────────────
     const { peers, presenceChanged } = persist;

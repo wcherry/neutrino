@@ -32,7 +32,7 @@ async function createSlideViaFAB(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Presentation' }).click();
   await expect(page).toHaveURL(/\/slides\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 10_000 });
 }
 
 test.describe('Presentations lifecycle', () => {
@@ -45,7 +45,7 @@ test.describe('Presentations lifecycle', () => {
     await expect(page.getByRole('menuitem', { name: 'Presentation' })).toBeVisible({ timeout: 5_000 });
     await page.getByRole('menuitem', { name: 'Presentation' }).click();
     await expect(page).toHaveURL(/\/slides\/editor\/?\?id=/, { timeout: 15_000 });
-    await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 10_000 });
   });
 
   // ── Full create → rename → back → list ──────────────────────────────────────
@@ -70,7 +70,7 @@ test.describe('Presentations lifecycle', () => {
     await titleSaved;
 
     // Click the back button to return to Drive
-    await page.getByRole('button', { name: 'Slides' }).click();
+    await page.getByRole('button', { name: 'Slides', exact: true }).click();
     await expect(page).toHaveURL(/\/drive/, { timeout: 10_000 });
 
     // The renamed presentation should appear in the drive file list. Drive

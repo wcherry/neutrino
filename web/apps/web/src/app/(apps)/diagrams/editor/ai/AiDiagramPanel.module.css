@@ -108,18 +108,18 @@
 
 .btnPrimary {
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   border-color: var(--color-primary);
 }
 
 .btnPrimary:hover:not(:disabled) {
-  background: var(--color-primary-dark, var(--palette-blue-48));
+  background: var(--color-accent-hover);
 }
 
 .error {
   font-size: var(--font-size-11);
-  color: var(--color-danger, var(--palette-red-51));
-  background: var(--color-danger-light, var(--palette-red-97-2));
+  color: var(--color-error);
+  background: var(--color-error-subtle);
   border-radius: calc(4px * var(--radius-scale));
   padding: 6px 8px;
 }

@@ -163,18 +163,18 @@ test.describe('Settings page — appearance', () => {
     // separate Save step in this UI anymore.
     const darkCard = page.getByRole('button', { name: 'Dark', exact: true });
     await darkCard.click();
-    await expect(darkCard).toHaveClass(/cardActive/, { timeout: 5_000 });
+    await expect(darkCard).toHaveAttribute('aria-pressed', 'true', { timeout: 5_000 });
   });
 
   test('theme choice persists across page reload', async ({ page }) => {
     const darkCard = page.getByRole('button', { name: 'Dark', exact: true });
     await darkCard.click();
-    await expect(darkCard).toHaveClass(/cardActive/, { timeout: 5_000 });
+    await expect(darkCard).toHaveAttribute('aria-pressed', 'true', { timeout: 5_000 });
 
     await page.reload();
     await clickTab(page, 'Appearance');
     const darkCardAfterReload = page.getByRole('button', { name: 'Dark', exact: true });
-    await expect(darkCardAfterReload).toHaveClass(/cardActive/, { timeout: 10_000 });
+    await expect(darkCardAfterReload).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 });
   });
 });
 

@@ -98,7 +98,7 @@
   padding: 0 var(--space-1);
   border-radius: 999px;
   background-color: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   font-size: var(--font-size-10);
   font-weight: 600;
   line-height: 1;

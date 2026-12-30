@@ -32,6 +32,7 @@ import { useDocumentPreview } from '@/hooks/useDocumentPreview';
 import { blobToPreviewJpeg } from '@/lib/documentPreview';
 import { selectionRender, selectionToPng } from './io/selectionImage';
 import { writeCanvasClip, writeClipboardImage } from '@/lib/canvasClipboard';
+import { useFileTitle } from '@/lib/pageTitle';
 import {
   findNode,
   flattenTree,
@@ -273,6 +274,7 @@ export function DrawingEditor() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [title, setTitleState] = useState('Untitled drawing');
+  useFileTitle(title);
   const [doc, setDoc] = useState<DrawingDocument>(() => createDocument());
   const [selection, setSelection] = useState<Selection>(null);
   const [activeLayerId, setActiveLayerId] = useState('');

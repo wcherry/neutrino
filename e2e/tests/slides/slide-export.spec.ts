@@ -13,7 +13,7 @@ async function registerAndLogin(request: APIRequestContext, page: Page): Promise
   const email = uniqueEmail();
   const password = 'Password123!';
   const res = await request.post(`${BASE_URL}/api/v1/auth/register`, {
-    data: { name: 'Export Test User', email, password },
+    data: { name: 'Test User', email, password },
     headers: { 'Content-Type': 'application/json' },
   });
   expect(res.ok(), `register failed: ${res.status()} ${await res.text()}`).toBeTruthy();
@@ -35,7 +35,7 @@ test.describe('Presentation export', () => {
     await page.getByRole('button', { name: 'Create new item' }).click();
     await page.getByRole('menuitem', { name: 'Presentation' }).click();
     await expect(page).toHaveURL(/\/slides\/editor\/?\?id=/, { timeout: 15_000 });
-    await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 10_000 });
 
     // Register the download listener before triggering the export.
     const downloadPromise = page.waitForEvent('download', { timeout: 30_000 });
@@ -54,7 +54,7 @@ test.describe('Presentation export', () => {
     await page.getByRole('button', { name: 'Create new item' }).click();
     await page.getByRole('menuitem', { name: 'Presentation' }).click();
     await expect(page).toHaveURL(/\/slides\/editor\/?\?id=/, { timeout: 15_000 });
-    await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 10_000 });
 
     // Rename the presentation.
     const titleInput = page.getByPlaceholder('Untitled presentation');
@@ -83,7 +83,7 @@ test.describe('Presentation export', () => {
     await page.getByRole('button', { name: 'Create new item' }).click();
     await page.getByRole('menuitem', { name: 'Presentation' }).click();
     await expect(page).toHaveURL(/\/slides\/editor\/?\?id=/, { timeout: 15_000 });
-    await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 10_000 });
 
     // A shape as well as the layout's text, so the export's SVG path is
     // exercised in a real browser and not only in the unit tests.

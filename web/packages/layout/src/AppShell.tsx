@@ -44,6 +44,9 @@ export interface AppShellProps {
   chrome?: 'full' | 'editor';
 }
 
+/** First in the tab order: past the navigation, which is the same on every page. */
+const skipLink = <a className="u-skip-link" href="#main-content">Skip to main content</a>;
+
 export function AppShell({ sidebar, topbar, children, className = '', variant = 'classic', chrome = 'full' }: AppShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // A device preference (`shell.sidebarCollapsed`): it outlives a refresh and follows the user
@@ -67,13 +70,14 @@ export function AppShell({ sidebar, topbar, children, className = '', variant = 
           data-chrome={chrome}
           data-collapsed={sidebarCollapsed || undefined}
         >
+          {skipLink}
           {chrome === 'full' && <div className={frame.bar}>{topbar}</div>}
           <div className={frame.body}>
             <div className={[frame.side, sidebarOpen ? frame['mobile-open'] : ''].filter(Boolean).join(' ')}>
               {sidebar}
             </div>
             {sidebarOpen && <div className={frame.backdrop} onClick={closeSidebar} aria-hidden="true" />}
-            <main className={frame.main} id="main-content">
+            <main className={frame.main} id="main-content" tabIndex={-1}>
               <div className={frame.inner}>{children}</div>
             </main>
           </div>
@@ -85,6 +89,7 @@ export function AppShell({ sidebar, topbar, children, className = '', variant = 
   return (
     <ShellContext.Provider value={{ sidebarOpen, toggleSidebar, closeSidebar, sidebarCollapsed, toggleSidebarCollapsed }}>
       <div className={shellClasses}>
+        {skipLink}
         {/* Sidebar */}
         <div
           className={[
@@ -110,7 +115,7 @@ export function AppShell({ sidebar, topbar, children, className = '', variant = 
         <div className={styles['topbar-area']}>{topbar}</div>
 
         {/* Main content */}
-        <main className={styles.main} id="main-content">
+        <main className={styles.main} id="main-content" tabIndex={-1}>
           <div className={styles['main-inner']}>{children}</div>
         </main>
       </div>

@@ -102,7 +102,7 @@
   height: 30px;
   padding: 0 12px;
   background: var(--editor-primary-bg, var(--color-primary));
-  color: var(--editor-primary-fg, var(--palette-gray-100));
+  color: var(--editor-primary-fg, var(--color-text-on-accent));
   border: var(--editor-primary-border, none);
   border-radius: calc(6px * var(--radius-scale));
   cursor: pointer;
@@ -113,7 +113,7 @@
 }
 
 .saveBtn:hover {
-  background: var(--editor-primary-hover-bg, var(--color-primary-dark, var(--palette-blue-48)));
+  background: var(--editor-primary-hover-bg, var(--color-accent-hover));
 }
 
 .saveBtn:disabled {
