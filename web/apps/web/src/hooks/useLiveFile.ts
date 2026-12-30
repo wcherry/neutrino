@@ -112,6 +112,8 @@ function accessToken(): string | null {
 }
 
 export interface LiveFileHandle<Meta, M> {
+  /** The file's key, once it is known: for reading its earlier versions. */
+  fileKey: () => Uint8Array | null;
   status: LiveFileStatus;
   meta: Meta | null;
   model: M | null;
@@ -579,7 +581,10 @@ export function useLiveFile<
   }, [markDirty]);
   const canEdit = meta?.canEdit ?? true;
   const model = session?.model ?? null;
+  /** The file's key, once it is known: for reading its earlier versions. */
+  const fileKey = useCallback(() => dekRef.current, [dekRef]);
+
   return useMemo(() => ({
-    status, meta, model, canEdit, mayEdit, touch, save, saveAs, isSaving, isDirty, hasUnsaved, guard, peers, presenceChanged,
-  }), [status, meta, model, canEdit, mayEdit, touch, save, saveAs, isSaving, isDirty, hasUnsaved, guard, peers, presenceChanged]);
+    fileKey, status, meta, model, canEdit, mayEdit, touch, save, saveAs, isSaving, isDirty, hasUnsaved, guard, peers, presenceChanged,
+  }), [fileKey, status, meta, model, canEdit, mayEdit, touch, save, saveAs, isSaving, isDirty, hasUnsaved, guard, peers, presenceChanged]);
 }

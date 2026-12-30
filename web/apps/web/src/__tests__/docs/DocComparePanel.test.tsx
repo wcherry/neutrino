@@ -1,133 +1,72 @@
-/**
- * Tests for DocComparePanel component.
- *
- * Covers:
- * - Renders panel header with "Compare versions" title
- * - Shows version labels for base and compare versions
- * - Renders loading state while queries are in flight
- * - Renders diff when currentContent is provided (no API call needed)
- * - Shows "No differences" when documents are identical
- */
+/** Comparing the open document with one of its saved versions. */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-
-vi.mock('@/lib/api', () => ({
-  storageApi: {
-    downloadVersionContent: vi.fn().mockResolvedValue('{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello"}]}]}'),
-  },
-}));
-
-vi.mock('./DocComparePanel.module.css', () => ({
-  default: new Proxy({}, { get: (_t, key) => String(key) }),
-}));
-
-// Must mock after defining vi.mock above
 import { DocComparePanel } from '../../app/(apps)/docs/editor/DocComparePanel';
-import type { FileVersionItem } from '@neutrino/api-drive';
+import { diffText } from '../../app/(apps)/docs/editor/textDiff';
 
-const baseVersion: FileVersionItem = {
-  id: 'v1',
-  fileId: 'file1',
-  versionNumber: 1,
-  sizeBytes: 100,
-  label: 'Draft',
-  createdAt: '2024-01-01T00:00:00Z',
+const version = {
+  id: 'v1', fileId: 'file1', versionNumber: 1, sizeBytes: 100, label: 'Draft', createdAt: '2024-01-01T00:00:00Z',
 };
-
-const compareVersion: FileVersionItem = {
-  id: '__current__',
-  fileId: 'file1',
-  versionNumber: 999,
-  sizeBytes: 0,
-  label: 'Current',
-  createdAt: '2024-06-01T00:00:00Z',
-};
-
-function wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
-}
-
-const defaultProps = {
-  fileId: 'file1',
-  baseVersion,
-  compareVersion,
-};
-
-beforeEach(() => {
-  vi.clearAllMocks();
+const doc = (...paragraphs: string[]) => ({
+  type: 'doc',
+  content: paragraphs.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })),
 });
 
+function show(read: () => Promise<object | null>, current: object) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <DocComparePanel version={version} read={read} current={current} />
+    </QueryClientProvider>,
+  );
+}
+
 describe('DocComparePanel', () => {
-  it('draws no frame of its own — the rail panel around it has the title and collapse', () => {
-    render(
-      <DocComparePanel
-        {...defaultProps}
-        currentContent='{"type":"doc","content":[]}'
-      />,
-      { wrapper }
-    );
-    expect(screen.queryByText('Compare versions')).toBeNull();
-    expect(screen.queryByRole('button', { name: /close/i })).toBeNull();
+  it('names the version and shows what was added and removed since', async () => {
+    const { container } = show(async () => doc('one two three'), doc('one 2 three', 'four'));
+    expect(screen.getByText('Draft (v1)')).toBeInTheDocument();
+    expect(screen.getByText('Loading the version…')).toBeInTheDocument();
+    expect(await screen.findByText('two')).toHaveProperty('tagName', 'DEL');
+    expect(screen.getByText('2')).toHaveProperty('tagName', 'INS');
+    expect(container.querySelectorAll('ins')[1]?.textContent).toContain('four');
   });
 
-  it('shows base version label', () => {
-    render(
-      <DocComparePanel
-        {...defaultProps}
-        currentContent='{"type":"doc","content":[]}'
-      />,
-      { wrapper }
-    );
-    expect(screen.getByText(/Draft.*v1/i)).toBeInTheDocument();
+  it('says when nothing changed, and when the version cannot be read', async () => {
+    show(async () => doc('same'), doc('same'));
+    expect(await screen.findByText(/no differences/i)).toBeInTheDocument();
+    show(async () => { throw new Error('no'); }, doc('same'));
+    expect(await screen.findByText('This version could not be read.')).toBeInTheDocument();
   });
 
-  it('shows current version label', () => {
-    render(
-      <DocComparePanel
-        {...defaultProps}
-        currentContent='{"type":"doc","content":[]}'
-      />,
-      { wrapper }
-    );
-    expect(screen.getByText(/Current.*v999/i)).toBeInTheDocument();
+  it('treats a version from before anything was written as empty', async () => {
+    show(async () => null, doc('new'));
+    expect((await screen.findByText('new')).tagName).toBe('INS');
+  });
+});
+
+describe('diffText', () => {
+  const rebuild = (before: string, after: string) => {
+    const parts = diffText(before, after);
+    const side = (gone: string) => parts.filter((p) => p.type !== gone).map((p) => p.text).join('');
+    expect(side('insert')).toBe(before);
+    expect(side('delete')).toBe(after);
+    return parts;
+  };
+
+  it('keeps both texts whole', () => {
+    rebuild('', '');
+    rebuild('a b c', 'a c d');
+    rebuild('x\ny\n', 'y\nz');
   });
 
-  it('shows "No differences" when docs are identical', async () => {
-    const sameContent = JSON.stringify({
-      type: 'doc',
-      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Same text' }] }],
-    });
-    // Need base version content to match — mock the API to return same content
-    const { storageApi } = await import('@/lib/api');
-    (storageApi.downloadVersionContent as ReturnType<typeof vi.fn>).mockResolvedValue(sameContent);
-
-    render(
-      <DocComparePanel
-        {...defaultProps}
-        currentContent={sameContent}
-      />,
-      { wrapper }
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/no differences/i)).toBeInTheDocument();
-    });
-  });
-
-  it('shows loading state while fetching base version', async () => {
-    // Don't provide currentContent so compareQuery also runs
-    // Also don't immediately resolve base query
-    const { storageApi } = await import('@/lib/api');
-    (storageApi.downloadVersionContent as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => {})); // never resolves
-
-    render(
-      <DocComparePanel {...defaultProps} />,
-      { wrapper }
-    );
-    expect(screen.getByText(/loading versions/i)).toBeInTheDocument();
+  it('compares long texts without a table as large as both multiplied', () => {
+    const line = (n: number) => `line ${n} of a long document\n`;
+    const long = Array.from({ length: 1500 }, (_, n) => line(n)).join('');
+    const changed = `first\n${long.replace('line 700 ', 'LINE 700 ')}last\n`;
+    expect(rebuild(`old\n${long}end\n`, changed).some((p) => p.type === 'equal' && p.text.includes('line 3 '))).toBe(true);
+    rebuild('a '.repeat(50_000), 'b '.repeat(50_000));
   });
 });

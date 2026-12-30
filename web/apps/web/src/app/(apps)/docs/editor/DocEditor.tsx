@@ -43,7 +43,6 @@ import {
 } from '@/lib/docFields';
 import {
   pageSetupFromMeta,
-  serializeContent,
   type LayoutMeta,
 } from '@/lib/docBody';
 import { driveImageRef, inlineDriveImagesInHtml, uploadAttachment } from '@/lib/driveImages';
@@ -84,7 +83,7 @@ import { useLiveFile } from '@/hooks/useLiveFile';
 import type { UnreadableFile } from '@/lib/liveFile';
 import type { LiveStamp } from '@/lib/liveStamp';
 import { carryEdits, LiveDoc } from './live/liveDoc';
-import { readDocFile, type DocFile, type DocMeta } from './live/docFile';
+import { readDocFile, readDocVersion, type DocFile, type DocMeta } from './live/docFile';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
 import { aiApi } from '@neutrino/api-core';
@@ -2163,14 +2162,6 @@ export function DocEditor() {
     );
   }
 
-  const currentVersionPlaceholder: FileVersionItem = {
-    id: '__current__',
-    fileId: docId,
-    versionNumber: 999,
-    sizeBytes: 0,
-    label: 'Current',
-    createdAt: new Date().toISOString(),
-  };
   const railPanels: RailPanel[] = [
     { id: 'outline', title: 'Outline', icon: <ListTree size={14} />, side: 'left', tour: 'docs-outline', content: <DocOutline editor={editor} /> },
     {
@@ -2218,10 +2209,9 @@ export function DocEditor() {
       side: 'right',
       content: compareVersion && editor ? (
         <DocComparePanel
-          fileId={docId}
-          baseVersion={compareVersion}
-          compareVersion={currentVersionPlaceholder}
-          currentContent={serializeContent(editor.getJSON(), layoutMetaRef.current)}
+          version={compareVersion}
+          read={() => readDocVersion(docId, compareVersion.id, live.fileKey())}
+          current={editor.getJSON()}
         />
       ) : (
         <p className={styles.panelEmpty}>Pick a version in Version history to compare it with this one.</p>

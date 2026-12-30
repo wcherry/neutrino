@@ -118,6 +118,28 @@ test.describe('Docs version history', () => {
     ).toBeVisible({ timeout: 10_000 });
   });
 
+  test('comparing with a saved version shows what changed since', async ({ page, request }) => {
+    await registerAndLogin(request, page);
+    await openNewDoc(page);
+    const editor = page.locator('.ProseMirror');
+    await editor.click();
+    await editor.pressSequentially('The first draft');
+    await page.waitForTimeout(800);
+    const saved = page.waitForResponse(
+      (r) => r.url().includes('/versions') && r.request().method() === 'POST',
+      { timeout: 15_000 },
+    );
+    await page.keyboard.press('ControlOrMeta+s');
+    expect((await saved).ok()).toBeTruthy();
+    await editor.pressSequentially(' and more');
+
+    await openViewSubmenu(page);
+    await page.getByRole('menu').getByRole('button', { name: /^Version history/ }).click();
+    await page.getByRole('button', { name: /compare/i }).first().click();
+    await expect(page.locator('ins')).toHaveText(/and more/, { timeout: 10_000 });
+    await expect(page.getByText('This version could not be read.')).toHaveCount(0);
+  });
+
   test('closing the Version history panel hides it', async ({ page, request }) => {
     await registerAndLogin(request, page);
     await openNewDoc(page);
