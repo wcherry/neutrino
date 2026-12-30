@@ -313,8 +313,11 @@ type Token =
     | { type: 'EQ' } | { type: 'NEQ' } | { type: 'LT' } | { type: 'GT' }
     | { type: 'LTE' } | { type: 'GTE' };
 
-/** Something the engine can't calculate, as opposed to a mistake in the sheet. */
-class Unsupported extends Error {}
+/**
+ * Something the engine can't calculate, as opposed to a mistake in the sheet.
+ * Not an `Error`: a subclass of one can't be told from it in the phones' bundle (ES5).
+ */
+class Unsupported {}
 
 /**
  * Attempt to read a cell reference (e.g. "C4", "$AB$12") starting at position i
@@ -809,8 +812,8 @@ class FormulaParser {
             }
             case 'COUNT':  return allNums(...args).length;
             case 'COUNTA': return args.flatMap(a => strs(a)).filter(v => v !== '').length;
-            case 'MAX': { const ns = allNums(...args); return ns.length ? Math.max(...ns) : 0; }
-            case 'MIN': { const ns = allNums(...args); return ns.length ? Math.min(...ns) : 0; }
+            case 'MAX': { const ns = allNums(...args); return ns.length ? ns.reduce((a, b) => Math.max(a, b)) : 0; }
+            case 'MIN': { const ns = allNums(...args); return ns.length ? ns.reduce((a, b) => Math.min(a, b)) : 0; }
             case 'ROUND': {
                 const dp = num(args[1] ?? 0), f = Math.pow(10, dp);
                 return Math.round(num(args[0]) * f) / f;
@@ -1424,7 +1427,7 @@ export function formulaReachesCell(cellId: string, deps: string[], data: Map<str
         if (visited.has(id)) continue;
         visited.add(id);
         const raw = data.get(id)?.raw;
-        if (raw?.startsWith('=')) stack.push(...precedentsOf(raw));
+        if (raw?.startsWith('=')) for (const read of precedentsOf(raw)) stack.push(read);
     }
     return false;
 }
