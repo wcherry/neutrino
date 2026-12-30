@@ -1955,7 +1955,8 @@ mod tests {
                 .collect();
             assert_eq!(
                 packages,
-                ["drive", "docs", "sheets", "notes", "photos"].map(|a| format!("com.neutrino.{a}"))
+                ["drive", "docs", "sheets", "notes", "photos", "slides"]
+                    .map(|a| format!("com.neutrino.{a}"))
             );
             // A malformed fingerprint makes Android ignore the statement without a word.
             for statement in statements {

@@ -83,6 +83,7 @@ import {
   LINE_CATALOG,
   SLIDE_LAYOUTS,
   makeDefaultMaster,
+  masterForNewText,
   uid,
 } from './slideEditorConstants';
 import { slideBackgroundStyle, dbThemeToTheme, getVideoEmbedInfo, fitOnSlide } from './slideEditorHelpers';
@@ -544,8 +545,7 @@ export function SlideEditor() {
   }
 
   function applyLayout(layout: (typeof SLIDE_LAYOUTS)[number]) {
-    const master = presentation.master ?? makeDefaultMaster();
-    const elements = layout.makeElements(presentation.theme, master);
+    const elements = layout.makeElements(presentation.theme, masterForNewText(presentation));
     updateCurrentSlide((s) => ({ ...s, elements }));
     setSelectedElementId(null);
     panels.open('layout');

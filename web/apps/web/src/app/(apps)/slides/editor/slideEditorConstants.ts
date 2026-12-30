@@ -38,6 +38,17 @@ export function makeDefaultMaster(): SlideMaster {
   };
 }
 
+/** The master that new text is written in. A colour nobody has chosen follows the theme: the usual dark title can't be read on a dark one. */
+export function masterForNewText({ master = makeDefaultMaster(), theme }: Pick<SlidePresentation, 'master' | 'theme'>): SlideMaster {
+  const usual = makeDefaultMaster();
+  if (theme.textColor.toLowerCase() === usual.titleColor) return master;
+  return {
+    ...master,
+    titleColor: master.titleColor === usual.titleColor ? theme.textColor : master.titleColor,
+    bodyColor: master.bodyColor === usual.bodyColor ? theme.textColor : master.bodyColor,
+  };
+}
+
 export function makeDefaultPresentation(): SlidePresentation {
   return {
     slides: [
