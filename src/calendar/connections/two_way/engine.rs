@@ -79,6 +79,9 @@ pub fn receive(repo: &EventsRepository, account: &Account, pull: &super::Pull) -
         })?;
     }
 
+    if pull.whole_series {
+        touched += reset(repo, account, &pull.changes, now)?;
+    }
     if let Some(window) = pull.everything_in {
         let present: HashSet<String> = pull
             .changes
@@ -115,7 +118,8 @@ fn incoming(
             let ours = link.ours().unwrap_or_else(|| Fields::of(&row));
             let changed_at = event.and_then(|e| e.updated);
             let read_only = event.map_or(link.read_only, |e| e.read_only);
-            return bring_together(conn, &row, Link { read_only, ..link }, &ours, &was, is, changed_at, now);
+            let href = event.and_then(|e| e.href.clone()).or_else(|| link.href.clone());
+            return bring_together(conn, &row, Link { read_only, href, ..link }, &ours, &was, is, changed_at, now);
         }
         links::drop(conn, &link.event_id)?;
     }
@@ -171,6 +175,7 @@ fn incoming(
         read_only: event.is_some_and(|e| e.read_only),
         local_base: Some(is.json()),
         remote_base: Some(is.json()),
+        href: event.and_then(|e| e.href.clone()),
     };
 
     if let (Some(p), Some(at)) = (&parent, original) {
@@ -270,6 +275,44 @@ fn bring_together(
     link.remote_base = Some(is.json());
     links::save(conn, &link)?;
     Ok(changes)
+}
+
+/// Occurrences that were changed or deleted at the provider and no longer are: its series came
+/// without them.
+fn reset(repo: &EventsRepository, account: &Account, changes: &[Change], now: NaiveDateTime) -> Result<usize, ApiError> {
+    let (mut series, mut present) = (HashSet::new(), HashSet::new());
+    for c in changes {
+        match c {
+            Change::Event(e) if e.series.is_none() => series.insert(e.id.as_str()),
+            Change::Event(e) => present.insert(e.id.as_str()),
+            Change::Cancelled { id, .. } => present.insert(id.as_str()),
+            Change::Gone(_) => false,
+        };
+    }
+    repo.transaction(|conn| {
+        let mut n = 0;
+        for link in links::of_account(conn, &account.user_id, &account.provider)? {
+            let is_reset = link.series_external_id.as_deref().is_some_and(|s| series.contains(s))
+                && link.external_id.as_deref().is_some_and(|id| !present.contains(id));
+            if !is_reset {
+                continue;
+            }
+            links::drop(conn, &link.event_id)?;
+            let Some(row) = any_row(conn, &link.event_id)?.filter(|r| r.deleted_at.is_none()) else {
+                continue;
+            };
+            if link.ours().is_some_and(|f| f != Fields::of(&row)) {
+                // Changed here since: it is sent as a change to the ordinary occurrence.
+                diesel::update(events::table.find(&row.id))
+                    .set(events::external_id.eq(None::<String>))
+                    .execute(conn)?;
+            } else {
+                soft_delete(conn, &row.id, now)?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    })
 }
 
 /// The provider deleted an event, or a whole series.
@@ -446,6 +489,7 @@ async fn send_event<R: Remote>(
         read_only: false,
         local_base: None,
         remote_base: None,
+        href: None,
     });
 
     let Some(external_id) = link.external_id.clone() else {
@@ -587,7 +631,7 @@ async fn send_occurrences<R: Remote>(
         }
 
         let local = Fields::of(&row);
-        let ours = link.as_ref().and_then(|l| l.ours()).filter(|_| in_place);
+        let mut ours = link.as_ref().and_then(|l| l.ours()).filter(|_| in_place);
         if ours.as_ref() == Some(&local) {
             continue;
         }
@@ -598,6 +642,10 @@ async fn send_occurrences<R: Remote>(
             if found.as_ref().is_some_and(|f| !same(f, l)) {
                 out.behind = true;
                 continue;
+            }
+            if found.is_none() {
+                // An ordinary occurrence again there: all of it is a change now.
+                ours = None;
             }
         }
         if found.is_none() {
@@ -613,6 +661,7 @@ async fn send_occurrences<R: Remote>(
             read_only: false,
             local_base: Some(local.json()),
             remote_base: None,
+            href: None,
         };
         let Some(found) = found else {
             // The series has nothing then, so there is nothing to change.
@@ -746,6 +795,7 @@ fn agreed(link: Link, there: &RemoteEvent, here: &Fields) -> Link {
         external_id: Some(there.id.clone()),
         local_base: Some(here.json()),
         remote_base: Some(there.fields.json()),
+        href: there.href.clone().or(link.href),
         ..link
     }
 }

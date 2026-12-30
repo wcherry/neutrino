@@ -41,7 +41,7 @@ const SIGN_IN_TIME: std::time::Duration = std::time::Duration::from_secs(60 * 60
 
 /// The providers whose calendars sync both ways.
 fn two_way_available(provider: &str) -> bool {
-    matches!(provider, "google")
+    matches!(provider, "google" | "apple" | "yahoo")
 }
 
 impl ConnectionsService {
@@ -281,7 +281,7 @@ impl ConnectionsService {
         let token = caldav::encode_credentials(username, &password);
 
         // Listing the calendars is the check, and shows that a sync will find them.
-        caldav::find_calendars(&self.http, server, &token, caldav::yahoo_home(server, username))
+        caldav::find_account(&self.http, server, &token, caldav::yahoo_home(server, username))
             .await
             .map_err(|e| match e.code.as_ref() {
                 caldav::PASSWORD_REFUSED => ApiError::bad_request(
@@ -440,11 +440,32 @@ impl ConnectionsService {
                 };
                 self.both_ways(conn, &remote, only_send).await
             }
+            "apple" => self.caldav_both_ways::<two_way::caldav::Apple>(conn, only_send).await,
+            "yahoo" => self.caldav_both_ways::<two_way::caldav::Yahoo>(conn, only_send).await,
             other => {
                 tracing::warn!("{} doesn't sync both ways", other);
                 Ok(0)
             }
         }
+    }
+
+    async fn caldav_both_ways<S: two_way::caldav::Server>(
+        &self,
+        conn: ConnectionRecord,
+        only_send: bool,
+    ) -> Result<usize, ApiError> {
+        let (server, home) = caldav_server(&conn);
+        let hrefs = self.events_repo.read(|db| links::hrefs(db, &conn.user_id, &conn.provider))?;
+        let emails = [caldav::decode_credentials(&conn.access_token).map(|(username, _)| username), conn.email.clone()];
+        let remote = two_way::caldav::CalDav::<S>::new(
+            &self.http,
+            server,
+            home,
+            conn.access_token.clone(),
+            emails.into_iter().flatten().collect(),
+            hrefs,
+        );
+        self.both_ways(conn, &remote, only_send).await
     }
 
     async fn both_ways<R: two_way::Remote>(
@@ -772,17 +793,8 @@ impl ConnectionsService {
     }
 
     async fn sync_caldav(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
-        let yahoo = conn.provider == "yahoo";
-        let server = conn.caldav_url.as_deref().unwrap_or(if yahoo {
-            caldav::YAHOO_URL
-        } else {
-            caldav::ICLOUD_URL
-        });
-        let home = caldav::decode_credentials(&conn.access_token)
-            .filter(|_| yahoo)
-            .and_then(|(username, _)| caldav::yahoo_home(server, &username));
-
-        let fetched = caldav::fetch_events(&self.http, server, &conn.access_token, home).await?;
+        let (server, home) = caldav_server(&conn);
+        let fetched = caldav::fetch_events(&self.http, &server, &conn.access_token, home).await?;
 
         tracing::info!(
             "{} CalDAV sync: {} events for user {}",
@@ -954,6 +966,17 @@ fn caldav_records(
 }
 
 // ── Helper ────────────────────────────────────────────────────────────────────
+
+/// A CalDAV account's server, and where to look for its calendars if the server doesn't say.
+fn caldav_server(conn: &ConnectionRecord) -> (String, Option<url::Url>) {
+    let yahoo = conn.provider == "yahoo";
+    let default = if yahoo { caldav::YAHOO_URL } else { caldav::ICLOUD_URL };
+    let server = conn.caldav_url.clone().unwrap_or_else(|| default.to_string());
+    let home = caldav::decode_credentials(&conn.access_token)
+        .filter(|_| yahoo)
+        .and_then(|(username, _)| caldav::yahoo_home(&server, &username));
+    (server, home)
+}
 
 /// Whether `new` signs in to the account that `old` did. When that can't be told, it doesn't.
 fn same_account(old: &ConnectionRecord, new: &NewConnectionRecord) -> bool {

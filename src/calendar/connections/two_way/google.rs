@@ -82,6 +82,7 @@ impl Remote for Google<'_> {
             changes: fetched.events.iter().flat_map(changes).collect(),
             cursor: fetched.next_sync_token,
             everything_in: fetched.window,
+            whole_series: false,
         })
     }
 
@@ -326,6 +327,7 @@ fn read(ev: &GoogleEvent) -> Option<RemoteEvent> {
             .as_deref()
             .and_then(|u| u.parse::<chrono::DateTime<chrono::Utc>>().ok())
             .map(|u| u.naive_utc()),
+        href: None,
     })
 }
 

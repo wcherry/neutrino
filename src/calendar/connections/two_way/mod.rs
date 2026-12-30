@@ -4,10 +4,13 @@
 //!
 //! `engine` decides what to do and knows no provider. A provider is a [`Remote`].
 
+pub mod caldav;
 pub mod engine;
 pub mod fields;
 pub mod google;
 pub mod links;
+#[cfg(test)]
+mod caldav_tests;
 #[cfg(test)]
 mod fake_google;
 #[cfg(test)]
@@ -30,6 +33,8 @@ pub struct RemoteEvent {
     pub read_only: bool,
     /// When it was last changed.
     pub updated: Option<NaiveDateTime>,
+    /// Where it is, for a provider that has to be asked for it by that.
+    pub href: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +52,9 @@ pub struct Pull {
     /// Set when `changes` is everything there is between these times, so that an event that
     /// should be there and isn't has been deleted.
     pub everything_in: Option<(NaiveDateTime, NaiveDateTime)>,
+    /// Set when a series in `changes` comes with all of its changed and deleted occurrences, so
+    /// that one that isn't there is an ordinary occurrence again.
+    pub whole_series: bool,
 }
 
 /// An event just read from the provider, to be changed.
