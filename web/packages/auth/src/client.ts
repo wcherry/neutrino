@@ -1,6 +1,7 @@
 import {
   request,
   ApiClientError,
+  isUnreachable,
   refreshTokens,
   refreshTokensOnce,
   sessionCookieHeader,
@@ -34,6 +35,26 @@ import type {
 // ---------------------------------------------------------------------------
 // Auth API
 // ---------------------------------------------------------------------------
+
+const PROFILE_KEY = 'neutrino.profile';
+
+function rememberProfile(profile: UserProfile): void {
+  try {
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // Full or refused storage: only opening the app offline is lost.
+  }
+}
+
+/** The signed-in user as last seen, while there is still a session for them to be signed in to. */
+function rememberedProfile(): UserProfile | null {
+  try {
+    if (!localStorage.getItem('access_token') && !localStorage.getItem('refresh_token')) return null;
+    return JSON.parse(localStorage.getItem(PROFILE_KEY) ?? 'null') as UserProfile | null;
+  } catch {
+    return null;
+  }
+}
 
 let profileInFlight: Promise<UserProfile> | null = null;
 
@@ -208,6 +229,7 @@ export const authApi = {
       if (typeof window !== 'undefined') {
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
+        localStorage.removeItem(PROFILE_KEY);
         emitAuthChanged();
       }
     }
@@ -228,6 +250,7 @@ export const authApi = {
     if (typeof window !== 'undefined') {
       localStorage.removeItem('access_token');
       localStorage.removeItem('refresh_token');
+      localStorage.removeItem(PROFILE_KEY);
       emitAuthChanged();
     }
   },
@@ -236,10 +259,20 @@ export const authApi = {
    * The signed-in user. Concurrent calls share one request: the auth provider and the app shell
    * both ask at startup, and a second `/auth/me` on the critical path of every page load was a
    * round trip for an answer already on its way. Calls after it settles fetch afresh.
+   *
+   * Without a connection it is the profile last seen in this session, so files kept on this device
+   * can be opened; no answer from the server is not a sign-out.
    */
   getProfile(): Promise<UserProfile> {
     if (!profileInFlight) {
-      profileInFlight = request<UserProfile>('/api/v1/auth/me').finally(() => {
+      profileInFlight = request<UserProfile>('/api/v1/auth/me').then(
+        (profile) => { rememberProfile(profile); return profile; },
+        (error) => {
+          const known = isUnreachable(error) ? rememberedProfile() : null;
+          if (known) return known;
+          throw error;
+        },
+      ).finally(() => {
         profileInFlight = null;
       });
     }

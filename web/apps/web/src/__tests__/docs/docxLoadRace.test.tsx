@@ -419,7 +419,7 @@ describe('DocEditor — no edits before the stored content is in (issue #265)', 
       expect.objectContaining({ meta: expect.objectContaining({ watermarkText: 'FINAL' }) }),
       expect.objectContaining({ live: stamp }),
     );
-    expect(mockAutosaveBytes).toHaveBeenCalledWith('test-doc-id', expect.any(Uint8Array), 'report.docx', expect.any(Uint8Array), { expectedContentVersion: 1 });
+    expect(mockAutosaveBytes).toHaveBeenCalledWith('test-doc-id', expect.any(Uint8Array), 'report.docx', expect.any(Uint8Array), { expectedContentVersion: 1 }, expect.anything());
     expect(document.body.textContent).toContain('FINAL');
   });
 });

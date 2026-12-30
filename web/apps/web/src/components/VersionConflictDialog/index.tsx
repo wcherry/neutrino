@@ -10,8 +10,11 @@ interface VersionConflictDialogProps {
   noun: string;
   /** Save what is in the editor now. */
   onSave: () => void;
-  /** Runs before the page reloads, for an editor that asks about unsaved work on the way out. */
-  onReload?: () => void;
+  /**
+   * Runs before the page reloads, for an editor that asks about unsaved work on the way out, or that
+   * would open the edits kept on this device again.
+   */
+  onReload?: () => void | Promise<void>;
 }
 
 /**
@@ -52,9 +55,9 @@ export function VersionConflictDialog({ guard, noun, onSave, onReload }: Version
       <ModalFooter>
         <Button
           variant="secondary"
-          onClick={() => {
+          onClick={async () => {
             reloadingRef.current = true;
-            onReload?.();
+            await onReload?.();
             window.location.reload();
           }}
         >

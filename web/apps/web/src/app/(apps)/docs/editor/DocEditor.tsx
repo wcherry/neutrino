@@ -84,6 +84,8 @@ import type { UnreadableFile } from '@/lib/liveFile';
 import type { LiveStamp } from '@/lib/liveStamp';
 import { carryEdits, LiveDoc } from './live/liveDoc';
 import { readDocFile, readDocVersion, type DocFile, type DocMeta } from './live/docFile';
+import { discardUnsent, readFileInfo, saveFile } from '@/lib/offlineFiles';
+import { useKeptOffline } from '@/hooks/useKeptOffline';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
 import { aiApi } from '@neutrino/api-core';
@@ -791,7 +793,9 @@ export function DocEditor() {
     // with — and since #127 that is the only thing standing between a shared
     // document and its reader. `/info` resolves the file for anyone with a role
     // on it, which is why it is the endpoint the editors open with.
-    queryFn: () => storageApi.getFileInfo(docId),
+    queryFn: () => readFileInfo(docId),
+    // Asked even when the browser says it is offline: the file may be kept here.
+    networkMode: 'always',
     enabled: !!docId,
     staleTime: 0,
     retry: false,
@@ -878,7 +882,6 @@ export function DocEditor() {
     let resolve: (schema: Schema) => void = () => {};
     return { ready: new Promise<Schema>((r) => { resolve = r; }), resolve };
   });
-  const firstReadRef = useRef(true);
 
   /** The document as it is this moment, to be written after the work of packing it. */
   const takeModel = (doc: LiveDoc): { model: DocModel; filename: string } => {
@@ -907,12 +910,17 @@ export function DocEditor() {
   const live = useLiveFile<DocMeta, DocFile, LiveDoc, FileItem>(docId, {
     noun: 'document',
     unreadableMessage,
-    read: (dek) => {
-      const first = firstReadRef.current;
-      firstReadRef.current = false;
-      return readDocFile(docId, dek, () => schema.ready, first
-        ? () => queryClient.ensureQueryData({ queryKey: ['doc-file', docId], queryFn: () => storageApi.getFileInfo(docId) })
-        : undefined);
+    read: (dek, source) => {
+      let read = false;
+      return readDocFile(docId, dek, () => schema.ready, source && !source.unsent ? {
+        ...source,
+        // The first time, what the query above has read or is reading.
+        info: () => {
+          if (read) return source.info();
+          read = true;
+          return queryClient.ensureQueryData({ queryKey: ['doc-file', docId], queryFn: source.info, networkMode: 'always' });
+        },
+      } : source);
     },
     currentVersion: async () => (await storageApi.getFileInfo(docId)).contentVersion,
     // The first goes into the document the editor already shows, empty until now.
@@ -932,7 +940,10 @@ export function DocEditor() {
     take: (doc) => {
       const { model, filename } = takeModel(doc);
       return async (dek, stamp, check) =>
-        driveAutosaveEncryptedBytes(docId, await packDocx(model, undefined, stamp), filename, dek, check);
+        saveFile(
+          { fileId: docId, userId: currentUser?.id, name: filename, dek, check },
+          async (onSealed) => driveAutosaveEncryptedBytes(docId, await packDocx(model, undefined, stamp), filename, dek, check, { onSealed }),
+        );
     },
     onSaved: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['folder-contents'] });
@@ -945,9 +956,10 @@ export function DocEditor() {
       return { cursor: selection ? { anchor: selection.anchor, head: selection.head } : null };
     },
   });
+  const keptOffline = useKeptOffline(docId, live.fileKey);
   const { save, saveAs, mayEdit, hasUnsaved, presenceChanged, canEdit, guard } = live;
   canEditRef.current = canEdit;
-  const saveStatus = live.isSaving ? 'saving' : live.isDirty ? 'unsaved' : 'saved';
+  const saveStatus = live.isOnDevice ? 'device' : live.isSaving ? 'saving' : live.isDirty ? 'unsaved' : 'saved';
 
   // A locked key says so itself, and unlocking it opens the document.
   const loadError = live.status.state === 'error' && live.status.cause?.reason !== 'locked' ? live.status.message : null;
@@ -2268,6 +2280,7 @@ export function DocEditor() {
           onInsertImage={handleInsertImage}
           onHeaderFooter={() => enterHeaderFooterEdit()}
           onInsertFieldDialog={() => setShowInsertField(true)}
+          offline={keptOffline}
           onDocProperties={() => setShowDocProperties(true)}
           showFieldCodes={showFieldCodes}
           onToggleFieldCodes={handleToggleFieldCodes}
@@ -2316,9 +2329,9 @@ export function DocEditor() {
 
         <div className={styles.topbarActions}>
           <EditorSaveState
-            state={saveStatus === 'saving' ? 'saving' : saveStatus === 'unsaved' ? 'unsaved' : 'saved'}
+            state={saveStatus}
             className={styles.saveStatus}
-            classic={saveStatus === 'saving' ? 'Saving…' : saveStatus === 'unsaved' ? 'Unsaved changes' : 'All changes saved'}
+            classic={saveStatus === 'device' ? 'Saved on this device' : saveStatus === 'saving' ? 'Saving…' : saveStatus === 'unsaved' ? 'Unsaved changes' : 'All changes saved'}
           />
 
           <button
@@ -2778,6 +2791,7 @@ export function DocEditor() {
         guard={guard}
         noun="document"
         onSave={() => { void save(); }}
+        onReload={() => discardUnsent(docId)}
       />
     </div>
   );

@@ -537,6 +537,7 @@ const qc = useQueryClient();
       // shell does not carry Drive's Live Photo code into every route.
       void import('@/lib/livePhotos/clipLoader').then((m) => m.resetLiveClipCache());
       await clearSearchIndex().catch(() => {});
+      await import('@/lib/offlineFiles').then((m) => m.forgetOfflineFiles());
       // The React Query cache is deliberately left alone, as sign-out leaves
       // it: clearing it makes every mounted query on the shell refetch, and
       // with the tokens already gone each one 401s into the client's own

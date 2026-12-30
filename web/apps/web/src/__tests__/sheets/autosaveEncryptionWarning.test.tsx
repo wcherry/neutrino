@@ -54,7 +54,7 @@ vi.mock('@/lib/api', () => ({
   driveCreateEncryptedVersion: vi.fn(() => Promise.resolve()),
   storageApi: {
     downloadFile: vi.fn(() => Promise.resolve(new Blob())),
-    getFileMetadata: vi.fn(() =>
+    getFileInfo: vi.fn(() =>
       Promise.resolve({
         id: 'sheet-test-id',
         name: 'Test Sheet.xlsx',

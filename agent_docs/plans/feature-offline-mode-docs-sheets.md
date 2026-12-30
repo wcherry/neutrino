@@ -1,5 +1,8 @@
 # Offline Mode for Docs + Sheets — Implementation Plan
 
+> **Status: built (#391), for Notes too.** How it works now is in `agent_docs/offline-files.md`. It differs
+> from this plan in one thing that matters: a file's key is stored sealed to the user, never raw.
+
 Source spec: `/Users/williamcherry/.claude/plans/mutable-questing-kitten.md` (full detail there; this
 file is the execution plan derived from it — branch, sequencing, delegation, risks, acceptance
 criteria for this repo's dev workflow).

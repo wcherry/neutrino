@@ -5,11 +5,12 @@ import { flushSync } from 'react-dom';
 import type { CellProps, SheetData, SheetFile, CFRule, TableRegion } from '../types';
 import type { ChartDef } from '../charts/chartTypes';
 import {
-    driveReadBytes, driveAutosaveEncryptedBytes, driveCreateEncryptedVersionBytes,
-    extractSheetModelText, storageApi, filesystemApi, type FileItem,
+    driveAutosaveEncryptedBytes, driveCreateEncryptedVersionBytes,
+    extractSheetModelText, filesystemApi, type FileInfo,
 } from '@/lib/api';
 import { decryptFile } from '@neutrino/e2e-crypto';
-import { isContentVersionConflict } from '@neutrino/api-core';
+import { isContentVersionConflict, isUnreachable } from '@neutrino/api-core';
+import { holdOpen, openSource, saveFile, SavedOnDevice } from '@/lib/offlineFiles';
 import { useUser } from '@neutrino/auth';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
@@ -38,6 +39,9 @@ const SAVE_DEADLINE_MS = 20_000;
 
 /** How long to wait before re-sending a save whose request failed in transit. */
 const SAVE_RETRY_DELAY_MS = 400;
+
+/** And before trying again once that has failed too. */
+const SAVE_AGAIN_MS = 15_000;
 
 interface SaveOptions {
     /**
@@ -187,7 +191,7 @@ export function usePersistence({
      * is gone, along with the `officeMode` flag that used to say which of the
      * two a given file was.
      */
-    const fileRef = useRef<FileItem | null>(null);
+    const fileRef = useRef<FileInfo | null>(null);
     /**
      * The package this spreadsheet was loaded from, decrypted.
      *
@@ -234,6 +238,7 @@ export function usePersistence({
     // edge case between the browser and the dev/test proxy. Chaining guarantees
     // one request's response is fully received before the next one is sent.
     const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+    const saveAgainRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     // For the title bar's save state; a store rather than state so a save does not re-render the grid.
     const [saveState] = useState(createSaveStateStore);
 
@@ -249,9 +254,30 @@ export function usePersistence({
                 saveState.set('saving');
                 return withDeadline(saveRef.current(opts), SAVE_DEADLINE_MS);
             })
-            .then(() => saveState.set('saved'), () => saveState.set('error'));
+            .then(() => saveState.set('saved'), (err) => {
+                saveState.set(err instanceof SavedOnDevice ? 'device' : 'error');
+                // Still to be saved, though nothing more may be typed. A conflict is the user's to settle.
+                if (versionGuard.inConflict()) return;
+                if (saveAgainRef.current) clearTimeout(saveAgainRef.current);
+                saveAgainRef.current = setTimeout(() => { dirtyRef.current = true; }, SAVE_AGAIN_MS);
+            });
         return saveChainRef.current;
     };
+
+    useEffect(() => (sheetId ? holdOpen(sheetId) : undefined), [sheetId]);
+
+    // Back online: a save that is waiting need not wait any longer.
+    useEffect(() => {
+        const onOnline = () => {
+            if (saveState.get() === 'device' || saveState.get() === 'error') void queueSave();
+        };
+        window.addEventListener('online', onOnline);
+        return () => {
+            window.removeEventListener('online', onOnline);
+            if (saveAgainRef.current) clearTimeout(saveAgainRef.current);
+        };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const serializeModel = (): SheetFile => {
         flushActiveSheet();
@@ -350,15 +376,18 @@ export function usePersistence({
                 saved = await versionGuard.write(async (check) => {
                     model = serializeModel();
                     const bytes = await buildXlsxBytes(model);
-                    const send = () => driveAutosaveEncryptedBytes(
-                        sheetId, bytes, meta.name, dek, check, transport,
+                    const send = () => saveFile(
+                        { fileId: sheetId, userId: currentUser?.id, name: meta.name, dek, check },
+                        (onSealed) => driveAutosaveEncryptedBytes(
+                            sheetId, bytes, meta.name, dek, check, { ...transport, onSealed },
+                        ),
                     );
                     try {
                         return await send();
                     } catch (err) {
                         // A 409 is not a transport fault: sending the same bytes
                         // again only fails against the same stale revision.
-                        if (isContentVersionConflict(err)) throw err;
+                        if (isContentVersionConflict(err) || err instanceof SavedOnDevice) throw err;
                         if (keepalive) throw new Error('save-failed-on-unload');
                         await delay(SAVE_RETRY_DELAY_MS);
                         return send();
@@ -399,8 +428,14 @@ export function usePersistence({
         const meta = fileRef.current;
         if (meta) {
             const bytes = await buildXlsxBytes();
-            const saved = await driveCreateEncryptedVersionBytes(sheetId, bytes, meta.name, dek);
-            versionGuard.saved(saved?.contentVersion);
+            try {
+                const saved = await driveCreateEncryptedVersionBytes(sheetId, bytes, meta.name, dek);
+                versionGuard.saved(saved?.contentVersion);
+            } catch (err) {
+                // No making a version without a connection, but the work can be kept safe.
+                if (!isUnreachable(err)) throw err;
+                await queueSave();
+            }
             return;
         }
     };
@@ -567,20 +602,22 @@ export function usePersistence({
         // `sheetsApi.getSheet` first and treat its 404 as "not bespoke JSON,
         // therefore OOXML"; that format never held a file and is gone, and so
         // is the probe.
-        let meta: FileItem;
+        const source = await openSource(sheetId, currentUser?.id);
+        let meta: FileInfo;
         try {
-            meta = await storageApi.getFileMetadata(sheetId);
+            // Not `getFileMetadata`, which answers only the file's owner.
+            meta = await source.info();
         } catch {
             // Genuinely missing — leave the sheet in its existing
             // "not loaded" state; do NOT start autosave.
             return;
         }
-        const app = officeAppForFile(meta.mimeType, meta.name);
+        const app = officeAppForFile(meta.mimeType ?? '', meta.name);
         if (app !== 'sheets') return; // not an .xlsx this editor can open
         fileRef.current = meta;
         setIsTemplate(isTemplateOpen());
         setTitle(stripOoxmlExtension(meta.name));
-        setYourRole('owner');
+        setYourRole(meta.yourRole ?? 'owner');
         // Seed the stale-write guard from the revision this load saw.
         versionGuard.observe(meta.contentVersion);
         {
@@ -589,7 +626,7 @@ export function usePersistence({
                 // moment ago has no body, and the download endpoint answers
                 // that with 409 `NO_CONTENT` rather than with the zero bytes
                 // the empty branch below is written for.
-                const stored = await driveReadBytes(sheetId);
+                const stored = source.unsent ? source.unsent.bytes : await source.bytes(meta);
                 // Ciphertext, and no key to open it. The unlock gate is an
                 // overlay rather than a hard gate, so this editor mounts while
                 // the vault is still locked on every page load, and
@@ -640,6 +677,8 @@ export function usePersistence({
                 const file = legacy ? (JSON.parse(legacy) as SheetFile) : await readXlsx(plain);
                 await applySheetFile(file);
                 markContentLoaded(true);
+                // Edits kept on this device that the server still has to be given.
+                if (source.unsent) dirtyRef.current = true;
                 setLoadCount(c => c + 1);
                 previewSheetRef.current = file.sheets[0];
                 preview.loaded(sheetFirstPageSignature(file.sheets[0]), !!meta.coverThumbnailUrl);
@@ -720,6 +759,8 @@ export function usePersistence({
         /** Whether the stored content is in the grid yet; nothing may edit or save before it is. */
         contentLoaded,
         load,
+        /** The spreadsheet's key, once it is known. */
+        awaitDek,
         /**
          * Queued, not the raw `save`. Callers outside this hook — the back
          * button, the CSV/XLSX imports, the template apply — were the one path

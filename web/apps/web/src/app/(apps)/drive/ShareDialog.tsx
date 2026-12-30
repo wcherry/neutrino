@@ -47,7 +47,7 @@ import { folderLinkUrl, makeLinkKey, recoverLinkSeed } from '@/lib/folderLinkKey
 const CAN_ADD_CONTENT = ['owner', 'admin', 'editor', 'contributor'];
 
 interface Props {
-  resource: FileItem | FolderItem;
+  resource: Pick<FileItem | FolderItem, 'id' | 'name'>;
   resourceType: ResourceType;
   onClose: () => void;
 }

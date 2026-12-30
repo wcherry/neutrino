@@ -38,7 +38,8 @@ export function EditorDocIcon({ app }: { app: EditorApp }) {
   );
 }
 
-export type SaveState = 'saved' | 'saving' | 'unsaved' | 'error';
+/** `device`: the server can't be reached; the edits are kept here and sent when it can. */
+export type SaveState = 'saved' | 'saving' | 'unsaved' | 'error' | 'device';
 
 /**
  * A save state kept outside React, for an editor whose save loop should not re-render the whole
@@ -104,12 +105,17 @@ export function EditorSaveState({ state: given, store, classic, className }: {
     return () => clearInterval(timer);
   }, [savedAt]);
 
-  if (!newLook) return classic === undefined ? null : <span className={className}>{classic}</span>;
+  if (!newLook) {
+    // An editor that draws nothing there still says this: its edits are not where others can see them.
+    const shown = classic ?? (state === 'device' ? 'Saved on this device' : undefined);
+    return shown === undefined ? null : <span className={className}>{shown}</span>;
+  }
   const text =
     state === 'saving' ? 'Encrypting and saving…'
       : state === 'unsaved' ? 'Unsaved changes'
         : state === 'error' ? 'Not saved yet'
-          : savedAt === null ? 'Saved and encrypted' : `Saved and encrypted · ${since(savedAt, Math.max(now, savedAt))}`;
+          : state === 'device' ? 'Saved on this device'
+            : savedAt === null ? 'Saved and encrypted' : `Saved and encrypted · ${since(savedAt, Math.max(now, savedAt))}`;
   return (
     <span className={`${styles.saveState} ${state === 'error' ? styles.saveStateError : ''}`} role="status" aria-live="polite">
       <Lock size={12} aria-hidden="true" />

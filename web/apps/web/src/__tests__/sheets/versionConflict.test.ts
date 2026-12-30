@@ -9,7 +9,7 @@ import { renderHook, act } from '@testing-library/react';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const DEK = new Uint8Array(32).fill(6);
 
-const getFileMetadata = vi.fn();
+const getFileInfo = vi.fn();
 const downloadFile = vi.fn();
 // The office-mode read goes through `driveReadBytes` — see the module comment
 // on it for why a plain download is not enough.
@@ -41,7 +41,7 @@ vi.mock('@/lib/api', () => ({
   extractSheetText: () => '',
   extractSheetModelText: () => '',
   storageApi: {
-    getFileMetadata: (...a: unknown[]) => getFileMetadata(...a),
+    getFileInfo: (...a: unknown[]) => getFileInfo(...a),
     downloadFile: (...a: unknown[]) => downloadFile(...a),
   },
   filesystemApi: { updateFile: vi.fn() },
@@ -118,7 +118,7 @@ function setupHook() {
 beforeEach(() => {
   vi.clearAllMocks();
   dekNow = DEK;
-  getFileMetadata.mockResolvedValue({ id: 'file-1', name: 'Budget.xlsx', mimeType: XLSX_MIME, contentVersion: 1 });
+  getFileInfo.mockResolvedValue({ id: 'file-1', name: 'Budget.xlsx', mimeType: XLSX_MIME, contentVersion: 1 });
   readXlsx.mockResolvedValue({ sheets: [{ name: 'Budget', cells: {} }] } as never);
   readBytes.mockResolvedValue(RAW_XLSX);
   driveAutosaveEncryptedBytes.mockResolvedValue({ contentVersion: 2 });

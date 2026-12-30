@@ -20,7 +20,7 @@ import * as XLSX from 'xlsx';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const DEK = new Uint8Array(32).fill(6);
 
-const getFileMetadata = vi.fn();
+const getFileInfo = vi.fn();
 const downloadFile = vi.fn();
 // The office-mode read goes through `driveReadBytes`, which reads a file whose
 // body was never written as zero bytes rather than letting its 409 throw.
@@ -47,7 +47,7 @@ vi.mock('@/lib/api', () => ({
   driveCreateEncryptedVersionBytes: vi.fn(),
   extractSheetText: () => '',
   storageApi: {
-    getFileMetadata: (...a: unknown[]) => getFileMetadata(...a),
+    getFileInfo: (...a: unknown[]) => getFileInfo(...a),
     downloadFile: (...a: unknown[]) => downloadFile(...a),
   },
   filesystemApi: { updateFile: vi.fn() },
@@ -162,7 +162,7 @@ function setupHook() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  getFileMetadata.mockResolvedValue({ id: 'file-1', name: 'Budget.xlsx', mimeType: XLSX_MIME });
+  getFileInfo.mockResolvedValue({ id: 'file-1', name: 'Budget.xlsx', mimeType: XLSX_MIME });
 });
 
 async function storedBytes(bytes: Uint8Array) {
