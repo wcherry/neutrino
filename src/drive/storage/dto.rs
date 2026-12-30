@@ -36,6 +36,29 @@ pub struct ReadableThumbnailsResponse {
     pub file_ids: Vec<String>,
 }
 
+/// The `import_source` of each upload to look for, 500 at most.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FindImportsRequest {
+    pub import_sources: Vec<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FindImportsResponse {
+    /// One for each source that was found. The rest were never uploaded, or can't be opened.
+    pub files: Vec<ImportedFile>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedFile {
+    pub import_source: String,
+    pub file_id: String,
+    /// In the trash: the user threw it away, so it shouldn't be uploaded again.
+    pub trashed: bool,
+}
+
 /// What `PUT /files/{id}/thumbnail` answers: where the new picture is served.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

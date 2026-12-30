@@ -884,6 +884,28 @@ impl StorageRepository {
             })
     }
 
+    /// `user_id`'s own files that came from one of `sources`, as `(source, id, trashed)`, oldest
+    /// first. Only files `user_id` has a key to: an upload cut off before its key was stored can
+    /// never be opened, so it doesn't count.
+    pub fn files_imported_from(&self, user_id: &str, sources: &[String]) -> Result<Vec<(String, String, bool)>, ApiError> {
+        let mut conn = self.get_conn()?;
+        files::table
+            .filter(files::user_id.eq(user_id))
+            .filter(files::import_source.eq_any(sources))
+            .filter(diesel::dsl::exists(
+                file_key_refs::table
+                    .filter(file_key_refs::file_id.eq(files::id))
+                    .filter(file_key_refs::user_id.eq(user_id)),
+            ))
+            .order(files::created_at.asc())
+            .select((files::import_source.assume_not_null(), files::id, files::deleted_at.is_not_null()))
+            .load(&mut conn)
+            .map_err(|e| {
+                tracing::error!("DB imported files error: {:?}", e);
+                ApiError::internal("Database error")
+            })
+    }
+
     /// Record a new MIME type for a file, scoped to its owner.
     pub fn update_file_mime_type(
         &self,
