@@ -13,6 +13,7 @@ use crate::drive::permissions::repository::PermissionsRepository;
 use crate::drive::storage::repository::StorageRepository;
 use crate::drive::storage::store::LocalFileStore;
 use crate::drive::workspace::{repository::WorkspaceRepository, service::WorkspaceService};
+use crate::relay;
 use crate::schema::{files, permissions};
 use crate::shared::DbPool;
 use crate::{sheets::presence as sheets, slides::presence as slides};
@@ -20,6 +21,7 @@ use actix_web::{test::TestRequest, App, HttpServer};
 use diesel::prelude::*;
 use diesel::r2d2::ConnectionManager;
 use diesel_migrations::MigrationHarness;
+use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use yrs::updates::decoder::Decode;
@@ -103,6 +105,7 @@ impl Server {
             Arc::new(LocalFileStore::new(dir).expect("store")),
             permissions.clone(),
         ));
+        let relay_access = relay::state::RelayAccess::new(permissions.clone(), storage.clone());
         let access = Arc::new(FileAccess::new(permissions, storage).rechecking_every(EVERY));
 
         let docs_rooms =
@@ -122,6 +125,11 @@ impl Server {
             )),
             web::Data::new(Arc::new(sheets::state::SheetPresenceState::new())),
             web::Data::new(Arc::new(slides::state::SlidePresenceState::new())),
+            web::Data::new(Arc::new(relay::state::RelayState::new())),
+            web::Data::new(Arc::new(relay::repository::RelayRepository::new(
+                pool.clone(),
+            ))),
+            web::Data::new(Arc::new(relay_access)),
         );
         let server = HttpServer::new(move || {
             let d = data.clone();
@@ -134,10 +142,14 @@ impl Server {
                 .app_data(d.5)
                 .app_data(d.6)
                 .app_data(d.7)
+                .app_data(d.8)
+                .app_data(d.9)
+                .app_data(d.10)
                 .service(web::scope("/docs").configure(docs::api::configure))
                 .configure(diagrams::api::configure)
                 .configure(sheets::api::configure)
                 .configure(slides::api::configure)
+                .configure(relay::api::configure)
         })
         .workers(1)
         .disable_signals()
@@ -166,9 +178,13 @@ impl Server {
 
     /// The handshake's status, and the socket if it was let in.
     async fn dial(&self, app: &str, file: &str, query: &str) -> (u16, Socket) {
+        self.dial_path(&format!("{app}/{file}/ws{query}")).await
+    }
+
+    async fn dial_path(&self, path: &str) -> (u16, Socket) {
         let mut stream = TcpStream::connect(self.addr).await.expect("connect");
         let request = format!(
-            "GET /{app}/{file}/ws{query} HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\n\
+            "GET /{path} HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\n\
              Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
         );
@@ -186,6 +202,22 @@ impl Server {
         let (status, socket) = self.dial(app, "file", &query).await;
         assert_eq!(status, 101, "{user} on {app}");
         socket
+    }
+
+    /// `user` on the file's relay, having said `hello`; and the server's answer.
+    async fn relay(&self, user: &str, epoch: i64) -> (Socket, Value) {
+        let path = format!("relay/file?token={}", self.token(user));
+        let (status, mut socket) = self.dial_path(&path).await;
+        assert_eq!(status, 101, "{user} on the relay");
+        let answer = socket.ask(json!({"t": "hello", "since": 0, "epoch": epoch})).await;
+        (socket, answer)
+    }
+
+    fn set_kind(&self, mime: &str) {
+        diesel::update(files::table.find("file"))
+            .set(files::mime_type.eq(mime))
+            .execute(&mut self.pool.get().unwrap())
+            .unwrap();
     }
 
     fn set_version(&self, version: i32) {
@@ -220,7 +252,24 @@ struct Socket(TcpStream);
 
 impl Socket {
     async fn send(&mut self, payload: &[u8]) {
-        let mut frame = vec![0x82];
+        self.send_frame(0x82, payload).await;
+    }
+
+    async fn say(&mut self, message: Value) {
+        self.send_frame(0x81, message.to_string().as_bytes()).await;
+    }
+
+    async fn ask(&mut self, message: Value) -> Value {
+        self.say(message).await;
+        self.hear().await
+    }
+
+    async fn hear(&mut self) -> Value {
+        serde_json::from_slice(&self.message().await).expect("json")
+    }
+
+    async fn send_frame(&mut self, opcode: u8, payload: &[u8]) {
+        let mut frame = vec![opcode];
         if payload.len() < 126 {
             frame.push(0x80 | payload.len() as u8);
         } else {
@@ -242,7 +291,7 @@ impl Socket {
             let mut payload = vec![0; len];
             self.0.read_exact(&mut payload).await.expect("payload");
             match opcode {
-                2 => Frame::Message(payload),
+                1 | 2 => Frame::Message(payload),
                 8 => Frame::Closed(u16::from_be_bytes([payload[0], payload[1]])),
                 other => panic!("unexpected frame {other}"),
             }
@@ -633,4 +682,87 @@ async fn a_failing_database_does_not_end_a_session_until_it_has_failed_for_a_whi
         assert!(matches!(reason.code, CloseCode::Error));
     }
     s.handle.stop(false).await;
+}
+
+fn update(id: &str) -> Value {
+    json!({"t": "update", "id": id, "data": "AAAA"})
+}
+
+#[actix_web::test]
+async fn the_relay_serves_documents_and_diagrams_and_nothing_else_new() {
+    let server = Server::start().await;
+    let path = format!("relay/file?token={}", server.token("editor"));
+    use crate::drive::storage::native_types::{DIAGRAM, DOCX, DOTX, LIST, PPTX, XLSX};
+    for (mime, status) in [
+        (LIST, 101),
+        (DIAGRAM, 101),
+        ("image/svg+xml", 101),
+        (DOCX, 101),
+        (DOTX, 101),
+        (XLSX, 404),
+        (PPTX, 404),
+        ("text/plain", 404),
+    ] {
+        server.set_kind(mime);
+        assert_eq!(server.dial_path(&path).await.0, status, "{mime}");
+    }
+    server.handle.stop(false).await;
+}
+
+#[actix_web::test]
+async fn a_rewritten_file_starts_a_new_epoch_and_tells_those_on_the_old_one() {
+    let server = Server::start().await;
+    server.set_kind(crate::drive::storage::native_types::DOCX);
+    server.set_version(3);
+    let (mut old, _) = server.relay("owner", 3).await;
+    assert_eq!(old.ask(update("a")).await, json!({"t": "ack", "id": "a", "seq": 1}));
+
+    // A phone saves the file, and someone opens that.
+    server.set_version(4);
+    let (mut new, answer) = server.relay("editor", 4).await;
+    assert_eq!(answer, json!({"t": "sync", "updates": [], "head": 0}));
+    assert_eq!(old.hear().await, json!({"t": "epoch", "epoch": 4}));
+
+    // Neither what the new one writes reaches the old, nor the other way round.
+    assert_eq!(new.ask(update("b")).await["seq"], 1);
+    let refused = old.ask(update("late")).await;
+    assert_eq!((&refused["code"], &refused["id"]), (&json!("WRONG_EPOCH"), &json!("late")));
+    let refused = old.ask(json!({"t": "compact", "through": 1})).await;
+    assert_eq!(refused["code"], "WRONG_EPOCH");
+    old.say(json!({"t": "awareness", "data": "AAAA"})).await;
+    let asked = old.ask(json!({"t": "hello", "since": 1, "epoch": 3})).await;
+    assert_eq!(asked, json!({"t": "epoch", "epoch": 4}));
+
+    // Having loaded the file again it is back, on the same socket.
+    let asked = old.ask(json!({"t": "hello", "since": 0, "epoch": 4})).await;
+    assert_eq!((&asked["head"], &asked["updates"][0]["seq"]), (&json!(1), &json!(1)));
+    old.ask(update("c")).await;
+    // The first thing `new` hears: the cursor from the old epoch was not passed on.
+    let heard = new.hear().await;
+    assert_eq!((&heard["t"], &heard["seq"]), (&json!("update"), &json!(2)));
+    server.handle.stop(false).await;
+}
+
+#[actix_web::test]
+async fn a_follower_cannot_start_an_epoch_but_is_there_when_an_editor_does() {
+    let server = Server::start().await;
+    server.set_kind(crate::drive::storage::native_types::DIAGRAM);
+    server.set_version(3);
+    let (mut old, _) = server.relay("owner", 3).await;
+    old.ask(update("a")).await;
+    server.set_version(4);
+
+    let (mut viewer, answer) = server.relay("viewer", 4).await;
+    assert_eq!(answer, json!({"t": "sync", "updates": [], "head": 0}));
+    assert_eq!(old.ask(update("b")).await["seq"], 2, "the log is still the owner's");
+
+    let (mut editor, _) = server.relay("editor", 4).await;
+    assert_eq!(old.hear().await["t"], "epoch");
+    editor.ask(update("c")).await;
+    let heard = viewer.hear().await;
+    assert_eq!((&heard["t"], &heard["seq"]), (&json!("update"), &json!(1)));
+
+    // Nobody can name a version the file has not had.
+    assert_eq!(server.relay("editor", 99).await.1["code"], "BAD_EPOCH");
+    server.handle.stop(false).await;
 }

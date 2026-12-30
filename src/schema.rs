@@ -285,6 +285,7 @@ diesel::table! {
         file_id -> Text,
         last_seq -> BigInt,
         compacted_through -> BigInt,
+        epoch -> BigInt,
     }
 }
 

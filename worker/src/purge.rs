@@ -140,6 +140,8 @@ const FILE_SCOPED_TABLES: &[&str] = &[
     "doc_yjs_state",
     "notes",
     "diagram_yjs_state",
+    "relay_updates",
+    "relay_heads",
     "diagram_comments",
     "doc_suggestions",
     "comments",
@@ -426,6 +428,16 @@ mod tests {
                 .execute(&mut conn)
                 .expect("insert note");
 
+            for sql in [
+                "INSERT INTO relay_updates (file_id, seq, sender_id, ciphertext) VALUES (?, 1, 'u', x'00')",
+                "INSERT INTO relay_heads (file_id, last_seq) VALUES (?, 1)",
+            ] {
+                diesel::sql_query(sql)
+                    .bind::<Text, _>(format!("file-{owner}"))
+                    .execute(&mut conn)
+                    .expect("insert relay row");
+            }
+
             // Hashes of the account's real passwords, so the purge has to take
             // them with it.
             diesel::sql_query(
@@ -454,6 +466,12 @@ mod tests {
             0,
             "the purged account's password hashes outlived it",
         );
+
+        for table in ["relay_updates", "relay_heads"] {
+            let sql = format!("SELECT COUNT(*) AS n FROM {table} WHERE file_id = ?");
+            assert_eq!(count(&mut conn, &sql, "file-gone"), 0, "{table} outlived the account");
+            assert_eq!(count(&mut conn, &sql, "file-stays"), 1, "{table}");
+        }
 
         // The live account is untouched, children included.
         assert_eq!(count(&mut conn, "SELECT COUNT(*) AS n FROM users WHERE id = ?", "stays"), 1);
