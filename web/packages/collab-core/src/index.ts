@@ -85,6 +85,13 @@ export function encodeAwarenessMessage(payload: Uint8Array): Uint8Array {
   return encodeMessage(1, payload);
 }
 
+/**
+ * Top-level type of y-protocols' "permission denied". The Docs and Diagrams sockets send it to
+ * someone who can open the file but not change it, before any content, and to an editor who stops
+ * being one: the server passes none of their changes on.
+ */
+export const MESSAGE_READ_ONLY = 2;
+
 // ── Avatar color helpers ──────────────────────────────────────────────────────
 //
 // Mirrors Avatar's getColorIndex so presence cursors match avatar chips.

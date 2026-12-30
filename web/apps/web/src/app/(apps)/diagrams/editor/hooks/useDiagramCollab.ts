@@ -9,6 +9,7 @@ import {
   encodeSyncStep1,
   encodeUpdate,
   encodeAwarenessMessage,
+  MESSAGE_READ_ONLY,
 } from '@neutrino/collab-core';
 
 // ---------------------------------------------------------------------------
@@ -103,6 +104,10 @@ export function useDiagramCollab({
   const hasPeersRef = useRef(false);
   const pendingDocRef = useRef<DiagramDocument | null>(null);
 
+  // The server says this person may follow the diagram but not change it. Their edits stay out of
+  // the shared Y.Text, where they would tangle with what the room sends.
+  const readOnlyRef = useRef(false);
+
   const writeToYDoc = useCallback((doc: DiagramDocument) => {
     // Write the new JSON into the Y.Text — Yjs computes an incremental update
     const ydoc = ydocRef.current;
@@ -125,7 +130,7 @@ export function useDiagramCollab({
    */
   const flushPendingDocument = useCallback(() => {
     const pending = pendingDocRef.current;
-    if (!pending) return;
+    if (!pending || readOnlyRef.current) return;
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     pendingDocRef.current = null;
@@ -134,7 +139,7 @@ export function useDiagramCollab({
 
   const broadcastDocument = useCallback((doc: DiagramDocument) => {
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN || readOnlyRef.current) return;
     if (!hasPeersRef.current) {
       pendingDocRef.current = doc;
       return;
@@ -146,6 +151,7 @@ export function useDiagramCollab({
     if (!enabled || !diagramId || !authToken) return;
 
     const ydoc = ydocRef.current;
+    readOnlyRef.current = false;
 
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const wsUrl = `${protocol}://${window.location.host}/api/v1/diagrams/${diagramId}/ws?token=${encodeURIComponent(authToken)}`;
@@ -202,6 +208,8 @@ export function useDiagramCollab({
             isApplyingRemoteRef.current = false;
           }
         }
+      } else if (msgType === MESSAGE_READ_ONLY) {
+        readOnlyRef.current = true;
       } else if (msgType === 1) {
         // Awareness / presence message
         const payload = data.slice(offset);

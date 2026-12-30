@@ -10,6 +10,7 @@ use yrs::{ReadTxn, StateVector, Transact, Update};
 use crate::diagrams::collab::repository::DiagramCollabRepository;
 use crate::diagrams::collab::state::{DiagramCollabState, DiagramRoom};
 use crate::shared::collab_protocol::{read_var_bytes, read_varint, write_var_bytes, write_varint};
+use crate::shared::live_access::{FileAccess, LiveAccess};
 use crate::shared::TokenService;
 
 fn encode_sync_step2(update: &[u8]) -> Vec<u8> {
@@ -61,6 +62,9 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
 ///
 /// The same y-websocket CRDT protocol the document editor uses, so two people can move shapes
 /// at once. Authenticates from `?token=<jwt>` rather than a header.
+///
+/// Drive's own rules decide who gets in: owners and editors write, anyone else who can open the
+/// file follows, and access is read again while the socket is open.
 #[utoipa::path(
     get,
     path = "/api/v1/diagrams/{id}/ws",
@@ -71,6 +75,7 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
     responses(
         (status = 101, description = "WebSocket upgrade — y-websocket protocol for real-time collaboration"),
         (status = 401, description = "Unauthorized"),
+        (status = 404, description = "No such file, or no access to it"),
     ),
     tag = "diagrams-collab"
 )]
@@ -82,29 +87,13 @@ pub async fn diagram_collab_ws(
     collab_state: web::Data<Arc<DiagramCollabState>>,
     collab_repo: web::Data<Arc<DiagramCollabRepository>>,
     token_service: web::Data<Arc<TokenService>>,
+    file_access: web::Data<Arc<FileAccess>>,
 ) -> Result<HttpResponse, actix_web::Error> {
     let file_id = path.into_inner();
 
-    let token = req.uri().query().and_then(|q| {
-        q.split('&')
-            .find(|kv| kv.starts_with("token="))
-            .map(|kv| kv["token=".len()..].to_string())
-    });
-
-    let _claims = match token {
-        Some(ref t) => match token_service.validate_access_token(t) {
-            Ok(c) => c,
-            Err(_) => {
-                return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
-                    "error": {"code": "UNAUTHORIZED", "message": "Invalid token"}
-                })));
-            }
-        },
-        None => {
-            return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
-                "error": {"code": "UNAUTHORIZED", "message": "Token required"}
-            })));
-        }
+    let mut live = match LiveAccess::open(&req, &file_id, &token_service, &file_access).await {
+        Ok(live) => live,
+        Err(refusal) => return Ok(refusal),
     };
 
     let room = collab_state.get_or_create_room(&file_id);
@@ -134,6 +123,14 @@ pub async fn diagram_collab_ws(
             .aggregate_continuations()
             .max_continuation_size(16 * 1024 * 1024);
 
+        // Before anything else, so a follower's editor never offers its copy to the room.
+        if let Some(notice) = live.read_only_notice() {
+            if session.binary(notice).await.is_err() {
+                decrement_and_save(&room_clone, &repo_clone, &file_id_clone).await;
+                return;
+            }
+        }
+
         let initial_state = {
             let txn = room_clone.doc.transact();
             txn.encode_state_as_update_v1(&StateVector::default())
@@ -147,6 +144,7 @@ pub async fn diagram_collab_ws(
             return;
         }
 
+        let mut closing = None;
         loop {
             tokio::select! {
                 msg = stream.next() => {
@@ -171,6 +169,21 @@ pub async fn diagram_collab_ws(
                                     }
                                 }
                                 Some(ParsedMessage::Update(update_bytes)) => {
+                                    match live.may_write().await {
+                                        Ok(true) => {}
+                                        Ok(false) => {
+                                            if let Some(notice) = live.read_only_notice() {
+                                                if session.binary(notice).await.is_err() {
+                                                    break;
+                                                }
+                                            }
+                                            continue;
+                                        }
+                                        Err(reason) => {
+                                            closing = Some(reason);
+                                            break;
+                                        }
+                                    }
                                     {
                                         let mut txn = room_clone.doc.transact_mut();
                                         match Update::decode_v1(&update_bytes) {
@@ -206,6 +219,17 @@ pub async fn diagram_collab_ws(
                         _ => {}
                     }
                 }
+                _ = live.due() => {
+                    if let Err(reason) = live.recheck().await {
+                        closing = Some(reason);
+                        break;
+                    }
+                    if let Some(notice) = live.read_only_notice() {
+                        if session.binary(notice).await.is_err() {
+                            break;
+                        }
+                    }
+                }
                 Ok((origin_session_id, broadcast)) = rx.recv() => {
                     // Skip messages this same session produced — the server
                     // broadcasts to every subscriber in the room, including the
@@ -219,6 +243,9 @@ pub async fn diagram_collab_ws(
             }
         }
 
+        if let Some(reason) = closing {
+            let _ = session.close(Some(reason)).await;
+        }
         decrement_and_save(&room_clone, &repo_clone, &file_id_clone).await;
     });
 

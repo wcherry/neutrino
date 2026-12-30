@@ -1025,6 +1025,12 @@ async fn main() -> std::io::Result<()> {
         drive_storage_service.clone(),
     )));
 
+    // The same rules for the Docs, Diagrams, Sheets and Slides sockets.
+    let live_file_access = web::Data::new(Arc::new(shared::live_access::FileAccess::new(
+        drive_permissions_service.clone(),
+        drive_storage_service.clone(),
+    )));
+
     // ── Shared file events (WS "this file changed" relay) ───────────────────────
     // Was three copies of this exact primitive (notes/sheets/slides presence);
     // this is the one shared instance. Notes is the only caller so far — see
@@ -1556,6 +1562,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .app_data(relay_state.clone())
             .app_data(relay_repo.clone())
             .app_data(relay_access.clone())
+            .app_data(live_file_access.clone())
             // Drive
             .app_data(drive_storage_state.clone())
             .app_data(drive_fs_state.clone())
