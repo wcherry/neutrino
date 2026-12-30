@@ -1,43 +1,17 @@
 /**
- * The OOXML package Neutrino stored a spreadsheet or presentation in
- * (issue #127) — now only a presentation, and only until slides catches up.
+ * The parts Neutrino adds to an Office file, next to the ones Office reads.
  *
- * A native document is a real `.docx`/`.xlsx`/`.pptx`, so it has to survive
- * being opened by Excel, PowerPoint or LibreOffice. But what an editor could
- * *write* used to be a lossy projection of what it could hold, so storing only
- * the OOXML would have meant every autosave silently deleting work.
- *
- * So a package carried both. The OOXML parts are the interoperable copy other
- * tools read; alongside them sat one extra part, `neutrino/model.json`, holding
- * the editor's own full-fidelity model. On open the model won, and nothing was
- * lost across a save in Neutrino; when it was missing the editors fell back to
- * parsing the OOXML, which is how a file from anywhere else opened.
- *
- * **Two of the three apps have left it behind.** `lib/ooxml/docx/` and
- * `lib/ooxml/xlsx/` write and read the whole document as real OOXML, so a
- * `.docx` and an `.xlsx` carry no model part at all; only what OOXML genuinely
- * cannot express rides along, in a `customXml/` part Word and Excel preserve.
- * What is left here is slides, which still packs a model and still reads one,
- * and the *read* side for docs and sheets, because a file saved before its
- * writer landed still has the part and its first save is what migrates it. The
- * same route out is open to slides: each field a writer learns to emit is safe
- * to add, because the model keeps Neutrino correct meanwhile.
- *
- * The fallback is also the answer to a package edited elsewhere. Excel and
- * LibreOffice both discard parts they don't recognise when they save, so a deck
- * round-tripped through them comes back with no model and is parsed from its
- * OOXML — correct, just lossy. A tool that *keeps* the part while rewriting the
- * document would be worse: a stale model would quietly overwrite the outside
- * edit. `digest` closes that off — it fingerprints every other part at save
- * time, and a model whose digest no longer matches the package it sits in is
- * ignored exactly as if it were absent.
+ * `neutrino/live.json` is the live state (below). `neutrino/model.json` is only read: files saved before
+ * the writers in `lib/ooxml/` were complete kept the editor's whole model there, and the Office parts beside
+ * it held less. It counts only if nothing rewrote the package since, which `digest` tells. The next save
+ * writes everything as Office content, and leaves the part out.
  */
 
 import { bytesToBase64 } from '@neutrino/api-lists/base64';
 import { parseStamp, type LiveStamp } from '@/lib/liveStamp';
 import { stripOoxmlExtension, type OoxmlApp } from '@neutrino/api-core';
 
-/** The part holding the editor's own model. Not an OOXML part — see above. */
+/** The part that held the editor's own model. */
 export const NEUTRINO_MODEL_PART = 'neutrino/model.json';
 
 const CONTENT_TYPES_PART = '[Content_Types].xml';
@@ -110,8 +84,8 @@ async function digestParts(zip: LoadedZip): Promise<string> {
 }
 
 /**
- * `ooxml` with the editor's `model` stored alongside it, ready to write to
- * Drive.
+ * `ooxml` with the editor's `model` stored alongside it. Only for a file that
+ * already has one and is changed without being written again (`setPackageKind`).
  *
  * Any model already in `ooxml` is replaced rather than added to, so packing the
  * output of a previous pack is idempotent.
