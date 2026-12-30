@@ -214,9 +214,6 @@ The TV's session and keyring open **everything** encrypted in the account, not o
 
 ## 8. Open questions
 
-- **Locked photos.** The server stores `is_locked` but no listing filters on it or returns it, so
-  `GET /photos` and `/photos/memories` would hand locked photos to the TV like any other. Exclude
-  them on the server before step 3, checking first what the other clients expect.
 - **Screensaver.** The TCL has no standard screensaver settings screen, so users would need the `adb`
   command that selects ours, if the TV honours it (§5.1). The in-app slideshow does not depend on it.
 - **Distribution.** Sideloaded at first. A store release needs a release signing key, which Photos

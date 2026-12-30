@@ -5,6 +5,7 @@ use crate::photos::photos::{
         SetupLockedFolderRequest, ShareSettingsRequest, UnlockFolderRequest, UnlockTokenResponse,
         UpdatePhotoRequest, YearInReviewResponse,
     },
+    locked::UnlockToken,
     repository::{PhotoOrder, PhotoPage},
     service::PhotosService,
 };
@@ -213,7 +214,10 @@ pub async fn list_photos_by_files(
 #[utoipa::path(
     get,
     path = "/api/v1/photos/{id}",
-    params(("id" = String, Path, description = "Photo ID")),
+    params(
+        ("id" = String, Path, description = "Photo ID"),
+        ("X-Photos-Unlock" = Option<String>, Header, description = "Unlock token; a locked photo answers 404 without one"),
+    ),
     responses(
         (status = 200, description = "Photo metadata", body = PhotoResponse),
         (status = 403, description = "Access denied"),
@@ -227,9 +231,10 @@ pub async fn get_photo(
     state: web::Data<PhotosApiState>,
     user: AuthenticatedUser,
     path: web::Path<String>,
+    unlock: UnlockToken,
 ) -> Result<web::Json<PhotoResponse>, ApiError> {
     let photo_id = path.into_inner();
-    let photo = state.photos_service.get_photo(&user, &photo_id).await?;
+    let photo = state.photos_service.get_photo(&user, &photo_id, &unlock).await?;
     Ok(web::Json(photo))
 }
 
@@ -489,7 +494,7 @@ pub async fn get_photo_map(
         .get("limit")
         .and_then(|v| v.parse().ok())
         .unwrap_or(500);
-    let result = state.photos_service.get_photo_map(&user, bbox, limit)?;
+    let result = state.photos_service.get_photo_map(&user, bbox, limit).await?;
     Ok(HttpResponse::Ok().json(result))
 }
 
@@ -533,7 +538,10 @@ pub async fn put_photo_edits(
 #[utoipa::path(
     get,
     path = "/api/v1/photos/{id}/edits",
-    params(("id" = String, Path, description = "Photo ID")),
+    params(
+        ("id" = String, Path, description = "Photo ID"),
+        ("X-Photos-Unlock" = Option<String>, Header, description = "Unlock token; a locked photo answers 404 without one"),
+    ),
     responses(
         (status = 200, description = "Photo edit parameters", body = PhotoEditResponse),
         (status = 403, description = "Access denied"),
@@ -547,9 +555,10 @@ pub async fn get_photo_edits(
     state: web::Data<PhotosApiState>,
     user: AuthenticatedUser,
     path: web::Path<String>,
+    unlock: UnlockToken,
 ) -> Result<HttpResponse, ApiError> {
     let photo_id = path.into_inner();
-    match state.photos_service.get_photo_edits(&user, &photo_id)? {
+    match state.photos_service.get_photo_edits(&user, &photo_id, &unlock)? {
         Some(edits) => Ok(HttpResponse::Ok().json(edits)),
         None => Err(ApiError::not_found("No edits found for this photo")),
     }
@@ -601,7 +610,7 @@ pub async fn get_memories(
     state: web::Data<PhotosApiState>,
     user: AuthenticatedUser,
 ) -> Result<HttpResponse, ApiError> {
-    let result = state.photos_service.get_memories(&user)?;
+    let result = state.photos_service.get_memories(&user).await?;
     Ok(HttpResponse::Ok().json(result))
 }
 
@@ -628,7 +637,7 @@ pub async fn get_year_in_review(
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
     let year: Option<i32> = query.get("year").and_then(|v| v.parse().ok());
-    let result = state.photos_service.get_year_in_review(&user, year)?;
+    let result = state.photos_service.get_year_in_review(&user, year).await?;
     Ok(HttpResponse::Ok().json(result))
 }
 
@@ -636,7 +645,8 @@ pub async fn get_year_in_review(
 
 /// Set the PIN for the locked folder.
 ///
-/// Enables the locked folder and stores a hash of the PIN. Call it again to change the PIN.
+/// Enables the locked folder and stores a hash of the PIN. Call it again to change the PIN, with
+/// `currentPin`; that closes the folder wherever it is open.
 #[utoipa::path(
     post,
     path = "/api/v1/photos/locked-folder/setup",
@@ -644,6 +654,7 @@ pub async fn get_year_in_review(
     responses(
         (status = 204, description = "Locked folder PIN configured"),
         (status = 400, description = "Invalid PIN"),
+        (status = 403, description = "Current PIN missing or wrong"),
     ),
     security(("bearer_auth" = [])),
     tag = "photos"
@@ -654,21 +665,26 @@ pub async fn setup_locked_folder(
     user: AuthenticatedUser,
     body: web::Json<SetupLockedFolderRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    state.photos_service.setup_locked_folder(&user, &body.pin)?;
+    state.photos_service.setup_locked_folder(
+        &user,
+        &body.pin,
+        body.current_pin.as_deref(),
+    )?;
     Ok(HttpResponse::NoContent().finish())
 }
 
 /// Exchange the locked-folder PIN for a short-lived unlock token.
 ///
-/// The token, not the PIN, is what subsequent access to locked photos presents, so the PIN
-/// travels once per session. A wrong PIN is rejected without unlocking anything.
+/// Send the token as `X-Photos-Unlock` to `GET /photos/locked`. It lasts an hour. After a few wrong
+/// PINs the next has to wait.
 #[utoipa::path(
     post,
     path = "/api/v1/photos/locked-folder/unlock",
     request_body = UnlockFolderRequest,
     responses(
         (status = 200, description = "Unlock token issued", body = UnlockTokenResponse),
-        (status = 401, description = "Incorrect PIN"),
+        (status = 403, description = "Incorrect PIN"),
+        (status = 429, description = "Too many wrong PINs"),
     ),
     security(("bearer_auth" = [])),
     tag = "photos"
@@ -685,9 +701,33 @@ pub async fn unlock_locked_folder(
     Ok(HttpResponse::Ok().json(result))
 }
 
+/// List the locked folder.
+///
+/// The only listing that shows locked photos. It needs an unlock token.
+#[utoipa::path(
+    get,
+    path = "/api/v1/photos/locked",
+    params(("X-Photos-Unlock" = String, Header, description = "Unlock token")),
+    responses(
+        (status = 200, description = "Locked photos", body = ListPhotosResponse),
+        (status = 403, description = "The folder isn't unlocked"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "photos"
+)]
+#[get("/photos/locked")]
+pub async fn list_locked_photos(
+    state: web::Data<PhotosApiState>,
+    user: AuthenticatedUser,
+    unlock: UnlockToken,
+) -> Result<web::Json<ListPhotosResponse>, ApiError> {
+    Ok(web::Json(state.photos_service.list_locked(&user, &unlock).await?))
+}
+
 /// Move a photo into the locked folder.
 ///
-/// It then stays out of the main grid, searches and albums until the folder is unlocked.
+/// It then stays out of every listing, here and in Drive, and only `GET /photos/locked` returns it.
+/// The folder needs a PIN first.
 #[utoipa::path(
     put,
     path = "/api/v1/photos/{id}/lock",
@@ -696,6 +736,7 @@ pub async fn unlock_locked_folder(
         (status = 204, description = "Photo locked"),
         (status = 403, description = "Access denied"),
         (status = 404, description = "Not found"),
+        (status = 409, description = "No PIN set"),
     ),
     security(("bearer_auth" = [])),
     tag = "photos"
@@ -707,7 +748,7 @@ pub async fn lock_photo_endpoint(
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
     let photo_id = path.into_inner();
-    state.photos_service.lock_photo(&user, &photo_id, true)?;
+    state.photos_service.lock_photo(&user, &photo_id)?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -717,10 +758,13 @@ pub async fn lock_photo_endpoint(
 #[utoipa::path(
     put,
     path = "/api/v1/photos/{id}/unlock-photo",
-    params(("id" = String, Path, description = "Photo ID")),
+    params(
+        ("id" = String, Path, description = "Photo ID"),
+        ("X-Photos-Unlock" = String, Header, description = "Unlock token"),
+    ),
     responses(
         (status = 204, description = "Photo unlocked"),
-        (status = 403, description = "Access denied"),
+        (status = 403, description = "Access denied, or the folder isn't unlocked"),
         (status = 404, description = "Not found"),
     ),
     security(("bearer_auth" = [])),
@@ -731,9 +775,10 @@ pub async fn unlock_photo_endpoint(
     state: web::Data<PhotosApiState>,
     user: AuthenticatedUser,
     path: web::Path<String>,
+    unlock: UnlockToken,
 ) -> Result<HttpResponse, ApiError> {
     let photo_id = path.into_inner();
-    state.photos_service.lock_photo(&user, &photo_id, false)?;
+    state.photos_service.unlock_photo(&user, &photo_id, &unlock)?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -796,6 +841,7 @@ pub async fn get_backed_up_photos(
 
 pub fn configure_photos(cfg: &mut web::ServiceConfig) {
     cfg.service(list_trash)
+        .service(list_locked_photos)
         .service(empty_trash)
         .service(get_photo_map)
         .service(get_memories)
@@ -833,6 +879,7 @@ pub fn configure_photos(cfg: &mut web::ServiceConfig) {
         restore_photo,
         delete_photo_permanently,
         list_trash,
+        list_locked_photos,
         empty_trash,
         put_metadata,
         patch_metadata,

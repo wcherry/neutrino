@@ -160,6 +160,9 @@ impl FacesService {
         if photo.user_id != user_id {
             return Err(ApiError::new(403, "FORBIDDEN", "Access denied"));
         }
+        if photo.is_locked != 0 {
+            return Err(ApiError::not_found("Photo not found"));
+        }
         let records = self.repo.list_faces_by_photo(photo_id)?;
         let faces: Vec<FaceResponse> = records.into_iter().map(|f| self.to_response(f)).collect();
         let total = faces.len();

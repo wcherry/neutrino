@@ -49,15 +49,40 @@ impl PersonsService {
         }
     }
 
+    /// One person as they may be shown: see `PersonsRepository::without_locked_faces`.
+    fn person_response(
+        &self,
+        person: crate::photos::persons::model::PersonRecord,
+    ) -> Result<PersonResponse, ApiError> {
+        let person = self
+            .repo
+            .without_locked_faces(vec![person])?
+            .pop()
+            .ok_or_else(|| ApiError::not_found("Person not found"))?;
+        let faces = self
+            .repo
+            .list_visible_faces(std::slice::from_ref(&person.id))?
+            .into_iter()
+            .map(|f| PersonFaceThumbnail {
+                id: f.id,
+                thumbnail: f.thumbnail,
+                thumbnail_mime_type: f.thumbnail_mime_type,
+            })
+            .collect();
+        Ok(self.person_response_from_record(person, faces))
+    }
+
     pub fn list_persons(&self, user_id: &str) -> Result<ListPersonsResponse, ApiError> {
-        let records = self.repo.list_persons_for_user(user_id)?;
+        let records = self
+            .repo
+            .without_locked_faces(self.repo.list_persons_for_user(user_id)?)?;
         let total = records.len();
 
         let person_ids: Vec<String> = records.iter().map(|p| p.id.clone()).collect();
         let all_faces = if person_ids.is_empty() {
             vec![]
         } else {
-            self.repo.list_faces_for_persons(&person_ids)?
+            self.repo.list_visible_faces(&person_ids)?
         };
 
         use std::collections::HashMap;
@@ -100,17 +125,7 @@ impl PersonsService {
         let record = self
             .repo
             .update_person_name(person_id, user_id, &name, now)?;
-        let faces = self
-            .repo
-            .list_faces_for_person(person_id)?
-            .into_iter()
-            .map(|f| PersonFaceThumbnail {
-                id: f.id,
-                thumbnail: f.thumbnail,
-                thumbnail_mime_type: f.thumbnail_mime_type,
-            })
-            .collect();
-        Ok(self.person_response_from_record(record, faces))
+        self.person_response(record)
     }
 
     /// Merge source person into target person (target absorbs all faces).
@@ -131,17 +146,7 @@ impl PersonsService {
         let record = self
             .repo
             .merge_persons(&req.source_id, target_id, user_id, now)?;
-        let faces = self
-            .repo
-            .list_faces_for_person(target_id)?
-            .into_iter()
-            .map(|f| PersonFaceThumbnail {
-                id: f.id,
-                thumbnail: f.thumbnail,
-                thumbnail_mime_type: f.thumbnail_mime_type,
-            })
-            .collect();
-        Ok(self.person_response_from_record(record, faces))
+        self.person_response(record)
     }
 
     /// Move a face from one person to another.
@@ -398,17 +403,7 @@ impl PersonsService {
         if person.user_id != user_id {
             return Err(ApiError::new(403, "FORBIDDEN", "Access denied"));
         }
-        let faces = self
-            .repo
-            .list_faces_for_person(person_id)?
-            .into_iter()
-            .map(|f| PersonFaceThumbnail {
-                id: f.id,
-                thumbnail: f.thumbnail,
-                thumbnail_mime_type: f.thumbnail_mime_type,
-            })
-            .collect();
-        Ok(self.person_response_from_record(person, faces))
+        self.person_response(person)
     }
 
     /// Returns distinct photo IDs for photos that contain this person's faces.
@@ -530,7 +525,9 @@ impl PersonsService {
         }
 
         // Load all persons for this user to get names and thumbnails.
-        let all_persons = self.repo.list_persons_for_user(user_id)?;
+        let all_persons = self
+            .repo
+            .without_locked_faces(self.repo.list_persons_for_user(user_id)?)?;
         let person_map: std::collections::HashMap<
             String,
             crate::photos::persons::model::PersonRecord,

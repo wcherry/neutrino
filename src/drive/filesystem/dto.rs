@@ -413,6 +413,10 @@ pub struct FolderContentsResponse {
     pub folder: Option<FolderResponse>,
     pub folders: Vec<FolderResponse>,
     pub files: Vec<FileResponse>,
+    /// Locked photos in this folder. They are left out of `files` but still there, so a client that
+    /// syncs the folder must keep its copies. Only on a folder's own listing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub locked_file_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]

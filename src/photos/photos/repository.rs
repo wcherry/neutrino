@@ -148,6 +148,7 @@ impl PhotosRepository {
         let mut query = photos::table
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .select(PhotoRecord::as_select())
             .into_boxed();
 
@@ -208,6 +209,7 @@ impl PhotosRepository {
         let mut query = photos::table
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .select(diesel::dsl::count_star())
             .into_boxed();
 
@@ -229,6 +231,7 @@ impl PhotosRepository {
         photos::table
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_not_null())
+            .filter(photos::is_locked.eq(0))
             .order(photos::deleted_at.desc())
             .select(PhotoRecord::as_select())
             .load(&mut conn)
@@ -367,6 +370,7 @@ impl PhotosRepository {
             .inner_join(faces::table.on(faces::photo_id.eq(photos::id)))
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .filter(photos::is_archived.eq(false))
             .filter(faces::person_id.eq(person_id))
             .select(photos::id)
@@ -429,6 +433,7 @@ impl PhotosRepository {
         photos::table
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .filter(photos::is_archived.eq(false))
             .filter(photos::metadata.is_not_null())
             .order(photos::created_at.desc())
@@ -447,6 +452,7 @@ impl PhotosRepository {
         photos::table
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .filter(photos::metadata.is_not_null())
             .order(photos::created_at.desc())
             .select(PhotoRecord::as_select())
@@ -471,6 +477,7 @@ impl PhotosRepository {
         photos::table
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .filter(photos::is_archived.eq(false))
             .filter(photos::capture_date.is_not_null())
             .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(&format!(
@@ -498,6 +505,7 @@ impl PhotosRepository {
         photos::table
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .filter(photos::capture_date.is_not_null())
             .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(&format!(
                 "strftime('%Y', capture_date) = '{}'",
@@ -510,6 +518,22 @@ impl PhotosRepository {
             .load(&mut conn)
             .map_err(|e| {
                 tracing::error!("DB list photos by year error: {:?}", e);
+                ApiError::internal("Database error")
+            })
+    }
+
+    /// The locked folder's photos, newest first. Every other listing leaves them out.
+    pub fn list_locked(&self, user_id: &str) -> Result<Vec<PhotoRecord>, ApiError> {
+        let mut conn = self.get_conn()?;
+        photos::table
+            .filter(photos::user_id.eq(user_id))
+            .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.ne(0))
+            .order((photos::created_at.desc(), photos::id.desc()))
+            .select(PhotoRecord::as_select())
+            .load(&mut conn)
+            .map_err(|e| {
+                tracing::error!("DB list locked photos error: {:?}", e);
                 ApiError::internal("Database error")
             })
     }

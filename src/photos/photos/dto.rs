@@ -82,7 +82,7 @@ pub struct ListPhotosResponse {
 #[serde(rename_all = "camelCase")]
 pub struct MapPhotoItem {
     pub id: String,
-    pub thumbnail_url: String,
+    pub thumbnail_url: Option<String>,
     pub latitude: f64,
     pub longitude: f64,
     pub capture_date: Option<String>,
@@ -134,7 +134,7 @@ pub struct PhotoEditResponse {
 #[serde(rename_all = "camelCase")]
 pub struct MemoryPhotoItem {
     pub id: String,
-    pub thumbnail_url: String,
+    pub thumbnail_url: Option<String>,
     pub capture_date: Option<String>,
 }
 
@@ -164,6 +164,8 @@ pub struct YearInReviewResponse {
 #[serde(rename_all = "camelCase")]
 pub struct SetupLockedFolderRequest {
     pub pin: String,
+    /// Needed to change a PIN that is already set.
+    pub current_pin: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

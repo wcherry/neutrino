@@ -134,7 +134,8 @@ impl AlbumsRepository {
         Ok(())
     }
 
-    /// The IDs of an album's *live* photos, most recently added first.
+    /// The IDs of an album's *live* photos, most recently added first. Locked ones are left out, and
+    /// come back to the album when unlocked.
     ///
     /// The one query the count, the cover, and the contents all answer from, so the three cannot
     /// disagree — a card reading "20 photos" over a grid of 19 with a cover that is neither is what
@@ -146,6 +147,7 @@ impl AlbumsRepository {
             .inner_join(photos::table.on(photos::id.eq(album_photos::photo_id)))
             .filter(album_photos::album_id.eq(album_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .order(album_photos::added_at.desc())
             .select(album_photos::photo_id)
             .load(&mut conn)

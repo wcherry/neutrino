@@ -6,6 +6,7 @@ use crate::drive::storage::model::{
     AutosaveFileContent, FileRecord, FileVersionRecord, ImportProvenance, NewFileRecord,
     NewFileVersionRecord, NewUserQuota, UpdateFileContent, UploadStamp, UserQuota,
 };
+use crate::photos::photos::locked::file_is_not_locked;
 use crate::schema::{file_key_refs, file_versions, files, user_public_keys, user_quotas};
 use crate::shared::{ApiError, ContentVersionCheck, ListQuery, OrderDirection};
 use chrono::{NaiveDateTime, Utc};
@@ -13,6 +14,19 @@ use diesel::prelude::*;
 use diesel::r2d2::{ConnectionManager, Pool};
 
 pub type DbPool = Pool<ConnectionManager<SqliteConnection>>;
+
+/// Whether this is a client going through every file to seal its key again after the account's key
+/// changed: the whole drive, oldest first, which no screen asks for.
+///
+/// It is the one listing that keeps locked photos. A photo left out of it would keep a key sealed
+/// to the old account key, and could never be opened again. The phones send it like this
+/// (`DeviceKeyGuard` in neutrino_shared_ios), without saying what it's for.
+fn is_key_walk(query: &ListQuery<FileOrderField>, mime_filter: Option<&MimeFilter>) -> bool {
+    mime_filter.is_none()
+        && mime_type_filter(query).is_none()
+        && matches!(query.order_by, Some(FileOrderField::CreatedAt))
+        && matches!(query.direction, Some(OrderDirection::Asc))
+}
 
 /// The exact `mimeType` values a listing query asks for, or `None` for "any".
 ///
@@ -195,6 +209,9 @@ impl StorageRepository {
             .filter(files::deleted_at.is_null())
             .into_boxed();
 
+        if !is_key_walk(query, mime_filter) {
+            base = base.filter(file_is_not_locked());
+        }
         if let Some(wanted) = mime_type_filter(query) {
             base = base.filter(files::mime_type.eq_any(wanted));
         }
@@ -228,6 +245,9 @@ impl StorageRepository {
             .offset(query.offset)
             .into_boxed();
 
+        if !is_key_walk(query, mime_filter) {
+            base = base.filter(file_is_not_locked());
+        }
         if let Some(wanted) = mime_type_filter(query) {
             base = base.filter(files::mime_type.eq_any(wanted));
         }

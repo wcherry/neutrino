@@ -119,6 +119,7 @@ impl FilesystemService {
             folder: folder_response,
             folders: subfolders.into_iter().map(FolderResponse::from).collect(),
             files: files.into_iter().map(FileResponse::from).collect(),
+            locked_file_ids: self.repo.list_locked_file_ids(user_id, folder_id)?,
         })
     }
 
@@ -331,6 +332,7 @@ impl FilesystemService {
             folder: None,
             folders: vec![],
             files: files.into_iter().map(FileResponse::from).collect(),
+            locked_file_ids: Vec::new(),
         })
     }
 

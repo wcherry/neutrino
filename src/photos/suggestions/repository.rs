@@ -78,6 +78,7 @@ impl SuggestionsRepository {
             .inner_join(faces::table.on(face_suggestions::face_id.eq(faces::id)))
             .inner_join(photos::table.on(faces::photo_id.eq(photos::id)))
             .filter(photos::user_id.eq(user_id))
+            .filter(photos::is_locked.eq(0))
             .filter(face_suggestions::status.eq("pending"))
             .select(SuggestionRecord::as_select())
             .order(face_suggestions::created_at.desc())

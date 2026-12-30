@@ -112,6 +112,7 @@ impl FacesRepository {
             .inner_join(photos::table.on(photos::id.eq(faces::photo_id)))
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .order(faces::created_at.desc())
             .select(FaceRecord::as_select())
             .load(&mut conn)

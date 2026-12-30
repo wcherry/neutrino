@@ -223,7 +223,7 @@ export interface PersonRelationshipsResponse {
 
 export interface MapPhotoItem {
   id: string;
-  thumbnailUrl: string;
+  thumbnailUrl: string | null;
   latitude: number;
   longitude: number;
   captureDate: string | null;
@@ -261,7 +261,7 @@ export interface PhotoEditResponse {
 
 export interface MemoryPhotoItem {
   id: string;
-  thumbnailUrl: string;
+  thumbnailUrl: string | null;
   captureDate: string | null;
 }
 
@@ -278,6 +278,9 @@ export interface YearInReviewResponse {
   year: number;
   photos: MemoryPhotoItem[];
 }
+
+/** Carries the token from `unlockFolder`. */
+const UNLOCK_HEADER = 'X-Photos-Unlock';
 
 export interface UnlockTokenResponse {
   unlockToken: string;
@@ -599,10 +602,11 @@ export const photosApi = {
     return request<YearInReviewResponse>(`/api/v1/photos/year-in-review${qs}`);
   },
 
-  async setupLockedFolder(pin: string): Promise<void> {
+  /** Set the locked folder's PIN. Changing it takes the current one. */
+  async setupLockedFolder(pin: string, currentPin?: string): Promise<void> {
     return request<void>('/api/v1/photos/locked-folder/setup', {
       method: 'POST',
-      body: JSON.stringify({ pin }),
+      body: JSON.stringify({ pin, currentPin }),
     });
   },
 
@@ -613,12 +617,23 @@ export const photosApi = {
     });
   },
 
+  /** The locked folder. No other listing shows these photos. */
+  async listLocked(unlockToken: string): Promise<PhotoResponse[]> {
+    const { photos } = await request<{ photos: PhotoResponse[] }>('/api/v1/photos/locked', {
+      headers: { [UNLOCK_HEADER]: unlockToken },
+    });
+    return photos;
+  },
+
   async lockPhoto(photoId: string): Promise<void> {
     return request<void>(`/api/v1/photos/${photoId}/lock`, { method: 'PUT' });
   },
 
-  async unlockPhoto(photoId: string): Promise<void> {
-    return request<void>(`/api/v1/photos/${photoId}/unlock-photo`, { method: 'PUT' });
+  async unlockPhoto(photoId: string, unlockToken: string): Promise<void> {
+    return request<void>(`/api/v1/photos/${photoId}/unlock-photo`, {
+      method: 'PUT',
+      headers: { [UNLOCK_HEADER]: unlockToken },
+    });
   },
 
   async updateShareSettings(photoId: string, stripGps: boolean): Promise<void> {
