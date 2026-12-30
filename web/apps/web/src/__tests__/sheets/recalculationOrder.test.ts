@@ -95,6 +95,20 @@ describe('when a workbook opens', () => {
         const [{ data }] = open({ S: { A1: '=OFFSET(B1,1,0)+1', B1: '1', C1: '=2*3', D1: '=A1' } });
         expect(values(data, 'A1', 'D1')).toEqual(['7', '7']);
     });
+
+    it('and after an edit, wherever its cell comes and through another OFFSET', () => {
+        const [{ data }] = open({ S: { A1: '=OFFSET(A2,1,0)', B2: '=OFFSET(A2,2,1)', F1: '=OFFSET(F1,0,0)', C3: '=E1*2', D1: '=A1+1', E1: '3' } });
+        expect(values(data, 'A1', 'D1')).toEqual(['6', '7']);
+        writeCell('E1', '10', data);
+        recalculate(['E1'], data);
+        expect(values(data, 'A1', 'D1', 'F1')).toEqual(['20', '21', '#REF!']);
+        writeCell('C3', '=C3', data);
+        recalculate(['C3'], data);
+        expect(values(data, 'A1')).toEqual(['#REF!']);
+        writeCell('C3', '5', data);
+        recalculate(['C3'], data);
+        expect(values(data, 'A1', 'D1')).toEqual(['5', '6']);
+    });
 });
 
 describe('another sheet', () => {

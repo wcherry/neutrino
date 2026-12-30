@@ -1,14 +1,11 @@
 import type { CellProps } from './types';
-import { CIRCULAR_REFERENCE, calculationOrder, computeCell, precedentsOf, propagateDeps, recomputed, savedOr, sheetCalculationOrder, type SheetRef } from './formula';
+import { CIRCULAR_REFERENCE, calculationOrder, computeCell, precedentsOf, readsByOffset, savedOr, settleOffsets, sheetCalculationOrder, type SheetRef } from './formula';
 import { crossSheetReferences } from './utils';
 
 type Cells = Map<string, CellProps>;
 
 /** Functions whose value changes though nothing they read does. */
 const VOLATILE = /\b(RAND|RANDBETWEEN|RANDARRAY|NOW)\s*\(/i;
-
-/** Reads cells its text doesn't name. */
-const OFFSET = /\bOFFSET\s*\(/i;
 
 const isFormula = (cell: CellProps | undefined) => !!cell?.raw?.startsWith('=');
 const readsAnotherSheet = (cell: CellProps) => cell.raw!.includes('!') && crossSheetReferences(cell.raw!).length > 0;
@@ -139,28 +136,24 @@ function calculate<N extends { cells: Cells; id: string; isCircular: boolean }>(
     // What a formula reads is settled before the first one with its text is reached,
     // so on one sheet the same text always has the same value.
     const known = new Map<Cells, Map<string, string>>();
-    const offsets: N[] = [];
+    const withOffsets = new Set<Cells>();
     for (const node of order) {
         if (isWanted && !isWanted(node)) continue;
         const cell = node.cells.get(node.id)!, raw = cell.raw!;
         if (node.isCircular) { set(node, CIRCULAR_REFERENCE); continue; }
-        if (OFFSET.test(raw)) offsets.push(node);
+        const isOffset = readsByOffset(raw);
+        if (isOffset) withOffsets.add(node.cells);
         let values = known.get(node.cells);
         if (!values) known.set(node.cells, values = new Map());
         let value = values.get(raw);
         if (value === undefined) {
             const result = computeCell(raw, node.cells, allSheets);
             value = savedOr(result, cell);
-            if (!result.unsupported && !VOLATILE.test(raw) && !OFFSET.test(raw)) values.set(raw, value);
+            if (!result.unsupported && !isOffset && !VOLATILE.test(raw)) values.set(raw, value);
         }
         set(node, value);
     }
-    // One of these may have been worked out before a cell it turned out to read.
-    for (const node of offsets) {
-        if (set(node, recomputed(node.cells.get(node.id)!, node.cells, allSheets))) {
-            propagateDeps(node.id, node.cells, new Set([node.id]), allSheets);
-        }
-    }
+    for (const cells of withOffsets) settleOffsets(cells, allSheets);
 }
 
 /**

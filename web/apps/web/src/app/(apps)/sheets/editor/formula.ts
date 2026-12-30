@@ -1557,7 +1557,34 @@ export function recalculate(changedIds: Iterable<string>, data: Map<string, Cell
             if (!cell.raw?.startsWith('=')) continue;
             data.set(id, { ...cell, value: recomputed(cell, data, allSheets, changed.has(id) ? id : undefined) });
         }
+        settleOffsets(data, allSheets);
     });
+}
+
+/** Whether a formula reads cells its text doesn't name, so that nothing links it to them. */
+export const readsByOffset = (raw: string) => raw.startsWith('=') && /\bOFFSET\s*\(/i.test(raw);
+
+/**
+ * Calculates every OFFSET again, and what depends on the ones that come out
+ * differently. For after anything that changes values: any of them may have
+ * pointed at a cell that changed, or been worked out before it was.
+ */
+export function settleOffsets(data: Map<string, CellProps>, allSheets?: SheetRef[]): void {
+    const ids: string[] = [];
+    for (const [id, { raw }] of data) if (raw && readsByOffset(raw)) ids.push(id);
+    // One can point at another, which takes another round. The limit is for those that never settle.
+    for (let round = 0, isSettled = false; !isSettled && round <= ids.length && round < 100; round++) {
+        isSettled = true;
+        for (const id of ids) {
+            const cell = data.get(id)!;
+            // With its id, one that depends on itself stays an error.
+            const value = recomputed(cell, data, allSheets, cell.value === CIRCULAR_REFERENCE ? id : undefined);
+            if (value === cell.value) continue;
+            data.set(id, { ...cell, value });
+            propagateDeps(id, data, new Set([id]), allSheets);
+            isSettled = false;
+        }
+    }
 }
 
 /**

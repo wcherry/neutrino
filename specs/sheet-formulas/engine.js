@@ -2033,10 +2033,52 @@ var NeutrinoFormulas = (function () {
                 }
                 finally { if (e_16) throw e_16.error; }
             }
+            settleOffsets(data, allSheets);
         });
     }
+    var readsByOffset = function (raw) { return raw.startsWith("=") && /\bOFFSET\s*\(/i.test(raw); };
+    function settleOffsets(data, allSheets) {
+        var e_17, _0, e_18, _1;
+        var ids = [];
+        try {
+            for (var data_1 = __values(data), data_1_1 = data_1.next(); !data_1_1.done; data_1_1 = data_1.next()) {
+                var _2 = __read(data_1_1.value, 2), id = _2[0], raw = _2[1].raw;
+                if (raw && readsByOffset(raw))
+                    ids.push(id);
+            }
+        }
+        catch (e_17_1) { e_17 = { error: e_17_1 }; }
+        finally {
+            try {
+                if (data_1_1 && !data_1_1.done && (_0 = data_1.return)) _0.call(data_1);
+            }
+            finally { if (e_17) throw e_17.error; }
+        }
+        for (var round = 0, isSettled = false; !isSettled && round <= ids.length && round < 100; round++) {
+            isSettled = true;
+            try {
+                for (var ids_1 = (e_18 = void 0, __values(ids)), ids_1_1 = ids_1.next(); !ids_1_1.done; ids_1_1 = ids_1.next()) {
+                    var id = ids_1_1.value;
+                    var cell = data.get(id);
+                    var value = recomputed(cell, data, allSheets, cell.value === CIRCULAR_REFERENCE ? id : void 0);
+                    if (value === cell.value)
+                        continue;
+                    data.set(id, __assign(__assign({}, cell), { value: value }));
+                    propagateDeps(id, data, new Set([id]), allSheets);
+                    isSettled = false;
+                }
+            }
+            catch (e_18_1) { e_18 = { error: e_18_1 }; }
+            finally {
+                try {
+                    if (ids_1_1 && !ids_1_1.done && (_1 = ids_1.return)) _1.call(ids_1);
+                }
+                finally { if (e_18) throw e_18.error; }
+            }
+        }
+    }
     function dependentsInOrder(changedIds, data, visited) {
-        var e_17, _0;
+        var e_19, _0;
         var _a, _b, _c;
         var finished = [];
         try {
@@ -2063,24 +2105,23 @@ var NeutrinoFormulas = (function () {
                 }
             }
         }
-        catch (e_17_1) { e_17 = { error: e_17_1 }; }
+        catch (e_19_1) { e_19 = { error: e_19_1 }; }
         finally {
             try {
                 if (changedIds_1_1 && !changedIds_1_1.done && (_0 = changedIds_1.return)) _0.call(changedIds_1);
             }
-            finally { if (e_17) throw e_17.error; }
+            finally { if (e_19) throw e_19.error; }
         }
         return finished.reverse();
     }
     var VOLATILE = /\b(RAND|RANDBETWEEN|RANDARRAY|NOW)\s*\(/i;
-    var OFFSET = /\bOFFSET\s*\(/i;
     var isFormula = function (cell) {
         var _a;
         return !!((_a = cell == null ? void 0 : cell.raw) == null ? void 0 : _a.startsWith("="));
     };
     var readsAnotherSheet = function (cell) { return cell.raw.includes("!") && crossSheetReferences(cell.raw).length > 0; };
     function dependentsOf(cells, formulaIds) {
-        var e_18, _0, e_19, _1, e_20, _2;
+        var e_20, _0, e_21, _1, e_22, _2;
         var order = new Map();
         var readersByRaw = new Map();
         formulaIds.forEach(function (id, i) {
@@ -2098,7 +2139,7 @@ var NeutrinoFormulas = (function () {
             for (var readersByRaw_1 = __values(readersByRaw), readersByRaw_1_1 = readersByRaw_1.next(); !readersByRaw_1_1.done; readersByRaw_1_1 = readersByRaw_1.next()) {
                 var _3 = __read(readersByRaw_1_1.value, 2), raw = _3[0], readers = _3[1];
                 try {
-                    for (var _4 = (e_19 = void 0, __values(precedentsOf(raw))), _5 = _4.next(); !_5.done; _5 = _4.next()) {
+                    for (var _4 = (e_21 = void 0, __values(precedentsOf(raw))), _5 = _4.next(); !_5.done; _5 = _4.next()) {
                         var depId = _5.value;
                         var first = dependents.get(depId);
                         if (!first) {
@@ -2112,21 +2153,21 @@ var NeutrinoFormulas = (function () {
                             several.set(depId, [first, readers]);
                     }
                 }
-                catch (e_19_1) { e_19 = { error: e_19_1 }; }
+                catch (e_21_1) { e_21 = { error: e_21_1 }; }
                 finally {
                     try {
                         if (_5 && !_5.done && (_1 = _4.return)) _1.call(_4);
                     }
-                    finally { if (e_19) throw e_19.error; }
+                    finally { if (e_21) throw e_21.error; }
                 }
             }
         }
-        catch (e_18_1) { e_18 = { error: e_18_1 }; }
+        catch (e_20_1) { e_20 = { error: e_20_1 }; }
         finally {
             try {
                 if (readersByRaw_1_1 && !readersByRaw_1_1.done && (_0 = readersByRaw_1.return)) _0.call(readersByRaw_1);
             }
-            finally { if (e_18) throw e_18.error; }
+            finally { if (e_20) throw e_20.error; }
         }
         try {
             for (var several_1 = __values(several), several_1_1 = several_1.next(); !several_1_1.done; several_1_1 = several_1.next()) {
@@ -2134,17 +2175,17 @@ var NeutrinoFormulas = (function () {
                 dependents.set(depId, lists.flat().sort(function (a, b) { return order.get(a) - order.get(b); }));
             }
         }
-        catch (e_20_1) { e_20 = { error: e_20_1 }; }
+        catch (e_22_1) { e_22 = { error: e_22_1 }; }
         finally {
             try {
                 if (several_1_1 && !several_1_1.done && (_2 = several_1.return)) _2.call(several_1);
             }
-            finally { if (e_20) throw e_20.error; }
+            finally { if (e_22) throw e_22.error; }
         }
         return dependents;
     }
     function linkFormulas(cells) {
-        var e_21, _0, e_22, _1, e_23, _2;
+        var e_23, _0, e_24, _1, e_25, _2;
         var _a, _b, _c, _d;
         var formulaIds = [];
         try {
@@ -2154,12 +2195,12 @@ var NeutrinoFormulas = (function () {
                     formulaIds.push(id);
             }
         }
-        catch (e_21_1) { e_21 = { error: e_21_1 }; }
+        catch (e_23_1) { e_23 = { error: e_23_1 }; }
         finally {
             try {
                 if (cells_3_1 && !cells_3_1.done && (_0 = cells_3.return)) _0.call(cells_3);
             }
-            finally { if (e_21) throw e_21.error; }
+            finally { if (e_23) throw e_23.error; }
         }
         var dependents = dependentsOf(cells, formulaIds);
         try {
@@ -2172,12 +2213,12 @@ var NeutrinoFormulas = (function () {
                 cells.set(id, __assign(__assign({}, cell), { deps: deps, dependents: readBy }));
             }
         }
-        catch (e_22_1) { e_22 = { error: e_22_1 }; }
+        catch (e_24_1) { e_24 = { error: e_24_1 }; }
         finally {
             try {
                 if (cells_4_1 && !cells_4_1.done && (_1 = cells_4.return)) _1.call(cells_4);
             }
-            finally { if (e_22) throw e_22.error; }
+            finally { if (e_24) throw e_24.error; }
         }
         try {
             for (var dependents_1 = __values(dependents), dependents_1_1 = dependents_1.next(); !dependents_1_1.done; dependents_1_1 = dependents_1.next()) {
@@ -2186,12 +2227,12 @@ var NeutrinoFormulas = (function () {
                     cells.set(id, { id: id, raw: "", value: "", edit: false, dependents: readBy });
             }
         }
-        catch (e_23_1) { e_23 = { error: e_23_1 }; }
+        catch (e_25_1) { e_25 = { error: e_25_1 }; }
         finally {
             try {
                 if (dependents_1_1 && !dependents_1_1.done && (_2 = dependents_1.return)) _2.call(dependents_1);
             }
-            finally { if (e_23) throw e_23.error; }
+            finally { if (e_25) throw e_25.error; }
         }
         return formulaIds;
     }
@@ -2200,25 +2241,25 @@ var NeutrinoFormulas = (function () {
         calculate(order.map(function (id) { return ({ cells: cells, id: id, isCircular: onCycle.has(id) }); }), allSheets);
     }
     function calculateWorkbook(sheets2, onlyAcrossSheets) {
-        var e_24, _0;
+        var e_26, _0;
         if (onlyAcrossSheets === void 0) { onlyAcrossSheets = false; }
         var nodes = sheets2.map(function () { return new Map(); });
         sheets2.forEach(function (_0, i) {
-            var e_25, _1;
+            var e_27, _1;
             var data = _0.data;
             try {
-                for (var data_1 = __values(data), data_1_1 = data_1.next(); !data_1_1.done; data_1_1 = data_1.next()) {
-                    var _2 = __read(data_1_1.value, 2), id = _2[0], cell = _2[1];
+                for (var data_2 = __values(data), data_2_1 = data_2.next(); !data_2_1.done; data_2_1 = data_2.next()) {
+                    var _2 = __read(data_2_1.value, 2), id = _2[0], cell = _2[1];
                     if (isFormula(cell))
                         nodes[i].set(id, { cells: data, id: id, isCircular: false });
                 }
             }
-            catch (e_25_1) { e_25 = { error: e_25_1 }; }
+            catch (e_27_1) { e_27 = { error: e_27_1 }; }
             finally {
                 try {
-                    if (data_1_1 && !data_1_1.done && (_1 = data_1.return)) _1.call(data_1);
+                    if (data_2_1 && !data_2_1.done && (_1 = data_2.return)) _1.call(data_2);
                 }
-                finally { if (e_25) throw e_25.error; }
+                finally { if (e_27) throw e_27.error; }
             }
         });
         var sheetIndex = new Map();
@@ -2230,7 +2271,7 @@ var NeutrinoFormulas = (function () {
         var known = sheets2.map(function () { return new Map(); });
         var reads = new Map();
         var readsOf = function (node, i) {
-            var e_26, _0;
+            var e_28, _0;
             var _a, _b;
             var raw = node.cells.get(node.id).raw;
             var out = known[i].get(raw);
@@ -2247,12 +2288,12 @@ var NeutrinoFormulas = (function () {
                             out.push(other);
                     }
                 }
-                catch (e_26_1) { e_26 = { error: e_26_1 }; }
+                catch (e_28_1) { e_28 = { error: e_28_1 }; }
                 finally {
                     try {
                         if (_2 && !_2.done && (_0 = _1.return)) _0.call(_1);
                     }
-                    finally { if (e_26) throw e_26.error; }
+                    finally { if (e_28) throw e_28.error; }
                 }
                 known[i].set(raw, out);
             }
@@ -2266,12 +2307,12 @@ var NeutrinoFormulas = (function () {
                 node.isCircular = true;
             }
         }
-        catch (e_24_1) { e_24 = { error: e_24_1 }; }
+        catch (e_26_1) { e_26 = { error: e_26_1 }; }
         finally {
             try {
                 if (onCycle_1_1 && !onCycle_1_1.done && (_0 = onCycle_1.return)) _0.call(onCycle_1);
             }
-            finally { if (e_24) throw e_24.error; }
+            finally { if (e_26) throw e_26.error; }
         }
         if (!onlyAcrossSheets)
             return calculate(order, sheets2);
@@ -2279,7 +2320,7 @@ var NeutrinoFormulas = (function () {
         calculate(order, sheets2, function (node) { return readsAnotherSheet(node.cells.get(node.id)) || reads.get(node).some(function (read) { return changed.has(read); }); }, function (node) { return changed.add(node); });
     }
     function calculate(order, allSheets, isWanted, onChange) {
-        var e_27, _0, e_28, _1;
+        var e_29, _0, e_30, _1;
         var set = function (node, value) {
             var cell = node.cells.get(node.id);
             if (value === cell.value)
@@ -2289,7 +2330,7 @@ var NeutrinoFormulas = (function () {
             return true;
         };
         var known = new Map();
-        var offsets = [];
+        var withOffsets = new Set();
         try {
             for (var order_3 = __values(order), order_3_1 = order_3.next(); !order_3_1.done; order_3_1 = order_3.next()) {
                 var node = order_3_1.value;
@@ -2300,8 +2341,9 @@ var NeutrinoFormulas = (function () {
                     set(node, CIRCULAR_REFERENCE);
                     continue;
                 }
-                if (OFFSET.test(raw))
-                    offsets.push(node);
+                var isOffset = readsByOffset(raw);
+                if (isOffset)
+                    withOffsets.add(node.cells);
                 var values = known.get(node.cells);
                 if (!values)
                     known.set(node.cells, values = new Map());
@@ -2309,37 +2351,35 @@ var NeutrinoFormulas = (function () {
                 if (value === void 0) {
                     var result = computeCell(raw, node.cells, allSheets);
                     value = savedOr(result, cell);
-                    if (!result.unsupported && !VOLATILE.test(raw) && !OFFSET.test(raw))
+                    if (!result.unsupported && !isOffset && !VOLATILE.test(raw))
                         values.set(raw, value);
                 }
                 set(node, value);
             }
         }
-        catch (e_27_1) { e_27 = { error: e_27_1 }; }
+        catch (e_29_1) { e_29 = { error: e_29_1 }; }
         finally {
             try {
                 if (order_3_1 && !order_3_1.done && (_0 = order_3.return)) _0.call(order_3);
             }
-            finally { if (e_27) throw e_27.error; }
+            finally { if (e_29) throw e_29.error; }
         }
         try {
-            for (var offsets_1 = __values(offsets), offsets_1_1 = offsets_1.next(); !offsets_1_1.done; offsets_1_1 = offsets_1.next()) {
-                var node = offsets_1_1.value;
-                if (set(node, recomputed(node.cells.get(node.id), node.cells, allSheets))) {
-                    propagateDeps(node.id, node.cells, new Set([node.id]), allSheets);
-                }
+            for (var withOffsets_1 = __values(withOffsets), withOffsets_1_1 = withOffsets_1.next(); !withOffsets_1_1.done; withOffsets_1_1 = withOffsets_1.next()) {
+                var cells = withOffsets_1_1.value;
+                settleOffsets(cells, allSheets);
             }
         }
-        catch (e_28_1) { e_28 = { error: e_28_1 }; }
+        catch (e_30_1) { e_30 = { error: e_30_1 }; }
         finally {
             try {
-                if (offsets_1_1 && !offsets_1_1.done && (_1 = offsets_1.return)) _1.call(offsets_1);
+                if (withOffsets_1_1 && !withOffsets_1_1.done && (_1 = withOffsets_1.return)) _1.call(withOffsets_1);
             }
-            finally { if (e_28) throw e_28.error; }
+            finally { if (e_30) throw e_30.error; }
         }
     }
     function prepare(map) {
-        var e_29, _0;
+        var e_31, _0;
         try {
             for (var map_1 = __values(map), map_1_1 = map_1.next(); !map_1_1.done; map_1_1 = map_1.next()) {
                 var _1 = __read(map_1_1.value, 2), id = _1[0], cell = _1[1];
@@ -2351,18 +2391,18 @@ var NeutrinoFormulas = (function () {
                     map.set(id, __assign(__assign({}, cell), { value: value }));
             }
         }
-        catch (e_29_1) { e_29 = { error: e_29_1 }; }
+        catch (e_31_1) { e_31 = { error: e_31_1 }; }
         finally {
             try {
                 if (map_1_1 && !map_1_1.done && (_0 = map_1.return)) _0.call(map_1);
             }
-            finally { if (e_29) throw e_29.error; }
+            finally { if (e_31) throw e_31.error; }
         }
         return linkFormulas(map);
     }
     function evaluateSheets(sheets2) {
-        var formulas, sheets2_1, sheets2_1_1, data, e_30_1, i;
-        var e_30, _0;
+        var formulas, sheets2_1, sheets2_1_1, data, e_32_1, i;
+        var e_32, _0;
         return __generator(this, function (_1) {
             switch (_1.label) {
                 case 0:
@@ -2385,14 +2425,14 @@ var NeutrinoFormulas = (function () {
                     return [3, 2];
                 case 5: return [3, 8];
                 case 6:
-                    e_30_1 = _1.sent();
-                    e_30 = { error: e_30_1 };
+                    e_32_1 = _1.sent();
+                    e_32 = { error: e_32_1 };
                     return [3, 8];
                 case 7:
                     try {
                         if (sheets2_1_1 && !sheets2_1_1.done && (_0 = sheets2_1.return)) _0.call(sheets2_1);
                     }
-                    finally { if (e_30) throw e_30.error; }
+                    finally { if (e_32) throw e_32.error; }
                     return [7];
                 case 8:
                     if (sheets2.some(function (_0, i) {
@@ -2449,48 +2489,48 @@ var NeutrinoFormulas = (function () {
         return known;
     }
     function uncalculated(_0) {
-        var e_31, _1, e_32, _2, e_33, _3;
+        var e_33, _1, e_34, _2, e_35, _3;
         var data = _0.data;
         var _a, _b;
         var found = new Set();
         try {
-            for (var data_2 = __values(data), data_2_1 = data_2.next(); !data_2_1.done; data_2_1 = data_2.next()) {
-                var _4 = __read(data_2_1.value, 2), id = _4[0], raw = _4[1].raw;
+            for (var data_3 = __values(data), data_3_1 = data_3.next(); !data_3_1.done; data_3_1 = data_3.next()) {
+                var _4 = __read(data_3_1.value, 2), id = _4[0], raw = _4[1].raw;
                 if (raw && isUnsupported(raw))
                     found.add(id);
             }
         }
-        catch (e_31_1) { e_31 = { error: e_31_1 }; }
+        catch (e_33_1) { e_33 = { error: e_33_1 }; }
         finally {
             try {
-                if (data_2_1 && !data_2_1.done && (_1 = data_2.return)) _1.call(data_2);
+                if (data_3_1 && !data_3_1.done && (_1 = data_3.return)) _1.call(data_3);
             }
-            finally { if (e_31) throw e_31.error; }
+            finally { if (e_33) throw e_33.error; }
         }
         try {
             for (var found_1 = __values(found), found_1_1 = found_1.next(); !found_1_1.done; found_1_1 = found_1.next()) {
                 var id = found_1_1.value;
                 try {
-                    for (var _5 = (e_33 = void 0, __values((_b = (_a = data.get(id)) == null ? void 0 : _a.dependents) != null ? _b : [])), _6 = _5.next(); !_6.done; _6 = _5.next()) {
+                    for (var _5 = (e_35 = void 0, __values((_b = (_a = data.get(id)) == null ? void 0 : _a.dependents) != null ? _b : [])), _6 = _5.next(); !_6.done; _6 = _5.next()) {
                         var reader = _6.value;
                         found.add(reader);
                     }
                 }
-                catch (e_33_1) { e_33 = { error: e_33_1 }; }
+                catch (e_35_1) { e_35 = { error: e_35_1 }; }
                 finally {
                     try {
                         if (_6 && !_6.done && (_3 = _5.return)) _3.call(_5);
                     }
-                    finally { if (e_33) throw e_33.error; }
+                    finally { if (e_35) throw e_35.error; }
                 }
             }
         }
-        catch (e_32_1) { e_32 = { error: e_32_1 }; }
+        catch (e_34_1) { e_34 = { error: e_34_1 }; }
         finally {
             try {
                 if (found_1_1 && !found_1_1.done && (_2 = found_1.return)) _2.call(found_1);
             }
-            finally { if (e_32) throw e_32.error; }
+            finally { if (e_34) throw e_34.error; }
         }
         return Array.from(found);
     }
@@ -2499,7 +2539,7 @@ var NeutrinoFormulas = (function () {
         return JSON.stringify(result);
     }
     function open(request) {
-        var e_34, _0;
+        var e_36, _0;
         var opened = JSON.parse(request).sheets;
         sheets = opened.map(function (_0) {
             var name = _0.name, cells = _0.cells;
@@ -2516,32 +2556,32 @@ var NeutrinoFormulas = (function () {
                 var _ = _2.value;
             }
         }
-        catch (e_34_1) { e_34 = { error: e_34_1 }; }
+        catch (e_36_1) { e_36 = { error: e_36_1 }; }
         finally {
             try {
                 if (_2 && !_2.done && (_0 = _1.return)) _0.call(_1);
             }
-            finally { if (e_34) throw e_34.error; }
+            finally { if (e_36) throw e_36.error; }
         }
         return report(sheets.map(function (_0, i) {
-            var e_35, _1;
+            var e_37, _1;
             var data = _0.data;
             var _a, _b, _c;
             var values = {};
             try {
-                for (var data_3 = __values(data), data_3_1 = data_3.next(); !data_3_1.done; data_3_1 = data_3.next()) {
-                    var _2 = __read(data_3_1.value, 2), id = _2[0], cell = _2[1];
+                for (var data_4 = __values(data), data_4_1 = data_4.next(); !data_4_1.done; data_4_1 = data_4.next()) {
+                    var _2 = __read(data_4_1.value, 2), id = _2[0], cell = _2[1];
                     var value = (_a = cell.value) != null ? _a : "";
                     if (value !== ((_c = (_b = opened[i].cells[id]) == null ? void 0 : _b[1]) != null ? _c : ""))
                         values[id] = value;
                 }
             }
-            catch (e_35_1) { e_35 = { error: e_35_1 }; }
+            catch (e_37_1) { e_37 = { error: e_37_1 }; }
             finally {
                 try {
-                    if (data_3_1 && !data_3_1.done && (_1 = data_3.return)) _1.call(data_3);
+                    if (data_4_1 && !data_4_1.done && (_1 = data_4.return)) _1.call(data_4);
                 }
-                finally { if (e_35) throw e_35.error; }
+                finally { if (e_37) throw e_37.error; }
             }
             return values;
         }));
@@ -2550,13 +2590,13 @@ var NeutrinoFormulas = (function () {
         var edits = JSON.parse(request);
         var written = noting(function () {
             edits.forEach(function (cells, i) {
-                var e_36, _0;
+                var e_38, _0;
                 if (!sheets[i])
                     return;
                 var data = sheets[i].data, ids = Object.keys(cells);
                 try {
-                    for (var ids_1 = __values(ids), ids_1_1 = ids_1.next(); !ids_1_1.done; ids_1_1 = ids_1.next()) {
-                        var id = ids_1_1.value;
+                    for (var ids_2 = __values(ids), ids_2_1 = ids_2.next(); !ids_2_1.done; ids_2_1 = ids_2.next()) {
+                        var id = ids_2_1.value;
                         var change = cells[id];
                         var _1 = __read(typeof change === "string" ? [change, ""] : change, 2), raw = _1[0], saved = _1[1];
                         writeCell(id, raw, data, sheets);
@@ -2564,12 +2604,12 @@ var NeutrinoFormulas = (function () {
                             data.set(id, __assign(__assign({}, data.get(id)), { value: saved }));
                     }
                 }
-                catch (e_36_1) { e_36 = { error: e_36_1 }; }
+                catch (e_38_1) { e_38 = { error: e_38_1 }; }
                 finally {
                     try {
-                        if (ids_1_1 && !ids_1_1.done && (_0 = ids_1.return)) _0.call(ids_1);
+                        if (ids_2_1 && !ids_2_1.done && (_0 = ids_2.return)) _0.call(ids_2);
                     }
-                    finally { if (e_36) throw e_36.error; }
+                    finally { if (e_38) throw e_38.error; }
                 }
                 recalculate(ids, data, sheets);
             });

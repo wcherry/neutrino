@@ -4,7 +4,7 @@ import { useRef, useState, useCallback, useEffect } from 'react';
 import type { CellProps, CellStyle, ClipboardCell, ClipboardCFRule, ClipboardData, CFRule, CFRuleSpec } from '../types';
 import { getRangeCells, encodeFormula, decodeFormula } from '../utils';
 import { alphaToNum, numToAlpha } from '../utils';
-import { computeCell, propagateDeps, type SheetRef } from '../formula';
+import { computeCell, propagateDeps, settleOffsets, type SheetRef } from '../formula';
 import { moveCells } from '../moveCells';
 import { rebuildFormulaGraph } from '../recalculate';
 import type { HistorySideEffect } from './useHistory';
@@ -342,6 +342,7 @@ export function useClipboard({
                             }
                         }
                     }
+                    settleOffsets(next, allSheets);
                     console.log('[paste] setData done, cellsWritten:', cellsWritten, 'next.size:', next.size);
                     return next;
                 });
@@ -383,6 +384,7 @@ export function useClipboard({
                         propagateDeps(targetId, next, new Set([targetId]), allSheets);
                     }
                 }
+                settleOffsets(next, allSheets);
                 return next;
             });
             dirtyRef.current = true;
@@ -485,6 +487,7 @@ export function useClipboard({
                 }
             }
 
+            settleOffsets(next, allSheets);
             return next;
         });
         dirtyRef.current = true;
