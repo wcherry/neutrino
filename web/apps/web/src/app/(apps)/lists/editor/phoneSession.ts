@@ -130,6 +130,8 @@ class PhoneSocket {
 }
 
 export class PhoneSession {
+  /** `ydoc` changed since it was last read. Reading a long list is slow on a phone. */
+  private stale = true;
   private ydoc = new Y.Doc();
   private undo = this.watch();
   private doc: ListDocument = createList();
@@ -274,8 +276,10 @@ export class PhoneSession {
   /** Follows `ydoc`: the user's own changes are sent, stored on the device, and saved. */
   private watch(): Y.UndoManager {
     const { ydoc } = this;
+    this.stale = true;
     ydoc.on('update', (update: Uint8Array, origin: unknown) => {
       if (this.ydoc !== ydoc) return;
+      this.stale = true;
       if (origin === REMOTE || origin === SNAPSHOT) {
         this.keepSoon();
         return;
@@ -531,7 +535,8 @@ export class PhoneSession {
 
   /** After every event: what changed on the screen, once, and whether this is over. */
   private show() {
-    if (this.content === 'ready') {
+    if (this.content === 'ready' && this.stale) {
+      this.stale = false;
       this.doc = readList(this.ydoc, this.doc);
       if (this.doc !== this.sentList) {
         this.sentList = this.doc;
