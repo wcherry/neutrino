@@ -1137,16 +1137,8 @@ async fn main() -> std::io::Result<()> {
 
     use photos::albums::repository::AlbumsRepository;
     use photos::albums::service::AlbumsService;
-    use photos::faces::repository::FacesRepository;
-    use photos::faces::service::FacesService;
-    use photos::learning::repository::LearningRepository;
-    use photos::learning::service::LearningService;
-    use photos::persons::repository::PersonsRepository;
-    use photos::persons::service::PersonsService;
     use photos::photos::repository::PhotosRepository;
     use photos::photos::service::PhotosService;
-    use photos::suggestions::repository::SuggestionsRepository as PhotosSuggestionsRepository;
-    use photos::suggestions::service::SuggestionsService as PhotosSuggestionsService;
 
     let drive_client_for_photos = Arc::new(DriveClient::new(
         drive_storage_service.clone(),
@@ -1156,10 +1148,6 @@ async fn main() -> std::io::Result<()> {
 
     let photos_photos_repo = Arc::new(PhotosRepository::new(pool.clone()));
     let photos_albums_repo = Arc::new(AlbumsRepository::new(pool.clone()));
-    let photos_faces_repo = Arc::new(FacesRepository::new(pool.clone()));
-    let photos_persons_repo = Arc::new(PersonsRepository::new(pool.clone()));
-    let photos_suggestions_repo = Arc::new(PhotosSuggestionsRepository::new(pool.clone()));
-    let photos_learning_repo = Arc::new(LearningRepository::new(pool.clone()));
 
     let photos_service = Arc::new(PhotosService::new(
         photos_photos_repo.clone(),
@@ -1227,26 +1215,6 @@ async fn main() -> std::io::Result<()> {
         photos_albums_repo,
         photos_photos_repo.clone(),
     ));
-    let photos_faces_service = Arc::new(FacesService::new(
-        photos_faces_repo.clone(),
-        photos_photos_repo.clone(),
-    ));
-    let photos_persons_service = Arc::new(PersonsService::new(
-        photos_persons_repo.clone(),
-        photos_suggestions_repo.clone(),
-    ));
-    let photos_suggestions_service = Arc::new(PhotosSuggestionsService::new(
-        photos_suggestions_repo,
-        photos_faces_repo.clone(),
-        photos_persons_repo.clone(),
-        photos_learning_repo.clone(),
-    ));
-    let photos_learning_service = Arc::new(LearningService::new(
-        photos_learning_repo,
-        photos_persons_repo,
-        photos_suggestions_service.repo.clone(),
-    ));
-
     let photos_state = web::Data::new(photos::photos::api::PhotosApiState {
         photos_service: photos_service.clone(),
     });
@@ -1254,37 +1222,9 @@ async fn main() -> std::io::Result<()> {
         albums_service: photos_albums_service.clone(),
         photos_service: photos_service.clone(),
     });
-    let photos_faces_state = web::Data::new(photos::faces::api::FacesApiState {
-        faces_service: photos_faces_service,
-    });
-    let photos_persons_state = web::Data::new(photos::persons::api::PersonsApiState {
-        persons_service: photos_persons_service,
-        photos_service: photos_service.clone(),
-        albums_service: photos_albums_service,
-    });
-    let photos_suggestions_state = web::Data::new(photos::suggestions::api::SuggestionsApiState {
-        suggestions_service: photos_suggestions_service,
-    });
     let photos_ai_service = Arc::new(photos::ai::service::PhotosAIService::new(ai_client.clone()));
     let photos_ai_state = web::Data::new(photos::ai::api::PhotosAIState {
         ai_service: photos_ai_service,
-    });
-
-    // Background learning reprocessing
-    let photos_learning_bg = photos_learning_service.clone();
-    tokio::spawn(async move {
-        let interval_secs = std::env::var("REPROCESS_INTERVAL_SECS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(1800u64);
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
-        interval.tick().await;
-        loop {
-            interval.tick().await;
-            if let Err(e) = photos_learning_bg.process_all_pending() {
-                tracing::error!("Background learning reprocessing error: {:?}", e);
-            }
-        }
     });
 
     // ── Sheets service ────────────────────────────────────────────────────────
@@ -1561,11 +1501,8 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(shared::ai::api::AiApiDoc::openapi());
         doc.merge(links::api::LinksApiDoc::openapi());
         doc.merge(photos::albums::api::AlbumsApiDoc::openapi());
-        doc.merge(photos::faces::api::FacesApiDoc::openapi());
         doc.merge(photos::people::api::PeopleApiDoc::openapi());
-        doc.merge(photos::persons::api::PersonsApiDoc::openapi());
         doc.merge(photos::photos::api::PhotosApiDoc::openapi());
-        doc.merge(photos::suggestions::api::SuggestionsApiDoc::openapi());
         doc.merge(photos::ai::api::PhotosAIApiDoc::openapi());
         doc.merge(sheets::named_ranges::api::NamedRangesApiDoc::openapi());
         doc.merge(sheets::ai::api::SheetsAIApiDoc::openapi());
@@ -1685,10 +1622,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             // Photos
             .app_data(photos_state.clone())
             .app_data(photos_albums_state.clone())
-            .app_data(photos_faces_state.clone())
             .app_data(photos_people_state.clone())
-            .app_data(photos_persons_state.clone())
-            .app_data(photos_suggestions_state.clone())
             .app_data(photos_ai_state.clone())
             // Drawing
             // Sheets
@@ -1808,10 +1742,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     // Photos
                     .configure(photos::photos::api::configure_photos)
                     .configure(photos::albums::api::configure_albums)
-                    .configure(photos::faces::api::configure_faces)
                     .configure(photos::people::api::configure_people)
-                    .configure(photos::persons::api::configure_persons)
-                    .configure(photos::suggestions::api::configure_suggestions)
                     .configure(photos::ai::api::configure)
                     // Drawing
                     // Sheets

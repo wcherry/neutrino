@@ -65,16 +65,17 @@ These models are known to do less well on children and on some groups of people 
 
 ## What the server had
 
-Older accounts may have names and groups in `persons`, `faces` and the albums made from them. The first time a device
-finds no document it brings those over (`fromServer`) and saves them sealed. A photo that is locked at that moment is
-not in the library, so its faces are left behind; they are found again once it is unlocked.
-
-The old tables, routes and scan go in the pull requests after this one. **The one that deletes the tables has to wait**
-until everybody who named people has opened Photos on the web once:
+Older accounts had names and groups in `persons`, `faces` and the albums made from them. While both existed, the first
+device to find no document copied those over and saved them sealed. Migration `00173` deletes the server's copy, along
+with its routes. **It must not be deployed** until everybody who named people has opened Photos on the web once. This
+counts those who have not:
 
     SELECT COUNT(DISTINCT p.user_id) FROM persons p
     LEFT JOIN photo_people d ON d.user_id = p.user_id
     WHERE p.name IS NOT NULL AND d.user_id IS NULL;
+
+SQLite leaves deleted rows in the file's free pages until they are reused or `VACUUM` is run, and backups taken before
+it still hold them.
 
 ## Not done
 

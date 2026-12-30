@@ -1,5 +1,5 @@
 /** The document as the screens show it: only the photos in the library, and who is in them. */
-import type { FaceResponse, PersonResponse, PhotoResponse } from '@neutrino/api-photos';
+import type { PhotoResponse } from '@neutrino/api-photos';
 import { resolvePerson, type FaceBox, type PeopleDocument } from './document';
 
 export interface FaceView { id: string; photo: PhotoResponse; ratio: number; box: FaceBox; score: number; person?: string }
@@ -77,33 +77,4 @@ export function photosWith(everybody: PersonView[], include: string[], exclude: 
   const wanted = include.map(of);
   const unwanted = exclude.map(of);
   return all.filter((p) => wanted.every((s) => s.has(p)) && !unwanted.some((s) => s.has(p)));
-}
-
-/** What the server had, from before faces were found on the device. */
-export function fromServer(
-  persons: PersonResponse[],
-  faces: FaceResponse[],
-  albumsFor: Set<string>,
-  library: PhotoResponse[],
-  now: number,
-): PeopleDocument {
-  const fileOf = new Map(library.map((p) => [p.id, p]));
-  const doc: PeopleDocument = { v: 1, photos: {}, people: {} };
-  for (const p of persons) {
-    doc.people[p.id] = { at: now, name: p.name ?? undefined, album: albumsFor.has(p.id) || undefined };
-  }
-  for (const { id, photoId, personId, boundingBox: b } of faces) {
-    const photo = fileOf.get(photoId);
-    if (!photo || !(b.imageWidth > 0 && b.imageHeight > 0)) continue;
-    const record = (doc.photos[photo.fileId] ??= {
-      at: now, finder: 0, bytes: photo.sizeBytes, ratio: b.imageWidth / b.imageHeight, faces: [],
-    });
-    record.faces.push({
-      id,
-      box: { x: b.x / b.imageWidth, y: b.y / b.imageHeight, w: b.width / b.imageWidth, h: b.height / b.imageHeight },
-      score: b.confidence,
-      person: personId && doc.people[personId] ? personId : undefined,
-    });
-  }
-  return doc;
 }
