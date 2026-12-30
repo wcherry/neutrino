@@ -1,7 +1,8 @@
 //! What two-way sync keeps the same on both sides, and how two versions of it are compared.
 
 use crate::calendar::events::model::{EventRecord, UpdateEventRecord};
-use chrono::{Duration, NaiveDateTime, NaiveTime};
+use crate::calendar::events::series::MATCH_WINDOW;
+use chrono::{Duration, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 /// When an event is. One thing, not five: taking a start from one side and an end from the other
@@ -58,6 +59,19 @@ impl When {
             timezone: None,
             rrule,
         }
+    }
+
+    /// Whether this series has an occurrence at `at`, give or take what `MATCH_WINDOW` is for.
+    /// `None` when its rule can't be read.
+    pub fn has_occurrence(&self, at: NaiveDateTime) -> Option<bool> {
+        let Some(rule) = &self.rrule else { return Some(at == self.start) };
+        let zone: chrono_tz::Tz = self.timezone.as_deref().and_then(|z| z.parse().ok()).unwrap_or(chrono_tz::UTC);
+        let local = zone.from_utc_datetime(&self.start).format("%Y%m%dT%H%M%S");
+        let text = format!("DTSTART;TZID={}:{local}\nRRULE:{rule}", zone.name());
+        let set = text.parse::<rrule::RRuleSet>().ok()?;
+        let near = |t: NaiveDateTime| rrule::Tz::UTC.from_utc_datetime(&t);
+        let found = set.after(near(at - MATCH_WINDOW)).before(near(at + MATCH_WINDOW)).all(1);
+        Some(!found.dates.is_empty())
     }
 
     /// The day after an all-day event's last, which is how every provider writes its end.
@@ -183,6 +197,24 @@ mod tests {
         assert_eq!((written[0].timezone.clone(), written[0].rrule.clone()), (None, None));
         // One that gives its own first day as its end lasts that day.
         assert_eq!(When::new(start, start, true, None, None).end, at("2026-10-06 23:59:59"));
+    }
+
+    #[test]
+    fn a_series_knows_its_own_occurrences() {
+        let series = |rule: &str, zone: Option<&str>| {
+            When::new(at("2026-10-06 19:00:00"), at("2026-10-06 20:00:00"), false, zone.map(String::from), Some(rule.into()))
+        };
+        let weekly = series("FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261231T235959Z", Some("America/Los_Angeles"));
+        assert_eq!(weekly.has_occurrence(at("2026-10-06 19:00:00")), Some(true));
+        assert_eq!(weekly.has_occurrence(at("2026-10-08 19:00:00")), Some(true));
+        assert_eq!(weekly.has_occurrence(at("2026-10-07 19:00:00")), Some(false));
+        assert_eq!(weekly.has_occurrence(at("2026-10-01 19:00:00")), Some(false), "before it starts");
+        // The clocks go back on 1 November: noon there is an hour later in UTC.
+        assert_eq!(weekly.has_occurrence(at("2026-11-03 20:00:00")), Some(true));
+        assert_eq!(weekly.has_occurrence(at("2027-01-05 20:00:00")), Some(false), "after it ends");
+        assert_eq!(series("FREQ=DAILY;COUNT=3", None).has_occurrence(at("2026-10-08 19:00:00")), Some(true));
+        assert_eq!(series("FREQ=DAILY;COUNT=3", None).has_occurrence(at("2026-10-09 19:00:00")), Some(false));
+        assert_eq!(series("FREQ=SOMETIMES", None).has_occurrence(at("2026-10-06 19:00:00")), None);
     }
 
     #[test]

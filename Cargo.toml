@@ -46,6 +46,7 @@ ring = "0.17"
 chrono = { version = "0.4", features = ["serde"] }
 # Stepping recurring reminders in the user's own zone, so 09:00 stays 09:00 across DST.
 chrono-tz = "0.10"
+rrule = "0.14"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }

@@ -147,7 +147,14 @@ fn incoming(
     let original = series.map(|(_, at)| at).filter(|_| parent.is_some());
     let is = match (event, &parent, original) {
         (Some(e), _, _) => e.fields.clone(),
-        (None, Some(p), Some(at)) => Fields { cancelled: true, ..Fields::of(p).occurrence(at) },
+        (None, Some(p), Some(at)) => {
+            let whole = Fields::of(p);
+            if whole.when.has_occurrence(at) == Some(false) {
+                // Left over from before the series was moved or cut short: there is nothing then.
+                return Ok(false);
+            }
+            Fields { cancelled: true, ..whole.occurrence(at) }
+        }
         _ => return Ok(false),
     };
     let calendar_id = match &parent {
@@ -553,6 +560,9 @@ async fn send_occurrences<R: Remote>(
             .load(conn)?)
     })?;
     let whole = Fields::of(parent);
+    if reshaped {
+        clear_old_slots(remote, &whole, series_id, &rows).await?;
+    }
 
     for (row, link) in rows {
         let Some(original) = row.original_start_time else { continue };
@@ -583,25 +593,11 @@ async fn send_occurrences<R: Remote>(
         }
         let old_id = link.as_ref().and_then(|l| l.external_id.clone());
         let mut found = None;
-        if let (Some(id), Some(l)) = (&old_id, &link) {
+        if let (Some(id), Some(l), true) = (&old_id, &link, in_place) {
             found = remote.get(id).await?;
-            if in_place {
-                if found.as_ref().is_some_and(|f| !same(f, l)) {
-                    out.behind = true;
-                    continue;
-                }
-            } else {
-                // The series moved out from under it. Where it was, it would be left as an extra.
-                let stray = found.take().filter(|f| {
-                    l.series_external_id.as_deref() == Some(series_id)
-                        && !f.event.fields.cancelled
-                        && f.event.series.as_ref().is_some_and(|(_, at)| *at != original)
-                });
-                if let Some(stray) = stray {
-                    if let Err(WriteError::Failed(e)) = remote.delete(&stray).await {
-                        return Err(e);
-                    }
-                }
+            if found.as_ref().is_some_and(|f| !same(f, l)) {
+                out.behind = true;
+                continue;
             }
         }
         if found.is_none() {
@@ -655,6 +651,46 @@ async fn send_occurrences<R: Remote>(
                 link.external_id = Some(found.event.id.clone());
                 put_back(repo, R::NAME, &row, link, &found, e, out)?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// After a series was moved: its changed occurrences are still where they were. What was at each
+/// old time becomes the series' own occurrence, if it has one then, and otherwise goes. An old
+/// time that another changed occurrence has moved to is left for that one to be written to.
+async fn clear_old_slots<R: Remote>(
+    remote: &R,
+    whole: &Fields,
+    series_id: &str,
+    rows: &[(EventRecord, Option<Link>)],
+) -> Result<(), ApiError> {
+    let taken: HashSet<NaiveDateTime> = rows
+        .iter()
+        .filter(|(r, _)| r.deleted_at.is_none())
+        .filter_map(|(r, _)| r.original_start_time)
+        .collect();
+    for (_, link) in rows {
+        let Some(link) = link.as_ref().filter(|l| l.series_external_id.as_deref() == Some(series_id)) else {
+            continue;
+        };
+        let Some(id) = &link.external_id else { continue };
+        let Some(old) = remote.get(id).await? else { continue };
+        let Some(at) = old.event.series.as_ref().map(|(_, at)| *at).filter(|at| !taken.contains(at)) else {
+            continue;
+        };
+        let was = &old.event.fields;
+        let done = if whole.when.has_occurrence(at) == Some(true) {
+            let own = whole.occurrence(at);
+            if *was == own { continue }
+            remote.update(&old, was, &own).await.map(|_| ())
+        } else if was.cancelled {
+            Ok(())
+        } else {
+            remote.delete(&old).await
+        };
+        if let Err(WriteError::Failed(e)) = done {
+            return Err(e);
         }
     }
     Ok(())

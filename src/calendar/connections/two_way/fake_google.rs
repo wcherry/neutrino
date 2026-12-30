@@ -1,6 +1,6 @@
 //! A Google Calendar that behaves as Google documents: sync tokens that rule out other filters,
 //! etags, deleted events that are little more than an id, instances of a series, and ids that can
-//! be used once. Series repeat weekly, which is all the tests need.
+//! be used once. Series repeat daily or weekly, which is all the tests need.
 
 use super::google::rule_out;
 use actix_web::{web, App, HttpRequest, HttpResponse, HttpServer};
@@ -44,10 +44,11 @@ fn start_of(e: &Value) -> NaiveDateTime {
     }
 }
 
-/// The starts of a weekly rule.
-pub fn weekly(start: NaiveDateTime, rule: Option<&str>) -> Vec<NaiveDateTime> {
+/// The starts of a daily or weekly rule.
+pub fn starts(start: NaiveDateTime, rule: Option<&str>) -> Vec<NaiveDateTime> {
     let Some(rule) = rule else { return vec![start] };
-    assert!(rule.contains("FREQ=WEEKLY"), "{rule}");
+    let days = if rule.contains("FREQ=DAILY") { 1 } else { 7 };
+    assert!(days == 1 || rule.contains("FREQ=WEEKLY"), "{rule}");
     let part = |k: &str| rule.split(';').find_map(|p| p.strip_prefix(k)).map(str::to_string);
     let count: usize = part("COUNT=").map_or(6, |c| c.parse().unwrap());
     let until = part("UNTIL=").map(|u| {
@@ -55,7 +56,7 @@ pub fn weekly(start: NaiveDateTime, rule: Option<&str>) -> Vec<NaiveDateTime> {
         NaiveDateTime::parse_from_str(&u, "%Y%m%dT%H%M%SZ").unwrap()
     });
     (0..count as i64)
-        .map(|n| start + Duration::weeks(n))
+        .map(|n| start + Duration::days(days * n))
         .filter(|t| until.is_none_or(|u| *t <= u))
         .collect()
 }
@@ -112,7 +113,7 @@ impl State {
             None => Duration::days(1),
         };
         let mut out = vec![];
-        for t in weekly(start_of(s), rule_of(s).as_deref()) {
+        for t in starts(start_of(s), rule_of(s).as_deref()) {
             let id = format!("{series}_{}", t.format("%Y%m%dT%H%M%SZ"));
             if let Some(own) = self.events.get(&id) {
                 out.push(own.clone());

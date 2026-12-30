@@ -49,8 +49,9 @@ Reminders set on those single occurrences go with them.
 
 - One occurrence changed or deleted here becomes that instance's change there.
 - "This and following" ends the old series and creates a new one.
-- Moving a whole series moves its changed occurrences: they are deleted from where they were and
-  changed where they are now.
+- Moving a whole series moves its changed occurrences. At the provider each is still where it was:
+  that time goes back to being an ordinary occurrence if the series still has one then, and is
+  deleted if not. The server expands rules (the `rrule` crate) for this alone.
 
 ## Moving between calendars
 

@@ -1,6 +1,6 @@
 //! Two-way sync against a stand-in Google (`fake_google`), through the services that the API uses.
 
-use super::fake_google::{self, at, stamp, weekly, Fake};
+use super::fake_google::{self, at, stamp, starts, Fake};
 use crate::calendar::calendars::service::CalendarsService;
 use crate::calendar::connections::dto::TriggerSyncRequest;
 use crate::calendar::connections::model::NewConnectionRecord;
@@ -150,7 +150,7 @@ impl Setup {
         let all = self.all();
         let mut out = vec![];
         for e in all.iter().filter(|e| e.recurring_event_id.is_none()) {
-            for t in weekly(at(&e.start_time), e.recurrence_rule.as_deref().filter(|r| !r.is_empty())) {
+            for t in starts(at(&e.start_time), e.recurrence_rule.as_deref().filter(|r| !r.is_empty())) {
                 let own = all.iter().find(|x| {
                     x.recurring_event_id.as_ref() == Some(&e.id) && x.original_start_time.as_deref() == Some(&stamp(t))
                 });
@@ -489,6 +489,28 @@ async fn moving_a_whole_series_moves_its_changed_occurrences() {
             format!("Exam @ {}", stamp(next(1) + later)),
         ]
     );
+}
+
+#[actix_web::test]
+async fn a_daily_series_moved_by_a_day_keeps_every_day_it_still_has() {
+    let s = both_ways().await;
+    let day = |n: i64| next(0) + Duration::days(n);
+    let made = s.add("Run", day(0), Some("FREQ=DAILY;COUNT=7"));
+    let occurrence = |n: i64| stamp(day(n));
+    s.events.edit_occurrence(&s.user, &made.id, &occurrence(2), update(json!({ "title": "Race" }))).unwrap();
+    s.events.edit_occurrence(&s.user, &made.id, &occurrence(3), update(json!({ "title": "Rest" }))).unwrap();
+    s.events.cancel_occurrence(&s.user, &made.id, &occurrence(5)).unwrap();
+    s.sync().await;
+    s.settled().await;
+    // Where each changed day was, there is now another changed day, or one like the rest.
+    s.change(&made.id, json!({ "startTime": stamp(day(1)), "endTime": stamp(day(1) + Duration::hours(1)) })).unwrap();
+    s.sync().await;
+    s.sync().await;
+    let mut expected: Vec<String> = [(1, "Run"), (2, "Run"), (3, "Race"), (4, "Rest"), (5, "Run"), (7, "Run")]
+        .map(|(n, title)| format!("{title} @ {}", occurrence(n)))
+        .into();
+    expected.sort();
+    assert_eq!(s.settled().await, expected);
 }
 
 #[actix_web::test]
