@@ -109,7 +109,25 @@ If live editing is not available, the diagram still opens and saves.
 - `e2e/tests/diagrams/diagram-live-editing.spec.ts`, `e2e/tests/docs/doc-live-editing.spec.ts`: two
   browser windows and the real server.
 
-## Not yet
+## What it replaced
 
-The server's old sockets and rooms for both, `doc_yjs_state` and `diagram_yjs_state` are unused by
-the web app, and go in the last part of issue #382.
+The server used to hold an open document or diagram in the clear and keep a copy between sessions, in
+`doc_yjs_state` and `diagram_yjs_state`. Migration `00169` drops both tables. A migration alone would
+leave the text in unused pages of the database file, so `src/shared/readable_copies.rs` overwrites
+the rows before it and rebuilds the file after it. The rebuild needs free disk space the size of the
+database, once.
+
+- A copy written after its file's last save may hold an edit the file doesn't have. The server can't
+  tell, because the file is encrypted. The log names those files at the upgrade. To see them before
+  upgrading, and open and save each in the web app:
+
+  ```sql
+  SELECT s.file_id, f.name FROM doc_yjs_state s JOIN files f ON f.id = s.file_id
+   WHERE s.content_version = f.content_version AND s.updated_at > f.updated_at
+  UNION ALL
+  SELECT s.file_id, f.name FROM diagram_yjs_state s JOIN files f ON f.id = s.file_id
+   WHERE s.content_version = f.content_version AND s.updated_at > f.updated_at;
+  ```
+
+- Database backups made before the upgrade still hold the copies. Delete them when they are no longer
+  needed.

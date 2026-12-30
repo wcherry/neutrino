@@ -55,8 +55,6 @@ export default function PrivacyPage() {
         pass through our servers in a form we can read, so that each sees the others&apos; work. We
         do not store them, and the saved file itself stays end-to-end encrypted. We are changing
         this so that it is end-to-end encrypted too.
-        Documents and diagrams no longer do, but we may still hold a readable copy of one from the
-        last time it was edited before this changed. We are deleting those copies.
       </p>
       <p>Even with end-to-end encryption, our servers can see:</p>
       <ul>
