@@ -131,6 +131,23 @@ export function weekStartDate(cursor: Date, startDay: number): Date {
   return d;
 }
 
+/**
+ * The day to show after stepping one period on or back from `from`. A month step keeps to the
+ * month it steps to: a month on from 30 January is the end of February, not 2 March.
+ */
+export function stepPeriod(from: Date, by: 'month' | 'week', dir: 1 | -1, startDay: number): Date {
+  if (by === 'week') {
+    const d = weekStartDate(from, startDay);
+    d.setDate(d.getDate() + dir * 7);
+    return d;
+  }
+  const d = new Date(from);
+  const day = d.getDate();
+  d.setMonth(d.getMonth() + dir, 1);
+  d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  return d;
+}
+
 export function fmtRangeLabel(view: View, cursor: Date, startDay: number): string {
   if (view === 'month' || view === 'agenda') {
     return `${MONTHS[cursor.getMonth()]} ${cursor.getFullYear()}`;

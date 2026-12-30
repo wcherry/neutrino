@@ -243,9 +243,13 @@ test.describe('Holiday calendars', () => {
 
     // Hidden, not deleted: the calendar stays, its holidays go.
     await page.getByRole('button', { name: 'Month' }).click();
-    await page.getByLabel(`Show ${us.name}`).uncheck();
+    // Not `uncheck()`, which wants the box changed within the click itself; React does it just after.
+    await page.getByLabel(`Show ${us.name}`).click();
     await expect(bar).toHaveCount(0);
-    expect((await listCalendars(request, token)).find((c) => c.id === us.id)?.visible).toBe(false);
+    // The page doesn't wait for the server, so neither can this.
+    await expect
+      .poll(async () => (await listCalendars(request, token)).find((c) => c.id === us.id)?.visible)
+      .toBe(false);
   });
 
   test('Labor Day is the first Monday of September', async ({ page, request }) => {
