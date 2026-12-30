@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'next/navigation';
-import { Button, Heading, Spinner } from '@neutrino/ui';
+import { Button, Heading, Spinner, StoredImage } from '@neutrino/ui';
 import { Sliders, Image as ImageIcon, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
 import { photosApi, storageApi, type PhotoEditParams } from '@/lib/api';
 import styles from './page.module.css';
@@ -151,7 +151,7 @@ export default function PhotoEditPage() {
           {photoQuery.isLoading ? (
             <Spinner size="lg" />
           ) : thumbSrc ? (
-            <img
+            <StoredImage
               src={thumbSrc}
               alt={photo?.fileName ?? 'Photo'}
               className={styles.previewImg}

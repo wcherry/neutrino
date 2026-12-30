@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ColorPicker } from './ColorPicker';
 import { ColorPickerPopover } from './ColorPickerPopover';
 import styles from './FillPicker.module.css';
+import { StoredImage } from '../display/StoredImage';
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
@@ -732,7 +733,7 @@ export function FillPicker({
                         }}
                       >
                         {f.thumbnailUrl ? (
-                          <img src={f.thumbnailUrl} alt={f.name} className={styles.driveThumbImg} />
+                          <StoredImage src={f.thumbnailUrl} alt={f.name} className={styles.driveThumbImg} />
                         ) : (
                           <span className={styles.driveThumbFallback}>🖼</span>
                         )}

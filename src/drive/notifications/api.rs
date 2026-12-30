@@ -98,21 +98,15 @@ pub async fn mark_all_read(
 }
 
 /// WebSocket endpoint for real-time notification push.
-/// Authenticates via `?token=<jwt>` query parameter (standard for WebSocket).
+/// Signs in as `shared::auth::socket` describes.
 #[get("/notifications/ws")]
 pub async fn notifications_ws(
     req: HttpRequest,
     stream: web::Payload,
     state: web::Data<NotificationsApiState>,
 ) -> Result<HttpResponse, actix_web::Error> {
-    let token = req.uri().query().and_then(|q| {
-        q.split('&')
-            .find(|kv| kv.starts_with("token="))
-            .map(|kv| kv["token=".len()..].to_string())
-    });
-
-    let claims = match token {
-        Some(ref t) => match state.token_service.validate_access_token(t) {
+    let claims = match crate::shared::auth::socket::token(&req) {
+        Some(t) => match state.token_service.validate_access_token(t) {
             Ok(c) => c,
             Err(_) => {
                 return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
@@ -129,7 +123,7 @@ pub async fn notifications_ws(
 
     let user_id = claims.sub;
     let (mut rx, slot_id) = state.hub.subscribe(&user_id);
-    let (response, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
+    let (response, mut session, msg_stream) = crate::shared::auth::socket::accept(&req, stream)?;
 
     let hub = state.hub.clone();
     let uid = user_id.clone();

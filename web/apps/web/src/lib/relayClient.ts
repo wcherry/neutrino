@@ -13,6 +13,7 @@
  */
 
 import { encryptFile, decryptFile } from '@neutrino/e2e-crypto';
+import { openSocket } from '@neutrino/api-core';
 
 /** What the first byte of a decrypted frame says it is, so an update can never be read as presence. */
 const KIND_UPDATE = 1;
@@ -179,7 +180,7 @@ export class RelayClient {
       this.reconnectLater();
       return;
     }
-    const socket = (this.opts.createSocket ?? ((u) => new WebSocket(u)))(url);
+    const socket = (this.opts.createSocket ?? ((u) => openSocket(u)))(url);
     this.socket = socket;
     socket.onopen = () => this.hello();
     socket.onmessage = (ev) => {
@@ -347,8 +348,7 @@ export class RelayClient {
   }
 }
 
-/** The relay's address for a file, authenticated as the signed-in user. */
-export function relayUrl(fileId: string, token: string): string {
-  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${window.location.host}/api/v1/relay/${encodeURIComponent(fileId)}?token=${encodeURIComponent(token)}`;
+/** Where a file's relay is. */
+export function relayUrl(fileId: string): string {
+  return `/api/v1/relay/${encodeURIComponent(fileId)}`;
 }

@@ -13,8 +13,7 @@ const getFileMetadata = vi.fn();
 vi.mock('@/lib/api', () => ({
   storageApi: {
     getFileMetadata: (...a: unknown[]) => getFileMetadata(...a),
-    downloadFile: vi.fn(),
-    getFileDownloadUrl: (id: string) => `https://drive.test/files/${id}?token=t`,
+    downloadFile: async (id: string) => new Blob([id]),
     uploadFile: vi.fn(),
     listFiles: vi.fn(),
   },
@@ -49,7 +48,7 @@ describe('slide background images', () => {
     );
 
     await waitFor(() =>
-      expect(result.current.backgroundImage).toBe('url(https://drive.test/files/bg-1?token=t)'),
+      expect(result.current.backgroundImage).toMatch(/^url\(blob:/),
     );
     expect(result.current.backgroundSize).toBe('cover');
   });

@@ -1,6 +1,7 @@
 import { ToastProvider } from '@neutrino/ui';
 import { AuthProvider } from '@neutrino/auth';
 import { QueryProvider } from '@/providers/QueryProvider';
+import { StoredImagesProvider } from '@/providers/StoredImagesProvider';
 import { ThemeProvider } from '@/providers/ThemeProvider';
 import { FeatureFlagsProvider } from '@/providers/FeatureFlagsProvider';
 import { CustomFontsProvider } from '@/providers/CustomFontsProvider';
@@ -19,7 +20,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
               <QueryProvider>
                 <AuthProvider>
                   <ToastProvider position="bottom-right">
-                    {children}
+                    <StoredImagesProvider>{children}</StoredImagesProvider>
                   </ToastProvider>
                 </AuthProvider>
               </QueryProvider>

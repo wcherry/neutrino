@@ -73,8 +73,7 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
 /// Open the real-time collaboration socket for a document.
 ///
 /// Speaks the y-websocket protocol, so edits and cursors are exchanged as CRDT updates and
-/// converge without a server-side merge. Authenticates from `?token=<jwt>`, since a browser
-/// cannot set headers on a WebSocket handshake.
+/// converge without a server-side merge. Signs in as `shared::auth::socket` describes.
 ///
 /// Drive's own rules decide who gets in: owners and editors write, anyone else who can open the
 /// file follows, and access is read again while the socket is open.
@@ -83,7 +82,7 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
     path = "/api/v1/docs/{id}/ws",
     params(
         ("id" = String, Path, description = "Document ID"),
-        ("token" = String, Query, description = "JWT access token for authentication"),
+        ("token" = Option<String>, Query, deprecated, description = "Access token, for older apps. Send it in the `Authorization` header instead, or from a browser as the subprotocol `bearer.<token>` next to `neutrino`"),
     ),
     responses(
         (status = 101, description = "WebSocket upgrade — y-websocket protocol for real-time collaboration"),
@@ -118,7 +117,7 @@ pub async fn collab_ws(
         Err(refusal) => return Ok(refusal),
     };
 
-    let (response, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
+    let (response, mut session, msg_stream) = crate::shared::auth::socket::accept(&req, stream)?;
 
     let file_id_clone = file_id.clone();
 
@@ -291,7 +290,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     paths(collab_ws),
     tags((
         name = "docs-collab",
-        description = "The real-time editing channel for documents. It is a WebSocket speaking the y-websocket protocol rather than a REST surface: clients exchange CRDT updates and awareness state directly, so concurrent edits converge without the server merging anything. The handshake authenticates from a `token` query parameter because browsers cannot set headers on a WebSocket."
+        description = "The real-time editing channel for documents. It is a WebSocket speaking the y-websocket protocol rather than a REST surface: clients exchange CRDT updates and awareness state directly, so concurrent edits converge without the server merging anything. The handshake authenticates with the usual `Authorization` header, or from a browser with a subprotocol."
     ))
 )]
 pub struct CollabApiDoc;

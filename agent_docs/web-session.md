@@ -21,3 +21,17 @@ it and keep the account's session. Now such a script gets an access token that s
   token in `localStorage`.
 
 Code: `src/auth/session_cookie.rs`, `web/packages/api-core/src/client.ts`.
+
+## Never in an address
+
+Addresses end up in logs, histories and copied links, so the access token is never put in one:
+
+- **WebSockets:** phone and desktop apps send `Authorization: Bearer <token>`. A browser can't, so it
+  offers the subprotocols `neutrino` and `bearer.<token>`, and the server picks `neutrino`. Use
+  `openSocket` on the web and `shared::auth::socket` on the server.
+- **Pictures:** an `<img>` can't sign in either. `StoredImage` fetches the picture with the header and
+  shows it from memory. Folder links pass it a loader that uses the link's own session.
+- **The request log** leaves out queries, which also hold password reset and invitation codes.
+
+The server still accepts `?token=` for apps that haven't been updated. The browser tests fail if the
+web app ever does it (`e2e/fixtures/base.ts`).

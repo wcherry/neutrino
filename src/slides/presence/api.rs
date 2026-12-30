@@ -32,7 +32,7 @@ fn parse_message(data: &[u8]) -> ParsedMessage {
 /// Open the presence socket for a presentation.
 ///
 /// Awareness only — collaborator cursors and selections, not slide content. Authenticates from
-/// `?token=<jwt>` because the handshake carries no headers.
+/// an `Authorization` header or, from a browser, a subprotocol.
 ///
 /// Drive's own rules decide who gets in: owners and editors write, anyone else who can open the
 /// file follows, and access is read again while the socket is open.
@@ -41,7 +41,7 @@ fn parse_message(data: &[u8]) -> ParsedMessage {
     path = "/api/v1/slides/{id}/ws",
     params(
         ("id" = String, Path, description = "Slide presentation ID"),
-        ("token" = String, Query, description = "JWT access token"),
+        ("token" = Option<String>, Query, deprecated, description = "Access token, for older apps. Send it in the `Authorization` header instead, or from a browser as the subprotocol `bearer.<token>` next to `neutrino`"),
     ),
     responses(
         (status = 101, description = "WebSocket upgrade — awareness-only presence protocol"),
@@ -69,7 +69,7 @@ pub async fn slide_presence_ws(
     let room = presence_state.get_or_create_room(&slide_id);
     room.session_count.fetch_add(1, Ordering::SeqCst);
 
-    let (response, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
+    let (response, mut session, msg_stream) = crate::shared::auth::socket::accept(&req, stream)?;
 
     let room_clone = room.clone();
 
@@ -167,7 +167,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     paths(slide_presence_ws),
     tags((
         name = "slides-presence",
-        description = "The awareness channel for a presentation — collaborator cursors, selections and which slide each person is on, relayed over a WebSocket. Slide content is not carried here; the handshake authenticates from a `token` query parameter."
+        description = "The awareness channel for a presentation — collaborator cursors, selections and which slide each person is on, relayed over a WebSocket. Slide content is not carried here; the handshake authenticates with the usual `Authorization` header, or from a browser with a subprotocol."
     ))
 )]
 pub struct SlidesPresenceApiDoc;

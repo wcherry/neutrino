@@ -26,6 +26,8 @@ export type {
   ContentVersionCheck,
 } from './client';
 
+export { openSocket, createImageLoader, loadStoredImage, readStoredImage } from './signedIn';
+
 export {
   AI_SETTINGS_STORAGE_KEY,
   DEFAULT_AI_SETTINGS,

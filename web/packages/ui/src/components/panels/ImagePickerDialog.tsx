@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HardDrive, Upload, Link2, X, Search, ImageOff } from 'lucide-react';
 import { useDismiss } from '@neutrino/commands';
 import styles from './ImagePickerDialog.module.css';
+import { StoredImage } from '../display/StoredImage';
 
 // ── Public types ────────────────────────────────────────────────────────────
 
@@ -383,8 +384,7 @@ export function ImagePickerDialog({
                           onClick={() => selectDriveItem(item)}
                           onDoubleClick={() => { if (canInsert) handleInsert(); }}
                         >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
+                          <StoredImage
                             className={styles.driveThumb}
                             src={item.thumbnailUrl ?? item.url}
                             alt=""

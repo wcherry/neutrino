@@ -310,8 +310,7 @@ export function useListDocument(listId: string | null) {
     const refusalsShown = new Set<string>();
     const client = new RelayClient({
       url: () => {
-        const token = accessToken();
-        return token ? relayUrl(listId, token) : null;
+        return accessToken() ? relayUrl(listId) : null;
       },
       since: snapshotSeqRef.current,
       key,

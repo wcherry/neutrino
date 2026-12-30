@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { openSocket } from '@neutrino/api-core';
 import type { MutableRefObject } from 'react';
 import {
   readVarint,
@@ -116,8 +117,7 @@ export function useSlidePresence({
   useEffect(() => {
     if (!enabled || !slideId || !authToken) return;
 
-    const wsUrl = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/api/v1/slides/${slideId}/ws?token=${encodeURIComponent(authToken)}`;
-    const ws = new WebSocket(wsUrl);
+    const ws = openSocket(`/api/v1/slides/${slideId}/ws`);
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
 

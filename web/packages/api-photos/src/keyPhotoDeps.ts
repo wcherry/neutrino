@@ -8,7 +8,7 @@
  * HEIC original on revert, the app's transcoder).
  */
 
-import { request } from '@neutrino/api-core';
+import { request, readStoredImage } from '@neutrino/api-core';
 import {
   driveCreateEncryptedVersionBytes,
   driveDownloadVersionBytes,
@@ -64,8 +64,7 @@ export function createKeyPhotoDeps({ userId, imageThumbnail, clipThumbnail }: Ke
     async currentThumbnail(coverThumbnailUrl) {
       const url = storageApi.getThumbnailUrl(coverThumbnailUrl);
       if (!url) return null;
-      const res = await fetch(url, { credentials: 'include' });
-      return res.ok ? blobToBase64(await res.blob()) : null;
+      return readStoredImage(url).then(blobToBase64, () => null);
     },
     mergePhotoMetadata: (photoId, patch) =>
       request(`/api/v1/photos/${photoId}/metadata`, { method: 'PATCH', body: JSON.stringify(patch) }),

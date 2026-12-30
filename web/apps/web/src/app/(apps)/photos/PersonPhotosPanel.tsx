@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { StoredImage } from '@neutrino/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Users, Image as ImageIcon, Pencil, Check, GitMerge, Trash2, Clock, FolderPlus, Link } from 'lucide-react';
 import { personsApi, storageApi, type PersonResponse } from '@/lib/api';
@@ -312,7 +313,7 @@ export function PersonPhotosPanel({ person, allPersons, onPersonUpdated, onPerso
               return (
                 <div key={photo.id} className={styles.thumb}>
                   {src ? (
-                    <img src={src} alt={photo.fileName} className={styles.thumbImg} />
+                    <StoredImage src={src} alt={photo.fileName} className={styles.thumbImg} />
                   ) : (
                     <div className={styles.thumbPlaceholder}>
                       <ImageIcon size={18} />

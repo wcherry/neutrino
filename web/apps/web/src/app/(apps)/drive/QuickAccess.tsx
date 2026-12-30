@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { StoredImage } from '@neutrino/ui';
 import { ChevronLeft, ChevronRight, Star } from 'lucide-react';
 import { formatFriendlyDate } from '@neutrino/utils';
 import type { FileItem } from '@/lib/api';
@@ -101,8 +102,7 @@ export function QuickAccess({
                   >
                     <span className={styles.preview} aria-hidden="true">
                       {thumb ? (
-                        // eslint-disable-next-line @next/next/no-img-element -- a static export has no image optimiser
-                        <img src={thumb} alt="" className={styles.thumb} loading="lazy" />
+                        <StoredImage src={thumb} alt="" className={styles.thumb} loading="lazy" />
                       ) : (
                         <span className={styles.paper}>
                           <span className={styles.titleLine} style={{ background: tint }} />

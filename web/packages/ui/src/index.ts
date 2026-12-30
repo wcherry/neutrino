@@ -176,6 +176,8 @@ export { Dropdown } from './components/navigation/Dropdown';
 export type { DropdownProps, DropdownPlacement } from './components/navigation/Dropdown';
 
 // Display
+export { StoredImage, StoredImageProvider } from './components/display/StoredImage';
+export type { StoredImageProps, ImageLoader } from './components/display/StoredImage';
 export { FileGrid, categorizeMime, VIEW_MODES } from './components/display/FileGrid';
 export { ZoomablePreview } from './components/display/ZoomablePreview';
 export type { ZoomablePreviewProps } from './components/display/ZoomablePreview';

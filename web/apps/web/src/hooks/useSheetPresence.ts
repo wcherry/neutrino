@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { openSocket } from '@neutrino/api-core';
 import {
   readVarint,
   encodeMessage,
@@ -103,8 +104,7 @@ export function useSheetPresence({
   useEffect(() => {
     if (!enabled || !sheetId || !authToken) return;
 
-    const wsUrl = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/api/v1/sheets/${sheetId}/ws?token=${encodeURIComponent(authToken)}`;
-    const ws = new WebSocket(wsUrl);
+    const ws = openSocket(`/api/v1/sheets/${sheetId}/ws`);
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
 

@@ -209,8 +209,9 @@ export const browserServices = (): AtlasServices => ({
     const info = await storageApi.getFileInfo(fileID);
     const thumbnail = storageApi.getThumbnailUrl(info.coverThumbnailUrl);
     if (thumbnail) {
-      const response = await fetch(thumbnail);
-      if (response.ok) return response.blob();
+      const { readStoredImage } = await import('@neutrino/api-core');
+      const picture = await readStoredImage(thumbnail).catch(() => null);
+      if (picture) return picture;
     }
     if (!info.mimeType?.toLowerCase().startsWith('image/') || info.sizeBytes > LARGEST_PREVIEW_READ) return null;
     return (await import('@/lib/driveImages')).readDriveImage(fileID);

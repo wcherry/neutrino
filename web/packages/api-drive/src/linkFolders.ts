@@ -93,17 +93,11 @@ export const linkFolderApi = {
 };
 
 /**
- * An `<img src>` for a file's cover thumbnail, as a guest.
- *
- * The thumbnail is the small unencrypted preview a file is uploaded with (the server cannot make one
- * from ciphertext); `GET /drive/files/{id}/thumbnail` lets a guest read it through the link like any
- * other file in the folder. An `<img>` cannot send a header, so the session goes in `?token=`, which
- * the server's auth extractor accepts for exactly this.
+ * A file's cover thumbnail, read as a guest: the small unencrypted preview a file is uploaded with,
+ * which the server gives a guest like any other file in the folder.
  */
-export function linkThumbnailUrl(s: LinkSession, coverThumbnailUrl: string | null | undefined): string | null {
-  if (!coverThumbnailUrl) return null;
-  const sep = coverThumbnailUrl.includes('?') ? '&' : '?';
-  return `${BASE_URL}${coverThumbnailUrl}${sep}token=${encodeURIComponent(s.session.accessToken)}`;
+export function linkThumbnail(s: LinkSession, coverThumbnailUrl: string): Promise<Blob> {
+  return guest<Blob>(s, coverThumbnailUrl, {}, true);
 }
 
 /** Whether the URL's key is the one this link was made with. A mismatch opens nothing. */

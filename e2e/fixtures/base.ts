@@ -58,9 +58,18 @@ export const test = base.extend({
       }
     });
 
+    // Addresses end up in logs and copied links, so a session must never be in one.
+    const tokensInAddresses: string[] = [];
+    const checkAddress = (url: string) => {
+      if (/[?&](access_)?token=eyJ/.test(url)) tokensInAddresses.push(url.split('?')[0]);
+    };
+    page.on('request', req => checkAddress(req.url()));
+    page.on('websocket', ws => checkAddress(ws.url()));
+
     await use(page);
 
     expect.soft(violations, 'the page broke its content policy').toEqual([]);
+    expect.soft(tokensInAddresses, 'an access token was put in an address').toEqual([]);
 
     // Save browser logs after each test
     const runDir = process.env.RUN_DIR ?? '/tmp/neutrino-e2e/default';

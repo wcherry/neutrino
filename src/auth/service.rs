@@ -2,7 +2,7 @@ use super::email_verification::policy::VerificationMode;
 use super::dto::{
     AdminCreateUserRequest, AdminUpdateUserRequest, AdminUserListResponse, AdminUserResponse,
     AuthResponse, ChangePasswordRequest, EmailPreferences, LoginResponse, PublicProfileResponse,
-    RefreshRequest, RegisterRequest, RegisterResponse, SessionListResponse, SessionResponse,
+    RegisterRequest, RegisterResponse, SessionListResponse, SessionResponse,
     SocialLinks, TwoFactorDisableRequest, TwoFactorEnrollResponse, TwoFactorStatusResponse,
     UpdateProfileRequest, UserLookupResponse, UserProfileDetailsResponse, UserProfileResponse,
 };

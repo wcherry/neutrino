@@ -208,25 +208,18 @@ export const storageApi = {
     });
   },
 
+  /** Where a file's stored bytes are. For `StoredImage` or `request`: it needs the session. */
   getFileDownloadUrl(fileId: string): string {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : '';
-    return `${BASE_URL}/api/v1/drive/files/${fileId}?token=${token ?? ''}`;
+    return `${BASE_URL}/api/v1/drive/files/${fileId}`;
   },
 
   /**
-   * Turn a `coverThumbnailUrl` from the API into something an `<img src>` can
-   * load, or null when the file has no thumbnail.
-   *
-   * Same shape as `getFileDownloadUrl`: the API hands back a relative path, and
-   * the origin and the token are added here. The path already carries the `v`
-   * that busts the cache when the thumbnail is replaced, so this only ever
-   * appends the token.
+   * The address of a `coverThumbnailUrl` from the API, or null when the file has
+   * no thumbnail. Show it with `StoredImage`: a plain `<img>` can't sign in.
    */
   getThumbnailUrl(coverThumbnailUrl: string | null | undefined): string | null {
     if (!coverThumbnailUrl) return null;
-    const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : '';
-    const separator = coverThumbnailUrl.includes('?') ? '&' : '?';
-    return `${BASE_URL}${coverThumbnailUrl}${separator}token=${token ?? ''}`;
+    return `${BASE_URL}${coverThumbnailUrl}`;
   },
 
   async downloadFile(fileId: string): Promise<Blob> {
@@ -1293,14 +1286,7 @@ export const notificationsApi = {
   },
 };
 
-export function getNotificationsWsUrl(): string {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : '';
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? '';
-  const base = apiUrl
-    ? apiUrl.replace(/^http/, 'ws')
-    : `${typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss' : 'ws'}://${typeof window !== 'undefined' ? window.location.host : ''}`;
-  return `${base}/api/v1/drive/notifications/ws?token=${token ?? ''}`;
-}
+export const NOTIFICATIONS_SOCKET = '/api/v1/drive/notifications/ws';
 
 // ---------------------------------------------------------------------------
 // Tags API

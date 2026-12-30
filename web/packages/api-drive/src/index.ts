@@ -26,7 +26,7 @@ export {
   uploadEncryptedFile,
   downloadAndDecryptFile,
   notificationsApi,
-  getNotificationsWsUrl,
+  NOTIFICATIONS_SOCKET,
   tagsApi,
   setBytesSealer,
   setMovedIntoFolderHook,
@@ -173,7 +173,7 @@ export {
   sealFolderLinkKeys,
   sealLinksCoveringFolder,
   sealAgentKeys,
-  linkThumbnailUrl,
+  linkThumbnail,
   type LinkSession,
   type SealLinkKeysResult,
 } from './linkFolders';

@@ -1,9 +1,9 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { notificationsApi, getNotificationsWsUrl } from '@neutrino/api-drive';
+import { notificationsApi, NOTIFICATIONS_SOCKET } from '@neutrino/api-drive';
 import type { NotificationItem } from '@neutrino/api-drive';
-import { getClientId, refreshTokensOnce } from '@neutrino/api-core';
+import { getClientId, refreshTokensOnce, openSocket } from '@neutrino/api-core';
 import { PREFERENCES_CHANGED_EVENT, PREFERENCES_CHANGED_TYPE } from '@/lib/preferencesSignal';
 import {
   DRIVE_CHANGED_EVENT,
@@ -68,8 +68,7 @@ export function useNotifications() {
 
     if (!mountedRef.current) return;
 
-    const url = getNotificationsWsUrl();
-    const ws = new WebSocket(url);
+    const ws = openSocket(NOTIFICATIONS_SOCKET);
     wsRef.current = ws;
 
     ws.onopen = () => {

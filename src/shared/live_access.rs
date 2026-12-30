@@ -107,8 +107,8 @@ pub struct LiveAccess {
 }
 
 impl LiveAccess {
-    /// Let a handshake in, or answer it with the refusal. Authenticates from `?token=<jwt>`, since
-    /// a browser cannot set headers on a WebSocket. "No such file" and "not yours" are one answer,
+    /// Let a handshake in, or answer it with the refusal. Signs in as
+    /// `shared::auth::socket` describes. "No such file" and "not yours" are one answer,
     /// as the file endpoints give.
     pub async fn open(
         req: &HttpRequest,
@@ -116,11 +116,7 @@ impl LiveAccess {
         tokens: &TokenService,
         checker: &Arc<FileAccess>,
     ) -> Result<Self, HttpResponse> {
-        let token = req
-            .uri()
-            .query()
-            .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=")));
-        let Some(token) = token else {
+        let Some(token) = crate::shared::auth::socket::token(req) else {
             return Err(refuse(HttpResponse::Unauthorized(), "UNAUTHORIZED", "Token required"));
         };
         let Ok(claims) = tokens.validate_access_token(token) else {
