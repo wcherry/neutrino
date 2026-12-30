@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Sockets and pictures sign in without putting the token in an address. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createImageLoader, loadStoredImage, openSocket } from '../signedIn';
+import { createImageLoader, openSocket } from '../signedIn';
 
 beforeEach(() => {
   localStorage.setItem('access_token', 'a.b-c_d');
@@ -19,14 +19,10 @@ it('opens a socket with the token in the handshake', () => {
 });
 
 describe('loading pictures', () => {
-  it('reads a stored one as the signed-in user, and leaves other addresses alone', async () => {
-    const fetchMock = vi.fn(async (..._args: unknown[]) => new Response('x', { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-    expect(await loadStoredImage('/api/v1/drive/files/f1/thumbnail?v=2')).toBe('blob:1');
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/v1/drive/files/f1/thumbnail?v=2');
-    expect(init.headers).toMatchObject({ Authorization: 'Bearer a.b-c_d' });
-    expect(loadStoredImage('https://i.example/x.jpg')).toBe('https://i.example/x.jpg');
+  it('reads only pictures on the server, and leaves other addresses alone', async () => {
+    const load = createImageLoader(async () => new Blob());
+    expect(await load('/api/v1/drive/files/f1/thumbnail?v=2')).toBe('blob:1');
+    expect(load('https://i.example/x.jpg')).toBe('https://i.example/x.jpg');
   });
 
   it('fetches each once, tries again after a failure, and lets old ones go', async () => {

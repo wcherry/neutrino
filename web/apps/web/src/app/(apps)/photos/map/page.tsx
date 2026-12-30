@@ -6,7 +6,7 @@ import { Heading, Spinner } from '@neutrino/ui';
 import { MapPin } from 'lucide-react';
 import { photosApi, type MapPhotoItem } from '@/lib/api';
 import 'leaflet/dist/leaflet.css';
-import { loadStoredImage } from '@neutrino/api-core';
+import { loadStoredImage } from '@neutrino/api-drive';
 import { bundleMarkers } from '@/lib/leafletIcons';
 import styles from './page.module.css';
 

@@ -33,8 +33,8 @@ export default function PrivacyPage() {
       <ul>
         <li>
           Your files, documents, spreadsheets, presentations, notes, drawings, diagrams and photos
-          are end-to-end encrypted on your device. We store them but cannot read them, with one
-          exception for now: live editing with other people, described below.
+          are end-to-end encrypted on your device. We store them but cannot read them, with two
+          exceptions for now, described below: live editing with other people, and preview pictures.
         </li>
         <li>Some information is not end-to-end encrypted; it is listed below.</li>
         <li>We do not sell your information, show ads, or use analytics or tracking tools.</li>
@@ -58,6 +58,11 @@ export default function PrivacyPage() {
         Documents and diagrams no longer do, but we may still hold a readable copy of one from the
         last time it was edited before this changed. We are deleting those copies.
       </p>
+      <p>
+        <strong>Preview pictures are an exception for now.</strong> The small picture that Drive and
+        Photos show for a file is stored in a form we can read. We are changing this so that it is
+        end-to-end encrypted with the file it belongs to.
+      </p>
       <p>Even with end-to-end encryption, our servers can see:</p>
       <ul>
         <li>file and folder sizes, types, and when they were created, changed and opened;</li>
@@ -67,7 +72,7 @@ export default function PrivacyPage() {
         </li>
         <li>who you share files and folders with, and their access level;</li>
         <li>
-          the capture date of your photos and other details your device reads from a photo before
+          the capture date of your photos, where they were taken, and other details your device reads from a photo before
           encrypting it, which the Photos app uses to sort and group your library;
         </li>
         <li>how much storage you use.</li>
@@ -127,8 +132,9 @@ export default function PrivacyPage() {
 
       <h3>Information stored on your device</h3>
       <p>
-        We use your browser&apos;s local storage, not cookies, to keep you signed in and to
-        remember preferences on that device. If you use AI features, the API key you provide is
+        We use a cookie to keep you signed in, and another while you use a shared link that has a
+        password. We use your browser&apos;s local storage to remember preferences on that device.
+        We use no cookies for advertising or tracking. If you use AI features, the API key you provide is
         stored on your device, not on our servers.
       </p>
 

@@ -1,4 +1,6 @@
 use crate::auth::access_tokens::{Permission, Principal};
+use crate::drive::encryption::repository::EncryptionRepository;
+use crate::drive::sharing::model::file_key_subject;
 use crate::drive::token_scope;
 use crate::drive::filesystem::dto::DriveFileType;
 use crate::drive::filesystem::repository::FilesystemRepository;
@@ -22,6 +24,7 @@ use crate::shared::{
     ListQuery, ListQueryParams, OrderDirection,
 };
 use actix_files::NamedFile;
+use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_multipart::{Field, Multipart};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -329,7 +332,8 @@ pub async fn receive_upload(
                 Ok(bytes) => match state.storage_service.set_cover_thumbnail(
                     &response.id,
                     &bytes,
-                    "image/jpeg",
+                    sniff_thumbnail(&bytes).unwrap_or("image/jpeg"),
+                    false,
                 ) {
                     // Filled in here rather than left null: the record was
                     // built before the thumbnail existed, and a client that
@@ -756,6 +760,9 @@ pub async fn preview_file(
 /// has never seen and the year-long `max-age` never serves a stale one.
 ///
 /// A file with no thumbnail is a 404, not an empty 200 — the client draws its type icon instead.
+///
+/// A thumbnail sealed with the file's key starts with `NTH1` (`agent_docs/sealed-thumbnails.md`). The
+/// caller's own sealed copy of that key comes with it, so a page of them needs no second request each.
 #[utoipa::path(
     get,
     path = "/api/v1/drive/files/{id}/thumbnail",
@@ -764,7 +771,10 @@ pub async fn preview_file(
         ("v" = Option<String>, Query, description = "Cache-busting token from `coverThumbnailUrl`; ignored by the server"),
     ),
     responses(
-        (status = 200, description = "Thumbnail image, cacheable for a year"),
+        (status = 200, description = "Thumbnail image, cacheable for a year", headers(
+            ("x-file-key" = Option<String>, description = "Only with a sealed thumbnail: the file's key, sealed to the caller"),
+            ("x-file-key-version" = Option<i32>, description = "Which of the caller's keys opens it"),
+        )),
         (status = 403, description = "Access denied"),
         (status = 404, description = "File not found, or it has no thumbnail"),
     ),
@@ -775,6 +785,7 @@ pub async fn preview_file(
 pub async fn get_file_thumbnail(
     state: web::Data<StorageApiState>,
     user: AuthenticatedUser,
+    pool: web::Data<DbPool>,
     path: web::Path<String>,
     req: HttpRequest,
 ) -> Result<HttpResponse, ApiError> {
@@ -810,16 +821,32 @@ pub async fn get_file_thumbnail(
         actix_web::http::header::CACHE_CONTROL,
         actix_web::http::header::HeaderValue::from_static("private, max-age=31536000, immutable"),
     );
+    if mime_type == SEALED_THUMBNAIL {
+        let key = EncryptionRepository::new(pool.get_ref().clone())
+            .get_file_key(&file_id, &file_key_subject(&user.user_id))?;
+        if let Some(key) = key {
+            if let Ok(value) = HeaderValue::from_str(&key.encrypted_file_key) {
+                response.headers_mut().insert(HeaderName::from_static("x-file-key"), value);
+                response.headers_mut().insert(
+                    HeaderName::from_static("x-file-key-version"),
+                    HeaderValue::from(key.key_version),
+                );
+            }
+        }
+    }
     Ok(response)
 }
+
+/// What a thumbnail sealed with its file's key is stored and served as.
+const SEALED_THUMBNAIL: &str = "application/vnd.neutrino.sealed-thumbnail";
 
 /// The largest preview a client may store. A 512px JPEG of a document page is
 /// tens of kilobytes; this leaves room for a busy PNG and refuses anything that
 /// is plainly not a thumbnail.
 pub const MAX_THUMBNAIL_BYTES: usize = 512 * 1024;
 
-/// The image types a stored thumbnail may be, told from its first bytes rather
-/// than from a header the client could get wrong.
+/// What a stored thumbnail may be, told from its first bytes rather than from a
+/// header the client could get wrong: an image, or one sealed with the file's key.
 fn sniff_thumbnail(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("image/jpeg")
@@ -827,9 +854,17 @@ fn sniff_thumbnail(bytes: &[u8]) -> Option<&'static str> {
         Some("image/png")
     } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         Some("image/webp")
+    } else if bytes.starts_with(b"NTH1") {
+        Some(SEALED_THUMBNAIL)
     } else {
         None
     }
+}
+
+#[derive(serde::Deserialize)]
+pub struct SetThumbnailQuery {
+    #[serde(default)]
+    same_picture: bool,
 }
 
 /// Replace a file's cover thumbnail.
@@ -837,12 +872,16 @@ fn sniff_thumbnail(bytes: &[u8]) -> Option<&'static str> {
 /// The editors' half of the preview: a document's content is end-to-end encrypted, so the server
 /// cannot draw one, and the client that holds the plaintext renders the first page and sends it
 /// here — only when that page has changed, not on every autosave. The body is the image itself
-/// (JPEG, PNG or WebP, told from its bytes). Like the upload's `thumbnail_b64`, it is stored in the
-/// clear.
+/// (JPEG, PNG or WebP, told from its bytes), or that image sealed with the file's key. With
+/// `same_picture`, which replaces a readable thumbnail with the same one sealed, the file doesn't count
+/// as changed.
 #[utoipa::path(
     put,
     path = "/api/v1/drive/files/{id}/thumbnail",
-    params(("id" = String, Path, description = "File ID")),
+    params(
+        ("id" = String, Path, description = "File ID"),
+        ("same_picture" = Option<bool>, Query, description = "Only the sealing is new: leave the file's modified time alone"),
+    ),
     request_body(content = Vec<u8>, content_type = "image/jpeg", description = "The thumbnail image"),
     responses(
         (status = 200, description = "Thumbnail stored", body = CoverThumbnailResponse),
@@ -858,6 +897,7 @@ pub async fn set_file_thumbnail(
     state: web::Data<StorageApiState>,
     user: AuthenticatedUser,
     path: web::Path<String>,
+    query: web::Query<SetThumbnailQuery>,
     body: web::Bytes,
 ) -> Result<web::Json<CoverThumbnailResponse>, ApiError> {
     let file_id = path.into_inner();
@@ -889,7 +929,7 @@ pub async fn set_file_thumbnail(
 
     let cover_thumbnail_url = state
         .storage_service
-        .set_cover_thumbnail(&file_id, &body, mime_type)?;
+        .set_cover_thumbnail(&file_id, &body, mime_type, query.same_picture)?;
     Ok(web::Json(CoverThumbnailResponse { cover_thumbnail_url }))
 }
 
@@ -1173,7 +1213,7 @@ pub async fn autosave_file(
         match BASE64.decode(b64.as_bytes()) {
             Ok(bytes) => match sniff_thumbnail(&bytes) {
                 Some(mime) if bytes.len() <= MAX_THUMBNAIL_BYTES => {
-                    match state.storage_service.set_cover_thumbnail(&file_id, &bytes, mime) {
+                    match state.storage_service.set_cover_thumbnail(&file_id, &bytes, mime, false) {
                         Ok(url) => response.cover_thumbnail_url = Some(url),
                         Err(e) => tracing::warn!("autosave thumbnail for {} not stored: {:?}", file_id, e),
                     }
@@ -1627,6 +1667,7 @@ mod tests {
         assert_eq!(sniff_thumbnail(&[0xFF, 0xD8, 0xFF, 0xE0, 0]), Some("image/jpeg"));
         assert_eq!(sniff_thumbnail(b"\x89PNG\r\n\x1a\n\0\0"), Some("image/png"));
         assert_eq!(sniff_thumbnail(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(sniff_thumbnail(b"NTH1sealed"), Some(SEALED_THUMBNAIL));
     }
 
     #[test]
@@ -1856,6 +1897,57 @@ mod autosave_route_tests {
         let after = f.repo.find_file_by_id(&file.id).unwrap().unwrap();
         assert_eq!(after.content_version, before.content_version, "no content was written");
         assert_eq!(after.mime_type, "image/heic");
+        let _ = std::fs::remove_dir_all(&f.base);
+    }
+
+    #[actix_web::test]
+    async fn a_sealed_thumbnail_comes_with_the_readers_own_key() {
+        let f = fixture();
+        let file = upload_heic(&f).await;
+        let keys = EncryptionRepository::new(f.pool.clone());
+        for (user, key, key_version) in [("user-1", "sealed-to-1", 3), ("user-2", "sealed-to-2", 1)] {
+            keys.upsert_file_key(crate::drive::encryption::model::NewFileKeyRef {
+                id: user,
+                file_id: &file.id,
+                user_id: user,
+                encrypted_file_key: key,
+                key_version,
+            })
+            .unwrap();
+        }
+        let app = test::init_service(
+            App::new()
+                .app_data(f.state.clone())
+                .app_data(web::Data::new(f.tokens.clone()))
+                .app_data(web::Data::new(f.pool.clone()))
+                .service(set_file_thumbnail)
+                .service(get_file_thumbnail),
+        )
+        .await;
+        let auth = ("Authorization", format!("Bearer {}", f.tokens.generate_access_token("user-1", "a@b.c").unwrap()));
+        let uri = format!("/files/{}/thumbnail", file.id);
+        let changed = || f.repo.find_file_by_id(&file.id).unwrap().unwrap().updated_at;
+        let before = changed();
+
+        for (query, body, key) in [
+            ("", JPEG_THUMB, None),
+            ("?same_picture=true", b"NTH1sealed".as_slice(), Some("sealed-to-1")),
+        ] {
+            let last = changed();
+            let put = test::TestRequest::put()
+                .uri(&format!("{uri}{query}"))
+                .insert_header(auth.clone())
+                .set_payload(body.to_vec());
+            assert_eq!(test::call_service(&app, put.to_request()).await.status(), 200);
+            assert_eq!(changed() == last, !query.is_empty(), "only a new picture changes the file");
+            let get = test::TestRequest::get().uri(&uri).insert_header(auth.clone());
+            let answer = test::call_service(&app, get.to_request()).await;
+            let header = |name: &str| answer.headers().get(name).map(|v| v.to_str().unwrap().to_string());
+            assert_eq!(header("x-file-key").as_deref(), key);
+            assert_eq!(header("x-file-key-version").as_deref(), key.map(|_| "3"));
+            assert_eq!(test::read_body(answer).await, body);
+        }
+        assert!(changed() > before);
         let _ = std::fs::remove_dir_all(&f.base);
     }
 

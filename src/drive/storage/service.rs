@@ -954,6 +954,7 @@ impl StorageService {
         file_id: &str,
         bytes: &[u8],
         mime_type: &str,
+        same_picture: bool,
     ) -> Result<String, ApiError> {
         let file = self
             .repo
@@ -965,10 +966,10 @@ impl StorageService {
                 tracing::error!("{}", e);
                 ApiError::internal("Failed to store thumbnail")
             })?;
-        let now = Utc::now().naive_utc();
+        let changed = if same_picture { file.updated_at } else { Utc::now().naive_utc() };
         self.repo
-            .set_cover_thumbnail_mime(file_id, mime_type, now)?;
-        Ok(cover_thumbnail_url(file_id, now))
+            .set_cover_thumbnail_mime(file_id, mime_type, changed)?;
+        Ok(cover_thumbnail_url(file_id, changed))
     }
 
     /// Change what a file says it is, after its content was rewritten as
@@ -2015,7 +2016,7 @@ mod tests {
         let file = upload(&service, &user, "photo.jpg", b"original bytes").await;
 
         let url = service
-            .set_cover_thumbnail(&file.id, b"jpeg thumbnail", "image/jpeg")
+            .set_cover_thumbnail(&file.id, b"jpeg thumbnail", "image/jpeg", false)
             .expect("store thumbnail");
 
         let stored = repo.find_file_by_id(&file.id).unwrap().unwrap();
@@ -2050,7 +2051,7 @@ mod tests {
         assert_eq!(before.cover_thumbnail_url(), None, "no thumbnail, no URL");
 
         service
-            .set_cover_thumbnail(&file.id, b"first", "image/jpeg")
+            .set_cover_thumbnail(&file.id, b"first", "image/jpeg", false)
             .expect("store thumbnail");
         let first = repo
             .find_file_by_id(&file.id)
@@ -2068,7 +2069,7 @@ mod tests {
         // test is that the URL tracks the row, not that it is unique per call.
         std::thread::sleep(std::time::Duration::from_millis(2));
         service
-            .set_cover_thumbnail(&file.id, b"second", "image/jpeg")
+            .set_cover_thumbnail(&file.id, b"second", "image/jpeg", false)
             .expect("replace thumbnail");
         let second = repo
             .find_file_by_id(&file.id)
@@ -2101,7 +2102,7 @@ mod tests {
 
         // A row that names a thumbnail whose blob has gone.
         service
-            .set_cover_thumbnail(&file.id, b"thumb", "image/jpeg")
+            .set_cover_thumbnail(&file.id, b"thumb", "image/jpeg", false)
             .expect("store thumbnail");
         std::fs::remove_file(service.store().thumbnail_path(&user.user_id, &file.id))
             .expect("remove blob");
@@ -2117,7 +2118,7 @@ mod tests {
         let user = test_user_named("user-1");
         let file = upload(&service, &user, "photo.jpg", b"original bytes").await;
         service
-            .set_cover_thumbnail(&file.id, b"thumb", "image/jpeg")
+            .set_cover_thumbnail(&file.id, b"thumb", "image/jpeg", false)
             .expect("store thumbnail");
 
         service.store().remove_file_dir(&user.user_id, &file.id);

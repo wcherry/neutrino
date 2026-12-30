@@ -1,5 +1,5 @@
 import {
-  activeEntry, decryptFileKey, deserializeKeyring, entryForVersion, initSodium, openKeyFile,
+  activeEntry, decryptFileKey, deserializeKeyring, entryForVersion, initSodium, isSealedThumbnail, openKeyFile, openThumbnail,
   serializeKeyring, wipeKeyring, type ArchivedKey, type Keyring, type SerializedKeyring, type TvPairingPackage,
 } from '@neutrino/e2e-crypto';
 import { Vault } from './vault';
@@ -33,7 +33,7 @@ function claims(token: string): { sub?: string; email?: string } {
 
 /** A whole answer: nothing is handed over until its last byte is here. */
 class Reply {
-  constructor(readonly status: number, readonly bytes: Uint8Array) {}
+  constructor(readonly status: number, readonly bytes: Uint8Array, readonly headers: Headers) {}
   get ok(): boolean { return this.status >= 200 && this.status < 300; }
   json(): unknown { return JSON.parse(new TextDecoder().decode(this.bytes)); }
 }
@@ -63,7 +63,7 @@ async function send(url: string, init: RequestInit = {}): Promise<Reply> {
     const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
     for (const part of parts) { bytes.set(part, at); at += part.length; }
-    return new Reply(response.status, bytes);
+    return new Reply(response.status, bytes, response.headers);
   };
   heard();
   try { return await Promise.race([receive(), silence]); } finally { clearTimeout(late); }
@@ -192,6 +192,16 @@ export class Session {
     const ref = await this.keyOf(id);
     const { bytes: body } = await this.fetch(`/drive/files/${id}`);
     return { key: ref?.encryptedFileKey ?? null, version: ref?.keyVersion ?? 1, body };
+  }
+
+  /** An item's cover, opened with the file's key if it is sealed. The key comes with it, but not from an older server. */
+  async cover(fileId: string, path: string): Promise<Uint8Array> {
+    const { bytes, headers } = await this.fetch(path.replace(/^\/api\/v1/, ''));
+    if (!isSealedThumbnail(bytes)) return bytes;
+    const sent = headers.get('x-file-key');
+    const key = sent ? { encryptedFileKey: sent, keyVersion: Number(headers.get('x-file-key-version') ?? 1) } : await this.keyOf(fileId);
+    if (!key) throw new Error('This cover could not be decrypted.');
+    return openThumbnail(bytes, this.openFileKey(key.encryptedFileKey, key.keyVersion ?? 1));
   }
 
   /** What the background service needs to fetch and open a file by itself. */

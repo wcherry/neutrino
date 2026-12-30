@@ -205,11 +205,10 @@ export const browserServices = (): AtlasServices => ({
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   },
   filePreview: async (fileID) => {
-    const { storageApi } = await import('@neutrino/api-drive');
+    const { storageApi, readStoredImage } = await import('@neutrino/api-drive');
     const info = await storageApi.getFileInfo(fileID);
     const thumbnail = storageApi.getThumbnailUrl(info.coverThumbnailUrl);
     if (thumbnail) {
-      const { readStoredImage } = await import('@neutrino/api-core');
       const picture = await readStoredImage(thumbnail).catch(() => null);
       if (picture) return picture;
     }

@@ -70,7 +70,8 @@ separately, because they leak content regardless of how well keys are protected:
   keep a server-side Y.Doc in `doc_yjs_state` and `diagram_yjs_state` (`src/shared/live_room.rs`).
   The web app now uses the encrypted relay instead; removing the old sockets and tables is the last
   part of #382.
-- **The cover thumbnail is an unencrypted preview** of files whose bytes are ciphertext. Since
+- **The cover thumbnail is an unencrypted preview** of files whose bytes are ciphertext, until every
+  client seals it (`sealed-thumbnails.md`). Since
   issue #175 it is a blob in the file store (`<user>/<file>/.thumb`) served from
   `GET /api/v1/drive/files/{id}/thumbnail` rather than base64 in the `files` row, which moved
   where the plaintext sits without changing that it is plaintext.

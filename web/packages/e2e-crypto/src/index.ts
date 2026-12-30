@@ -32,6 +32,7 @@ export {
   toBase64,
   type KeyPair,
 } from './crypto';
+export { isSealedThumbnail, openThumbnail, sealThumbnail } from './sealedThumbnail';
 
 export {
   sealPlace,
