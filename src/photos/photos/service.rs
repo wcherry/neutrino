@@ -549,6 +549,7 @@ impl PhotosService {
         PhotoResponse {
             id: photo.id.clone(),
             file_id: photo.file_id.clone(),
+            folder_id: file.and_then(|f| f.folder_id.clone()),
             file_name: name.to_string(),
             mime_type: mime_type.to_string(),
             size_bytes: file.map(|f| f.size_bytes).unwrap_or(0),
