@@ -273,6 +273,7 @@ fn safe_path(storage_root: &Path, key: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use diesel::r2d2::ConnectionManager;
     use diesel::sql_types::{BigInt, Bool, Integer, Text, Timestamp};
     use diesel::sqlite::SqliteConnection;

@@ -330,6 +330,8 @@ fn delete_stored_files(storage_root: &Path, user_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::time::Duration;
     use diesel::r2d2::ConnectionManager;
     use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
