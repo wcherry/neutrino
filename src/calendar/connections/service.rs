@@ -997,6 +997,9 @@ mod tests {
                 .default_service(web::to(yahoo_answers))
         })
         .workers(1)
+        // It refuses requests without reading them, which closes the connection: a client about to
+        // use that one again would find it gone.
+        .keep_alive(actix_web::http::KeepAlive::Disabled)
         .bind("127.0.0.1:0")
         .unwrap();
         let url = format!("http://{}", server.addrs()[0]);
