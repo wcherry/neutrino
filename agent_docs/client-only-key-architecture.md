@@ -66,10 +66,6 @@ separately, because they leak content regardless of how well keys are protected:
   whatever `getUserPublicKey` returns, with no verification; `set_public_key` accepts any
   non-empty string. A hostile server substitutes its own key and reads every newly shared
   file. Fixed by the key-pinning work, which is scheduled ahead of this document's plan.
-- **Readable copies of documents and diagrams may be left on the server.** Live editing used to
-  keep a server-side Y.Doc in `doc_yjs_state` and `diagram_yjs_state` (`src/shared/live_room.rs`).
-  The web app now uses the encrypted relay instead; removing the old sockets and tables is the last
-  part of #382.
 - **The cover thumbnail is an unencrypted preview** of files whose bytes are ciphertext, until every
   client seals it (`sealed-thumbnails.md`). Since
   issue #175 it is a blob in the file store (`<user>/<file>/.thumb`) served from

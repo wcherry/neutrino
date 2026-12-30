@@ -325,15 +325,6 @@ diesel::table! {
     }
 }
 
-diesel::table! {
-    doc_yjs_state (file_id) {
-        file_id -> Text,
-        state -> Binary,
-        updated_at -> Timestamp,
-        content_version -> Nullable<Integer>,
-    }
-}
-
 // ── Notes ────────────────────────────────────────────────────────────────────
 
 diesel::table! {
@@ -527,15 +518,6 @@ diesel::table! {
 }
 
 // ── Diagrams ─────────────────────────────────────────────────────────────────
-
-diesel::table! {
-    diagram_yjs_state (file_id) {
-        file_id -> Text,
-        state -> Binary,
-        updated_at -> Timestamp,
-        content_version -> Nullable<Integer>,
-    }
-}
 
 diesel::table! {
     diagram_comments (id) {
@@ -1613,7 +1595,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     relay_updates,
     relay_heads,
     // Docs
-    doc_yjs_state,
     // Notes
     notes,
     // Links

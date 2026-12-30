@@ -91,8 +91,8 @@ These come from the existing platform and the decisions above. They drive the sh
    page, sealed in the vault's IndexedDB copy, and parses only the pages changed since. The server's one search-snapshot slot per user (`/api/v1/search/index`) already holds
    the web app's search index, and the two would overwrite each other. Revisit if rebuild time
    ever matters, for example with a per-vault snapshot endpoint.
-5. **Live collaboration can't use the Docs collab server as-is.** `src/docs/collab/` keeps a live
-   plaintext `yrs::Doc` per room. E2EE co-editing needs the server to *relay and persist encrypted
+5. **Live collaboration couldn't use the Docs collab server as it was.** It kept a live plaintext
+   `yrs::Doc` per room; since #382 Docs uses the encrypted relay (`diagrams-live-editing.md`). E2EE co-editing needs the server to *relay and persist encrypted
    CRDT updates* without reading them. Clients periodically compact those updates and write the
    result back as the encrypted `.md` file, which stays the source of truth. This is new
    backend work and the main Phase 2 risk. It also needs a CRDT that runs natively in Swift,

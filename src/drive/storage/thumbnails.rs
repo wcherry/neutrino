@@ -141,27 +141,6 @@ pub fn drain_inline_thumbnails(pool: &DbPool, store: &LocalFileStore) -> DrainRe
     report
 }
 
-/// Reclaim the pages the thumbnails were occupying.
-///
-/// Dropping the column frees them inside the file; only `VACUUM` gives them
-/// back to the filesystem, and on the install in the issue that is 29MB of a
-/// 33MB database. It cannot run inside a transaction, which is why it is here
-/// and not in the migration, and it runs after the migration because the
-/// column has to be gone before the space is worth reclaiming.
-pub fn reclaim_space(pool: &DbPool) {
-    let mut conn = match pool.get() {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::error!("thumbnail drain: could not get db connection to vacuum: {e}");
-            return;
-        }
-    };
-    match diesel::sql_query("VACUUM").execute(&mut conn) {
-        Ok(_) => tracing::info!("thumbnail drain: vacuumed the database"),
-        Err(e) => tracing::warn!("thumbnail drain: vacuum failed: {e}"),
-    }
-}
-
 /// Whether `files` still has the pre-00132 blob column. False on a database
 /// that has already migrated, and on one created from the current schema.
 fn has_inline_column(conn: &mut SqliteConnection) -> bool {

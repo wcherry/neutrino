@@ -50,11 +50,6 @@ export default function PrivacyPage() {
         key.
       </p>
       <p>
-        <strong>Live editing with other people</strong> is end-to-end encrypted too. It was not always, and we may
-        still hold a readable copy of a document or diagram from the last time it was edited before this changed. We
-        are deleting those copies.
-      </p>
-      <p>
         <strong>Preview pictures are an exception for now.</strong> The small picture that Drive and
         Photos show for a file is stored in a form we can read. We are changing this so that it is
         end-to-end encrypted with the file it belongs to.

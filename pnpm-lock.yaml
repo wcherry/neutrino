@@ -209,9 +209,6 @@ importers:
       '@neutrino/auth':
         specifier: workspace:*
         version: link:../../packages/auth
-      '@neutrino/collab-core':
-        specifier: workspace:*
-        version: link:../../packages/collab-core
       '@neutrino/commands':
         specifier: workspace:*
         version: link:../../packages/commands
@@ -684,12 +681,6 @@ importers:
       react:
         specifier: ^18.3.0
         version: 18.3.1
-      typescript:
-        specifier: ^5.4.0
-        version: 5.9.3
-
-  web/packages/collab-core:
-    devDependencies:
       typescript:
         specifier: ^5.4.0
         version: 5.9.3

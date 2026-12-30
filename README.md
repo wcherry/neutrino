@@ -178,7 +178,7 @@ migrations/           # Diesel migrations (embedded; run automatically on startu
 web/                  # Frontend monorepo (see web/README.md)
   apps/web/           # Next.js app — all user-facing routes
   packages/           # api-*, ui, tokens, layout, hooks, auth, e2e-crypto,
-                      # search, offline, collab-core, markdown, utils, …
+                      # search, offline, markdown, utils, …
 e2e/                  # Playwright end-to-end suite (isolated Docker stack per run)
 Dockerfile            # Single-image build (web → Rust binaries)
 ```
