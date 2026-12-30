@@ -1,6 +1,6 @@
 # Push notifications
 
-**Issue:** #394. Browsers are done. The phone apps need the relay (below).
+**Issue:** #394. Browsers are done, and so is the server's side of the phones. The apps are left.
 
 ## How a message travels
 
@@ -21,6 +21,26 @@ only fetches notifications; it isn't a session. The server keeps its hash.
 | Reminders | `src/calendar/reminder_engine` |
 | Everything else | `NotificationService`, with the same wording and link as the email |
 | Browser | `web/apps/web/public/sw.js`, `src/lib/push.ts`, Settings → Notifications |
+
+## Phones
+
+Apple and Google take pushes only from an app's publisher. So there is one **relay**
+(`push-relay/`, with its own README), run by whoever publishes the apps and holding their keys. A
+Neutrino server with `PUSH_RELAY_URL` set asks it to wake a phone, and tells it the app and the
+phone's push token: not who it is for or what about, and the relay keeps nothing. Without
+`PUSH_RELAY_URL` a server offers phones no notifications, and `GET /push` says `phones: false`.
+
+An app signs up with `POST /push/devices` and `{kind: "apns" | "fcm", address: <push token>, app:
+<bundle id or package>, name}`, and keeps the token it gets back.
+
+- **Android** gets a data message, wakes, calls `/push/fetch` and shows what comes back.
+- **iOS** shows "You have something new" unless the app has a notification service extension, which
+  calls `/push/fetch` and puts the real text in. The extension needs the token and the server's
+  address, so both go in the shared Keychain group. The same extension must not touch the session.
+- The calendar apps already schedule their own reminders on the phone. Once they sign up for pushes,
+  a reminder must be shown once: drop the pushed one if the phone has scheduled it itself.
+
+What is missing: an APNs key, a Firebase project, and the code in the apps.
 
 ## Rules
 

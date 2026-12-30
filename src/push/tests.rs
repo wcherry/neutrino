@@ -67,7 +67,9 @@ async fn service() -> Service {
     let server = HttpServer::new(move || {
         let (seen, status) = (s.clone(), st.clone());
         App::new().default_service(web::to(move |req: HttpRequest, body: web::Bytes| {
-            let auth = req.headers().get("Authorization").unwrap().to_str().unwrap().to_string();
+            let auth = req.headers().get("Authorization").map_or("", |v| v.to_str().unwrap()).to_string();
+            // What a relay is sent is kept in place of the signature it doesn't get.
+            let auth = if auth.is_empty() { String::from_utf8(body.to_vec()).unwrap() } else { auth };
             seen.lock().unwrap().push((req.path().to_string(), auth, body.len()));
             let code = *status.lock().unwrap();
             async move { HttpResponse::build(actix_web::http::StatusCode::from_u16(code).unwrap()).finish() }
@@ -290,4 +292,44 @@ fn a_reminder_is_pushed_once_when_it_is_due() {
     assert_eq!(unchanged, 5);
     reminder_engine::round(c, at("2026-05-01 09:00")).unwrap();
     assert_eq!(fetch(c), [("Later".to_string(), "later".to_string())]);
+}
+
+#[actix_web::test]
+async fn a_phone_is_reached_through_the_relay_which_learns_only_its_token() {
+    let service = service().await;
+    let pool = pool();
+    let mut push = Push::new(pool.clone(), "https://n.test/").unwrap();
+    let phone = "ab12".repeat(16);
+    assert!(super::api::check_address(&push, "apns", &phone).is_err(), "no relay, no phones");
+    push.use_relay(&format!("{}/", service.base));
+    let push = Arc::new(push);
+    for (kind, address, fine) in [
+        ("apns", phone.as_str(), true),
+        ("fcm", "abc:DEF_1-23456789", true),
+        ("fcm", "https://example.org/an-address", false),
+        ("wns", phone.as_str(), false),
+        ("web", phone.as_str(), false),
+    ] {
+        assert_eq!(super::api::check_address(&push, kind, address).is_ok(), fine, "{kind} {address}");
+    }
+
+    push.db(|c| store::add_device(c, "ada", "apns", &phone, Some("com.neutrino.calendar"), "iPhone")).unwrap();
+    push.queue("ada", Category::Reminder, &news("Dentist"));
+    let now = Utc::now().naive_utc();
+    // A relay that isn't there is no reason to forget a phone.
+    *service.status.lock().unwrap() = 404;
+    push.round(now).await.unwrap();
+    *service.status.lock().unwrap() = 202;
+    push.round(now + Duration::minutes(5)).await.unwrap();
+    {
+        let seen = service.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].0, "/v1/push");
+        let body: serde_json::Value = serde_json::from_str(&seen[1].1).unwrap();
+        assert_eq!(body, serde_json::json!({ "platform": "apns", "app": "com.neutrino.calendar", "token": phone }));
+    }
+    *service.status.lock().unwrap() = 410;
+    push.queue("ada", Category::Reminder, &news("Vet"));
+    push.round(now + Duration::minutes(10)).await.unwrap();
+    assert!(push.db(|c| store::devices(c, "ada")).unwrap().is_empty());
 }

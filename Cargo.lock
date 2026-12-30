@@ -2555,6 +2555,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "push-relay"
+version = "0.1.0"
+dependencies = [
+ "actix-web",
+ "base64",
+ "jsonwebtoken",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.1.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"

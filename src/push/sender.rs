@@ -39,6 +39,8 @@ pub struct Push {
     pub vapid: Vapid,
     /// Extra hosts (`PUSH_ENDPOINT_HOSTS`), for a browser with a push service of its own.
     more_hosts: Vec<String>,
+    /// The app publisher's relay (`PUSH_RELAY_URL`), which holds the keys Apple and Google ask for.
+    relay: Option<url::Url>,
     #[cfg(test)]
     pub plain_http: bool,
 }
@@ -68,11 +70,16 @@ impl Push {
             .map(|h| h.trim().to_ascii_lowercase())
             .filter(|h| !h.is_empty())
             .collect();
+        let relay = match std::env::var("PUSH_RELAY_URL").ok().filter(|v| !v.trim().is_empty()) {
+            Some(base) => Some(relay_url(&base)?),
+            None => None,
+        };
         Ok(Push {
             pool,
             client,
             vapid,
             more_hosts,
+            relay,
             #[cfg(test)]
             plain_http: false,
         })
@@ -82,6 +89,16 @@ impl Push {
     pub fn allow_host(&mut self, host: &str) {
         self.more_hosts.push(host.to_string());
         self.plain_http = true;
+    }
+
+    #[cfg(test)]
+    pub fn use_relay(&mut self, base: &str) {
+        self.relay = Some(relay_url(base).unwrap());
+    }
+
+    /// Whether the phone apps can be reached.
+    pub fn has_relay(&self) -> bool {
+        self.relay.is_some()
     }
 
     pub fn db<T>(&self, f: impl FnOnce(&mut SqliteConnection) -> Result<T, ApiError>) -> Result<T, ApiError> {
@@ -163,6 +180,28 @@ impl Push {
     }
 
     async fn send(&self, device: &Device) -> Outcome {
+        if device.kind == "web" {
+            self.send_to_browser(device).await
+        } else {
+            self.send_to_relay(device).await
+        }
+    }
+
+    /// The relay is told which app on which device, and nothing about who or why.
+    async fn send_to_relay(&self, device: &Device) -> Outcome {
+        // Kept while there is no relay: the setting may come back.
+        let Some(relay) = &self.relay else { return Outcome::Later };
+        let sent = self
+            .client
+            .post(relay.clone())
+            .json(&serde_json::json!({ "platform": device.kind, "app": device.app, "token": device.address }))
+            .send()
+            .await;
+        // Only 410 means the app is gone. A 404 is a wrong address for the relay.
+        outcome(device, sent, &[410])
+    }
+
+    async fn send_to_browser(&self, device: &Device) -> Outcome {
         // The address is as good as a password for bothering someone, so it is never logged.
         let Some(endpoint) = self.endpoint(&device.address) else {
             return Outcome::Gone;
@@ -185,17 +224,28 @@ impl Push {
             .header("Content-Length", 0)
             .send()
             .await;
-        match sent {
-            Ok(r) if r.status().is_success() => Outcome::Told,
-            Ok(r) if matches!(r.status().as_u16(), 404 | 410) => Outcome::Gone,
-            Ok(r) => {
-                tracing::warn!(status = r.status().as_u16(), device = %device.id, "push: refused");
-                Outcome::Later
-            }
-            Err(e) => {
-                tracing::warn!(error = %e.without_url(), device = %device.id, "push: not sent");
-                Outcome::Later
-            }
+        outcome(device, sent, &[404, 410])
+    }
+}
+
+fn outcome(device: &Device, sent: Result<reqwest::Response, reqwest::Error>, gone: &[u16]) -> Outcome {
+    match sent {
+        Ok(r) if r.status().is_success() => Outcome::Told,
+        Ok(r) if gone.contains(&r.status().as_u16()) => Outcome::Gone,
+        Ok(r) => {
+            tracing::warn!(status = r.status().as_u16(), device = %device.id, "push: refused");
+            Outcome::Later
+        }
+        Err(e) => {
+            tracing::warn!(error = %e.without_url(), device = %device.id, "push: not sent");
+            Outcome::Later
         }
     }
+}
+
+fn relay_url(base: &str) -> Result<url::Url, ApiError> {
+    url::Url::parse(&format!("{}/v1/push", base.trim().trim_end_matches('/')))
+        .ok()
+        .filter(|u| matches!(u.scheme(), "https" | "http"))
+        .ok_or_else(|| ApiError::internal("PUSH_RELAY_URL is not a web address"))
 }

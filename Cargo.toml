@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "worker", "decrypt"]
+members = ["xtask", "worker", "decrypt", "push-relay"]
 
 [package]
 name = "neutrino"
