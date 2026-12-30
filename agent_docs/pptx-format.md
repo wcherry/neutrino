@@ -43,11 +43,10 @@ tag still says which it is. A phone can't fetch one, so it writes back the bytes
 Pictures PowerPoint may not show (WebP, SVG) are redrawn as PNG. A photograph from Drive over 1.5 MB is
 made at most 2560 pixels wide in the file; the original in Drive isn't touched.
 
-## The second copy
+## Decks from before this
 
-`neutrino/model.json`, the deck as JSON, is still written, because phone apps released before this read
-nothing else. It is used on opening while nothing has changed the file since. That is also how older decks
-migrate: their next save writes everything into the slides. Once the updated apps are out, it can go.
+They have the whole deck as JSON in `neutrino/model.json`, and less in the slides. That part is used on opening
+if nothing has changed the file since. The next save writes everything into the slides and leaves it out.
 
 ## What a deck from elsewhere loses
 

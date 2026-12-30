@@ -8,7 +8,7 @@ import { officeAppForFile } from '@/lib/officeFormats';
 import { setPackageKind, type PackageKind } from '@/lib/ooxml/packageKind';
 import { readLiveFile, UnreadableFile, type LiveFile } from '@/lib/liveFile';
 import type { LiveStamp } from '@/lib/liveStamp';
-import { looksLikeOoxml, packLiveState, packNeutrinoModel, readLiveState, readNeutrinoModel } from '@/lib/ooxmlContainer';
+import { looksLikeOoxml, packLiveState, readLiveState, readNeutrinoModel } from '@/lib/ooxmlContainer';
 import { pptxBytes } from '../pptxExport';
 import { makeDefaultPresentation } from '../slideEditorConstants';
 import type { SlidePresentation } from '../slideEditorTypes';
@@ -102,13 +102,11 @@ export async function readDeckFile(
 }
 
 /**
- * The bytes a deck is stored as: the PowerPoint file other tools read, the live state when it is this
- * file that is saved rather than a copy, and this editor's own model. The model goes in last, as it
- * says what the rest of the package was when it was written.
+ * The bytes a deck is stored as: a PowerPoint file, and the live state when it is this file that is
+ * saved rather than a copy.
  */
 export async function packDeck(deck: SlidePresentation, kind: PackageKind = 'document', stamp?: LiveStamp): Promise<Uint8Array> {
   let bytes = await pptxBytes(deck);
   if (kind === 'template') bytes = await setPackageKind(bytes, 'slides', 'template');
-  if (stamp) bytes = await packLiveState(bytes, stamp);
-  return packNeutrinoModel(bytes, 'slides', JSON.stringify(deck));
+  return stamp ? packLiveState(bytes, stamp) : bytes;
 }

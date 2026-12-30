@@ -37,12 +37,8 @@ written only if the cells are different.
 
 ## The stored file
 
-A `.pptx` holds the slides, complete, as PowerPoint reads them (`pptx-format.md`), the live state
-(`neutrino/live.json`) and for now the editor's own model (`neutrino/model.json`), because phone apps
-released before the slides were complete read that.
-
-The model records what the rest of the package was when it was written, and is ignored if that has changed.
-So it goes in last. `setPackageKind`, which turns a template into a presentation and back, writes it again.
+A `.pptx` holds the slides, complete, as PowerPoint reads them (`pptx-format.md`), and the live state
+(`neutrino/live.json`).
 
 A deck from elsewhere is imported, and its slides and elements get ids by their place, so that everybody who
 opens it starts from the same live state. A picture inside such a deck is kept in the live state too, which
