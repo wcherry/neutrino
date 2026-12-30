@@ -16,9 +16,6 @@ use crate::drive::storage::{
 use crate::drive::tags::repository::TagsRepository;
 use crate::drive::workspace::{repository::WorkspaceRepository, service::WorkspaceService};
 use crate::photos::albums::{repository::AlbumsRepository, service::AlbumsService};
-use crate::photos::faces::repository::FacesRepository;
-use crate::photos::persons::{repository::PersonsRepository, service::PersonsService};
-use crate::photos::suggestions::repository::SuggestionsRepository;
 use crate::shared::auth::AuthenticatedUser;
 use crate::shared::drive_client::DriveClient;
 use crate::shared::{DbPool, TokenService};
@@ -35,15 +32,13 @@ struct World {
     user: AuthenticatedUser,
     photos: PhotosService,
     albums: AlbumsService,
-    persons: PersonsService,
     storage: Arc<StorageService>,
     filesystem: FilesystemService,
 }
 
 impl World {
     /// `u1` has two photos taken on this day two years ago, `open` and `secret`, in the folder
-    /// `trip`. Each is starred, tagged, in the album and has one face of Ada; `secret` has the
-    /// cover face, and Ben's only one. `clip` is the video of the Live Photo `secret`.
+    /// `trip`. Each is starred, tagged and in the album. `clip` is the video of the Live Photo `secret`.
     fn new() -> World {
         let pool: DbPool = Pool::builder()
             .max_size(1)
@@ -84,10 +79,6 @@ impl World {
                 Arc::new(DriveClient::new(storage.clone(), permissions.clone(), fs_repo.clone())),
             ),
             albums: AlbumsService::new(Arc::new(AlbumsRepository::new(pool.clone())), photos_repo),
-            persons: PersonsService::new(
-                Arc::new(PersonsRepository::new(pool.clone())),
-                Arc::new(SuggestionsRepository::new(pool.clone())),
-            ),
             filesystem: FilesystemService::new(fs_repo, store, permissions),
             storage,
             pool,
@@ -138,22 +129,16 @@ impl World {
         };
         let fs = FilesystemRepository::new(self.pool.clone());
         let page = super::repository::PhotoPage { limit: 10, offset: 0 };
-        let ada = vec!["ada".to_string()];
         let year = p.get_year_in_review(u, Some(taken_year())).await.unwrap();
         let mut all = vec![
             ("timeline", photo(p.list_photos(u, false, false, PhotoOrder::Created, None).await.unwrap())),
             ("a page", photo(p.list_photos(u, true, true, PhotoOrder::Capture, Some(page)).await.unwrap())),
-            ("with a person", photo(p.list_photos_by_person_filter(u, &ada, &[]).await.unwrap())),
-            ("without a person", photo(p.list_photos_by_person_filter(u, &[], &["cy".into()]).await.unwrap())),
             ("by file", photo(p.list_photos_by_file_ids(u, &["f-open".into(), "f-secret".into()]).await.unwrap())),
             ("album", self.albums.photo_ids_in_album(u, "album").unwrap()),
-            ("person", photo(p.list_photos_by_ids(u, &self.persons.get_photo_ids_for_person("ada", "u1").unwrap()).await.unwrap())),
             ("map", p.get_photo_map(u, None, 10).await.unwrap().items.into_iter().map(|i| i.id).collect()),
             ("memories", p.get_memories(u).await.unwrap().memories.into_iter().flat_map(|y| y.photos).map(|i| i.id).collect()),
             ("year in review", year.photos.into_iter().map(|i| i.id).collect()),
             ("free up space", p.get_backed_up_photos(u).await.unwrap().photos.into_iter().map(|i| i.id).collect()),
-            ("faces", FacesRepository::new(self.pool.clone()).list_faces_by_user("u1").unwrap().into_iter().map(|f| f.photo_id).collect()),
-            ("suggestions", SuggestionsRepository::new(self.pool.clone()).list_pending_for_user("u1").unwrap().into_iter().map(|s| s.face_id).collect()),
             ("Drive folder", folder("").into_iter().map(|f| f.id).collect()),
             ("Drive folder, photos", folder("type=photo").into_iter().map(|f| f.id).collect()),
             ("Drive recent", file(fs.list_recent_files("u1", 10, None).unwrap())),
@@ -194,14 +179,6 @@ const SEED: &str = "
                 '{\"latitude\":1,\"longitude\":1,\"device\":{\"liveVideoFileID\":\"f-secret-clip\"}}', '2026-01-01 00:00:00', '2026-01-01 00:00:00');
     INSERT INTO albums (id, user_id, title) VALUES ('album', 'u1', 'Trip');
     INSERT INTO album_photos (album_id, photo_id, added_at) VALUES ('album', 'open', '2026-01-01 00:00:00'), ('album', 'secret', '2026-01-02 00:00:00');
-    INSERT INTO persons (id, user_id, name, cover_face_id, cover_thumbnail, face_count)
-        VALUES ('ada', 'u1', 'Ada', 'ada-secret', 'SECRET', 2), ('ben', 'u1', 'Ben', 'ben-secret', 'SECRET', 1);
-    INSERT INTO faces (id, photo_id, bounding_box, thumbnail, person_id)
-        VALUES ('ada-open', 'open', '{}', 'OPEN', 'ada'), ('ada-secret', 'secret', '{}', 'SECRET', 'ada'),
-               ('ben-secret', 'secret', '{}', 'SECRET', 'ben'),
-               ('new-open', 'open', '{}', 'OPEN', NULL), ('new-secret', 'secret', '{}', 'SECRET', NULL);
-    INSERT INTO face_suggestions (id, face_id, person_id, confidence)
-        VALUES ('s1', 'new-open', 'ada', 0.5), ('s2', 'new-secret', 'ada', 0.5);
     INSERT INTO tags (id, user_id, name) VALUES ('tag', 'u1', 'tag');
     INSERT INTO file_tags (file_id, tag_id) SELECT id, 'tag' FROM files;
 ";
@@ -248,21 +225,11 @@ async fn trash_listings_leave_it_out_too() {
 }
 
 #[actix_web::test]
-async fn album_and_people_covers_are_never_cut_from_it() {
+async fn album_covers_are_never_cut_from_it() {
     let w = World::new();
     w.lock_secret();
     let album = w.albums.get_album(&w.user, "album").unwrap();
     assert_eq!((album.photo_count, album.cover_photo_id.as_deref()), (1, Some("open")));
-
-    let people = w.persons.list_persons("u1").unwrap();
-    // Ben is only on the locked photo.
-    assert_eq!((people.total, people.persons.len()), (1, 1));
-    let ada = &people.persons[0];
-    assert_eq!((ada.id.as_str(), ada.face_count), ("ada", 1));
-    assert_eq!(ada.cover_thumbnail.as_deref(), Some("OPEN"));
-    assert_eq!(ada.faces.len(), 1);
-    assert_eq!(w.persons.get_person_for_user("ben", "u1").err().unwrap().status, 404);
-    assert!(w.persons.get_relationships("u1").unwrap().relationships.is_empty());
 }
 
 #[actix_web::test]

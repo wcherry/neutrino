@@ -205,3 +205,65 @@ mod tests {
         assert_eq!(w.service.save("u1", 0, "", 1, b"x").unwrap_err().status, 400);
     }
 }
+
+#[cfg(test)]
+mod server_copy_tests {
+    use diesel::connection::SimpleConnection;
+    use diesel::prelude::*;
+    use diesel_migrations::MigrationHarness;
+
+    #[derive(diesel::QueryableByName)]
+    struct Count {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+
+    fn count(conn: &mut SqliteConnection, from: &str) -> i64 {
+        diesel::sql_query(format!("SELECT COUNT(*) AS n FROM {from}")).get_result::<Count>(conn).expect(from).n
+    }
+
+    /// The server's copy of who is in the photos goes, with the albums named after them. The photos,
+    /// the sealed copy and albums people made themselves stay.
+    #[test]
+    fn deleting_it_leaves_everything_else() {
+        let mut conn = SqliteConnection::establish(":memory:").unwrap();
+        conn.run_pending_migrations(crate::MIGRATIONS).unwrap();
+        // Back to before it, with something in every table.
+        conn.batch_execute(include_str!(
+            "../../../migrations/00173_photos__2026-12-30-000003_drop_server_faces/down.sql"
+        ))
+        .unwrap();
+        conn.batch_execute(
+            "INSERT INTO users (id, email, name, password_hash, created_at, role, totp_enabled)
+                 VALUES ('u', 'u@example.com', 'U', 'x', '2026-01-01 00:00:00', 'user', 0);
+             INSERT INTO photos (id, user_id, file_id, is_starred, is_archived, created_at, updated_at)
+                 VALUES ('p', 'u', 'f', 0, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00');
+             INSERT INTO persons (id, user_id, name) VALUES ('ann', 'u', 'Ann');
+             INSERT INTO faces (id, photo_id, bounding_box, person_id) VALUES ('face', 'p', '{}', 'ann');
+             INSERT INTO face_suggestions (id, face_id, person_id, confidence) VALUES ('s', 'face', 'ann', 0.5);
+             INSERT INTO training_signals (id, user_id, face_id, person_id, action) VALUES ('t', 'u', 'face', 'ann', 'accepted');
+             INSERT INTO user_recognition_thresholds (user_id) VALUES ('u');
+             INSERT INTO photo_people (user_id, version, size_bytes, wrapped_key, key_version, updated_at)
+                 VALUES ('u', 1, 1, 'k', 1, '2026-01-01');
+             INSERT INTO albums (id, user_id, title, is_auto, person_id) VALUES ('auto', 'u', 'Photos of Ann', 1, 'ann');
+             INSERT INTO albums (id, user_id, title) VALUES ('mine', 'u', 'Trip');
+             INSERT INTO album_photos (album_id, photo_id, added_at)
+                 VALUES ('auto', 'p', '2026-01-01 00:00:00'), ('mine', 'p', '2026-01-01 00:00:00');",
+        )
+        .unwrap();
+
+        conn.batch_execute(include_str!(
+            "../../../migrations/00173_photos__2026-12-30-000003_drop_server_faces/up.sql"
+        ))
+        .unwrap();
+
+        let gone = "sqlite_master WHERE name IN ('persons', 'faces', 'face_suggestions', \
+                    'training_signals', 'user_recognition_thresholds')";
+        assert_eq!(count(&mut conn, gone), 0);
+        assert_eq!(count(&mut conn, "albums"), 1);
+        assert_eq!(count(&mut conn, "albums WHERE id = 'mine'"), 1);
+        assert_eq!(count(&mut conn, "album_photos"), 1);
+        assert_eq!(count(&mut conn, "photos"), 1);
+        assert_eq!(count(&mut conn, "photo_people"), 1);
+    }
+}
