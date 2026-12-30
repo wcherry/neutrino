@@ -60,6 +60,7 @@ import { SignOutWithUnsentDialog } from '@/components/OfflineFiles/SignOutWithUn
 import { useDriveLiveUpdates } from '@/hooks/useDriveLiveUpdates';
 import { useSealMovesIntoLinks } from '@/hooks/useSealMovesIntoLinks';
 import { useClientSearch, type SearchHit } from '@/hooks/useClientSearch';
+import { useSealThumbnails } from '@/hooks/useSealThumbnails';
 import { useSearchIndexSync } from '@/hooks/useSearchIndexSync';
 import { useSearchIndexUpdates } from '@/hooks/useSearchIndexUpdates';
 import { driveSearchHref } from './drive/searchParams';
@@ -207,6 +208,7 @@ export function AppShellLayout({ children }: { children: React.ReactNode }) {
   // Nothing is searched server-side, so the local index has to be kept current
   // or the box would have nothing to match against.
   useSearchIndexSync(auth.status === 'ready' ? auth.user.id : undefined);
+  useSealThumbnails(auth.status === 'ready' ? auth.user.id : undefined);
   usePreferencesSync(auth.status === 'ready' ? auth.user.id : undefined);
 
   const isAdmin = auth.status === 'ready' ? (auth.user.isAdmin ?? false) : false;
