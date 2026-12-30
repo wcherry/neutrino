@@ -179,6 +179,8 @@ export interface FileVersionItem {
   sizeBytes: number;
   label: string | null;
   createdAt: string;
+  /** The file's `contentVersion` after saving this version. Only on the answer to that save. */
+  contentVersion?: number;
 }
 
 export interface ListVersionsResponse {

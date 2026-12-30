@@ -405,3 +405,97 @@ describe('useDiagramCollab — following without edit access', () => {
     expect(syncMessages(ws, 2)).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// The saved file wins: telling the server which version the room holds
+// ---------------------------------------------------------------------------
+
+const ASK_VERSION = new Uint8Array([3]);
+
+/** What was sent, in order: an edit, or the file version vouched for. */
+function trail(ws: FakeWebSocket): (string | number)[] {
+  return ws.sent.flatMap((bytes): (string | number)[] => {
+    const [type, offset] = readVarint(bytes, 0);
+    if (type === 3) return [readVarint(bytes, offset)[0]];
+    return type === 0 && readVarint(bytes, offset)[0] === 2 ? ['edit'] : [];
+  });
+}
+
+describe.each(['docs', 'diagrams'] as const)('file version — %s', (app) => {
+  async function open() {
+    const fileVersion: { current: number | undefined } = { current: undefined };
+    const onReplaced = vi.fn();
+    const ydoc = new Y.Doc();
+    let n = 0;
+    const hook = renderHook(() => {
+      const shared = { userName: 'Me', authToken: TOKEN, enabled: true, fileVersion, onReplaced };
+      /* eslint-disable react-hooks/rules-of-hooks -- `app` never changes within a test */
+      if (app === 'docs') {
+        usePresence({ ...shared, docId: 'd1', editor: null, ydoc });
+        return () => { ydoc.getText('content').insert(0, 'x'); };
+      }
+      const { broadcastDocument } = useDiagramCollab({ ...shared, diagramId: 'g1' });
+      return () => { broadcastDocument({ n: n++ } as never); };
+      /* eslint-enable react-hooks/rules-of-hooks */
+    });
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const ws = FakeWebSocket.instances[0];
+    await act(async () => { ws.onopen?.(); });
+    ws.sent = [];
+    const change = () => act(() => { hook.result.current(); });
+    return { hook, ws, fileVersion, onReplaced, change };
+  }
+
+  it('sends what it was holding back before vouching for a version', async () => {
+    const { ws, fileVersion, change } = await open();
+    fileVersion.current = 5;
+    change();
+    change();
+    fileVersion.current = 6; // saved
+    ws.sent = [];
+    await act(async () => { ws.receive(ASK_VERSION); });
+    expect(trail(ws)).toEqual(['edit', 6]);
+  });
+
+  it('vouches on the way out', async () => {
+    const { hook, ws, fileVersion, change } = await open();
+    fileVersion.current = 5;
+    change();
+    change();
+    ws.sent = [];
+    act(() => { hook.unmount(); });
+    expect(trail(ws)).toEqual(['edit', 5]);
+  });
+
+  it('does not vouch for content that came from the room, or as a viewer', async () => {
+    const { ws, fileVersion } = await open();
+    await act(async () => { ws.receive(ASK_VERSION); });
+    expect(trail(ws)).toEqual([]);
+    fileVersion.current = 5;
+    await act(async () => { ws.receive(READ_ONLY); });
+    await act(async () => { ws.receive(ASK_VERSION); });
+    expect(trail(ws)).toEqual([]);
+  });
+
+  it('says so when the file has replaced the room, and not when the socket just closes', async () => {
+    const { ws, onReplaced } = await open();
+    act(() => { ws.onclose?.({ code: 1006 }); });
+    expect(onReplaced).not.toHaveBeenCalled();
+    act(() => { ws.onclose?.({ code: 4409 }); });
+    expect(onReplaced).toHaveBeenCalledOnce();
+  });
+});
+
+it('vouches for the stored file as soon as it is put in an empty room', async () => {
+  const ydoc = new Y.Doc();
+  renderHook(() =>
+    usePresence({
+      docId: 'd1', userName: 'Me', authToken: TOKEN, editor: null, enabled: true, ydoc,
+      fileVersion: { current: 5 },
+    })
+  );
+  await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+  const ws = FakeWebSocket.instances[0];
+  act(() => { ydoc.getText('content').insert(0, 'stored'); });
+  expect(trail(ws)).toEqual(['edit', 5]);
+});

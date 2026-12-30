@@ -92,6 +92,21 @@ export function encodeAwarenessMessage(payload: Uint8Array): Uint8Array {
  */
 export const MESSAGE_READ_ONLY = 2;
 
+/**
+ * From the server: which version of the file does your copy hold? Back to it: this one. The server
+ * can't read the file, so an editor's answer is how it knows the room is not behind it
+ * (`src/shared/live_room.rs`).
+ */
+export const MESSAGE_FILE_VERSION = 3;
+
+/** "The room's copy, and everything I have sent, holds this `contentVersion` of the file." */
+export function encodeFileVersion(version: number): Uint8Array {
+  return encodeMessage(MESSAGE_FILE_VERSION, new Uint8Array(writeVarint(version)));
+}
+
+/** The close code when a newer saved file has replaced the room. */
+export const CLOSE_REPLACED = 4409;
+
 // ── Avatar color helpers ──────────────────────────────────────────────────────
 //
 // Mirrors Avatar's getColorIndex so presence cursors match avatar chips.

@@ -11,6 +11,7 @@ pub mod errors;
 pub mod file_events;
 pub mod helper;
 pub mod live_access;
+pub mod live_room;
 pub mod logger;
 pub mod mail;
 pub mod pagination;

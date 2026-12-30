@@ -9,7 +9,10 @@ import {
   encodeSyncStep1,
   encodeUpdate,
   encodeAwarenessMessage,
+  encodeFileVersion,
   MESSAGE_READ_ONLY,
+  MESSAGE_FILE_VERSION,
+  CLOSE_REPLACED,
   colorFromName,
   HEARTBEAT_INTERVAL_MS,
   STALE_TIMEOUT_MS,
@@ -64,6 +67,13 @@ interface UsePresenceOptions {
   enabled: boolean;
   /** Yjs document to sync with the backend collab server. */
   ydoc: Y.Doc;
+  /**
+   * The newest `contentVersion` of the file that this editor's copy holds: set when the stored
+   * file is loaded into it and after each save. Unset while the content came from the room.
+   */
+  fileVersion?: { readonly current: number | undefined };
+  /** The file was changed outside the room, so the room has closed and this copy is behind. */
+  onReplaced?: () => void;
 }
 
 export function usePresence({
@@ -73,6 +83,8 @@ export function usePresence({
   editor,
   enabled,
   ydoc,
+  fileVersion,
+  onReplaced,
 }: UsePresenceOptions): PresenceState {
   const [remoteUsers, setRemoteUsers] = useState<RemoteUser[]>([]);
   const [isConnected, setIsConnected] = useState(false);
@@ -83,6 +95,10 @@ export function usePresence({
   // room is shown the stored file from a copy the room never hears about.
   const sharedContentRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
+  const fileVersionRef = useRef(fileVersion);
+  fileVersionRef.current = fileVersion;
+  const onReplacedRef = useRef(onReplaced);
+  onReplacedRef.current = onReplaced;
   const clientIdRef = useRef<string>(
     Math.random().toString(36).slice(2) + Date.now().toString(36)
   );
@@ -106,8 +122,8 @@ export function usePresence({
    * Local edits are not broadcast while this client is alone in the room:
    * there is nobody to receive them, and the file itself is persisted by the
    * editor's own encrypted autosave, not by this socket. The server does keep
-   * the room's Y.Doc — it is what the next session is seeded from, and
-   * DocEditor prefers it over the stored file when it is non-empty — so the
+   * the room's Y.Doc — it is what the next session is seeded from while the
+   * stored file is unchanged, and DocEditor prefers it when non-empty — so the
    * held-back edits have to land before they can matter: when a peer arrives,
    * and when this session ends. Sending full state rather than the individual
    * updates is idempotent on the server, so flushing twice is harmless.
@@ -119,6 +135,21 @@ export function usePresence({
     pendingUpdatesRef.current = false;
     ws.send(encodeUpdate(Y.encodeStateAsUpdate(ydoc)));
   }, [ydoc]);
+
+  /**
+   * Tell the server which version of the file the room holds, having sent everything it needs to
+   * be true. Said when the file is put in an empty room, when asked, and before leaving. Saying
+   * too little is safe: the next person starts from the saved file.
+   */
+  const reportedVersionRef = useRef<number | undefined>(undefined);
+  const reportFileVersion = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN || readOnlyRef.current) return;
+    const version = fileVersionRef.current?.current;
+    if (version !== undefined) reportedVersionRef.current = version;
+    flushPendingUpdates();
+    if (version !== undefined) ws.send(encodeFileVersion(version));
+  }, [flushPendingUpdates]);
 
   const sendAwareness = useCallback(
     (cursor: { anchor: number; head: number } | null, disconnecting = false) => {
@@ -150,6 +181,7 @@ export function usePresence({
     seedSentRef.current = false;
     pendingUpdatesRef.current = false;
     sharedContentRef.current = false;
+    reportedVersionRef.current = undefined;
     readOnlyRef.current = false;
     setReadOnly(false);
 
@@ -197,6 +229,7 @@ export function usePresence({
       setSyncReady(false);
       setRemoteUsers([]);
       lastSeenRef.current.clear();
+      if (e.code === CLOSE_REPLACED) onReplacedRef.current?.();
     };
 
     ws.onerror = (e) => {
@@ -287,6 +320,8 @@ export function usePresence({
         setReadOnly(true);
         // Peers may have heard from us already, as somebody who could be the writer.
         sendAwarenessRef.current(null);
+      } else if (msgType === MESSAGE_FILE_VERSION) {
+        reportFileVersion();
       } else {
         console.warn('[collab] unknown message type:', msgType);
       }
@@ -312,12 +347,13 @@ export function usePresence({
       sharedContentRef.current = true;
       console.log('[collab] local Y.Doc update, sending to server, size:', update.length, 'bytes');
       ws.send(encodeUpdate(update));
+      if (reportedVersionRef.current === undefined) reportFileVersion();
     };
     ydoc.on('update', onYDocUpdate);
 
     return () => {
       ydoc.off('update', onYDocUpdate);
-      flushPendingUpdates();
+      reportFileVersion();
 
       if (ws.readyState === WebSocket.OPEN) {
         const leavePayload: AwarenessPayload = {
@@ -345,9 +381,14 @@ export function usePresence({
     const id = setInterval(() => {
       const sel = editor?.state.selection;
       sendAwareness(sel ? { anchor: sel.anchor, head: sel.head } : null);
+      // With company, keep the server up to date on saves too: whoever saved may be gone, without
+      // a goodbye, by the time somebody new needs to know.
+      if (hasPeersRef.current && fileVersionRef.current?.current !== reportedVersionRef.current) {
+        reportFileVersion();
+      }
     }, HEARTBEAT_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [enabled, authToken, editor, sendAwareness]);
+  }, [enabled, authToken, editor, sendAwareness, reportFileVersion]);
 
   // Stale cleanup: remove peers not heard from in 30s
   useEffect(() => {
@@ -383,11 +424,11 @@ export function usePresence({
   // still leaves the server's copy of the room current.
   useEffect(() => {
     const handleUnload = () => {
-      flushPendingUpdates();
+      reportFileVersion();
       sendAwarenessRef.current(null, true);
     };
     const handleVisibility = () => {
-      if (document.visibilityState === 'hidden') flushPendingUpdates();
+      if (document.visibilityState === 'hidden') reportFileVersion();
     };
     window.addEventListener('beforeunload', handleUnload);
     window.addEventListener('pagehide', handleUnload);
@@ -397,7 +438,7 @@ export function usePresence({
       window.removeEventListener('pagehide', handleUnload);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [flushPendingUpdates]);
+  }, [reportFileVersion]);
 
   // Broadcast cursor position on selection change
   useEffect(() => {
