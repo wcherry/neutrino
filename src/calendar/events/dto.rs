@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::availability::Availability;
+use crate::calendar::invitations::store::{Guest, InvitedBy};
 
 // ── Request types ─────────────────────────────────────────────────────────────
 
@@ -24,6 +25,10 @@ pub struct CreateEventRequest {
     pub calendar_id: Option<String>,
     /// How the event shows the user's time. Absent, busy.
     pub availability: Option<Availability>,
+    /// Invite the attendees: tell them, let them reply, and keep them told of changes. Absent,
+    /// `attendees` is only a list of addresses and nobody hears anything.
+    #[serde(default)]
+    pub invite_guests: bool,
 }
 
 #[derive(Debug, Default, Clone, Deserialize, ToSchema)]
@@ -42,6 +47,10 @@ pub struct UpdateEventRequest {
     /// calendar may be read-only, and one occurrence can't move on its own.
     pub calendar_id: Option<String>,
     pub availability: Option<Availability>,
+    /// Invite any attendees who have not been. Guests already invited are told of changes either
+    /// way. Not for one occurrence.
+    #[serde(default)]
+    pub invite_guests: bool,
 }
 
 /// "This and following": ends the series before the occurrence starting at `original_start_time`
@@ -107,6 +116,12 @@ pub struct EventResponse {
     pub calendar_id: Option<String>,
     /// How the event shows the user's time: busy, free, tentative or away (out of office).
     pub availability: Availability,
+    /// The attendees who were invited, and what they said. Only for the organiser.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<Guest>,
+    /// Set when somebody else invited the user to this event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<InvitedBy>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

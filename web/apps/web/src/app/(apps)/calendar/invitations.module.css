@@ -1,0 +1,66 @@
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-sm);
+}
+
+.item:last-child {
+  border-bottom: 0;
+}
+
+.title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.answers {
+  display: flex;
+  gap: 6px;
+}
+
+.answer {
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.answer:hover:not(:disabled) {
+  background: var(--color-surface-secondary);
+}
+
+.answer[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  background: var(--screen-primary-bg, var(--color-accent));
+  color: var(--screen-primary-fg, var(--palette-gray-100));
+}
+
+.guest {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.said {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+
+.failed {
+  color: var(--color-error);
+}

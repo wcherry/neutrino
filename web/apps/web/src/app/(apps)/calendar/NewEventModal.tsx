@@ -75,6 +75,13 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
     existingEvent?.availability ?? prefill?.availability ?? 'busy');
   const [attendees, setAttendees] = useState<string[]>(existingEvent?.attendees ?? prefill?.attendees ?? []);
   const [attendeeInput, setAttendeeInput] = useState('');
+  // Who saving with the box ticked would invite. It starts ticked for guests added here, not for
+  // ones already on the event: those may have come from an imported file.
+  const invited = new Set((existingEvent?.guests ?? []).filter((g) => !g.failed).map((g) => g.email));
+  const uninvited = scope === 'this' ? [] : attendees.filter((a) => !invited.has(a.trim().toLowerCase()));
+  const before = existingEvent?.attendees ?? prefill?.attendees ?? [];
+  const [inviteChoice, setInviteChoice] = useState<boolean | null>(null);
+  const inviteGuests = uninvited.length > 0 && (inviteChoice ?? !uninvited.some((a) => before.includes(a)));
   const [reminders, setReminders] = useState<ReminderEntry[]>([]);
   const [showAddAttachment, setShowAddAttachment] = useState(false);
   // Pending attachments for create mode (no eventId yet — applied after event creation)
@@ -175,6 +182,7 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
       location: location.trim() || null,
       availability,
       attendees,
+      ...(inviteGuests ? { inviteGuests } : {}),
       recurrenceRule: recurrenceRule(),
       timezone: allDay ? null : Intl.DateTimeFormat().resolvedOptions().timeZone,
     };
@@ -339,6 +347,12 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
                   </div>
                 ))}
               </div>
+            )}
+            {uninvited.length > 0 && (
+              <label className={styles.formHint}>
+                <input type="checkbox" checked={inviteGuests} onChange={(e) => setInviteChoice(e.target.checked)} />{' '}
+                Send an invitation to {uninvited.join(', ')}
+              </label>
             )}
           </div>
 

@@ -165,6 +165,7 @@ impl WelcomeMailer {
                 body: content.text,
                 html: Some(content.html),
                 headers: Vec::new(),
+                calendar: None,
             })
             .await
     }

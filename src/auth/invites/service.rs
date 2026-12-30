@@ -343,6 +343,7 @@ impl InviteService {
                     body: content.text,
                     html: Some(content.html),
                     headers: Vec::new(),
+                    calendar: None,
                 };
                 if let Err(e) = self.mailer.send(message).await {
                     tracing::error!(invite_id = %row.id, "could not send an invitation: {}", e);

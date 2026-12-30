@@ -207,6 +207,7 @@ async fn send_email(
         body: content.text,
         html: Some(content.html),
         headers: Vec::new(),
+        calendar: None,
     };
     match mailer.send(message).await {
         Ok(()) => {

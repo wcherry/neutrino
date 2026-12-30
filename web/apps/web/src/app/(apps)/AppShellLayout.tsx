@@ -113,6 +113,8 @@ function toTopbarResult(hit: SearchHit): TopbarSearchResult {
 function notificationHref(n: NotificationItem): string | undefined {
   const payload = n.payload as Record<string, string>;
   const { resourceType, resourceId, mimeType, teamId } = payload;
+  if (n.eventType === 'event_invited') return '/calendar?invitations=1';
+  if (n.eventType.startsWith('event_')) return '/calendar';
   if (!resourceId) return undefined;
   // A key request is answered from the team's Files; an approved one opens the file.
   if (n.eventType === 'team_key_approved') return `/open/file/${encodeURIComponent(resourceId)}`;

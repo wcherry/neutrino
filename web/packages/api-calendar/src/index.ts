@@ -36,6 +36,48 @@ export interface EventResponse {
   /** The calendar the event belongs to; see `calendarApi.listCalendars`. */
   calendarId?: string | null;
   availability?: Availability;
+  /** The attendees who were invited and what they said. Only the organiser is told. */
+  guests?: EventGuest[];
+  /** Set when somebody else invited the user: only they can change the event. */
+  invitation?: EventInvitedBy;
+}
+
+export type InvitationReply = 'pending' | 'accepted' | 'declined' | 'tentative';
+
+export interface EventGuest {
+  email: string;
+  reply: InvitationReply;
+  /** The invitation could not be delivered. */
+  failed: boolean;
+}
+
+export interface EventInvitedBy {
+  invitationId: string;
+  organizerName: string;
+  organizerEmail: string;
+  reply: InvitationReply;
+}
+
+/** An invitation as its guest sees it. */
+export interface InvitationResponse {
+  id: string;
+  organizerName: string;
+  organizerEmail: string;
+  /** The address that was invited. */
+  email: string;
+  reply: InvitationReply;
+  /** The event in the guest's own calendar, once they said yes or maybe. */
+  eventId: string | null;
+  event: {
+    title: string;
+    description: string | null;
+    location: string | null;
+    startTime: string;
+    endTime: string;
+    allDay: boolean;
+    timezone: string | null;
+    recurrenceRule: string | null;
+  };
 }
 
 export interface CreateEventRequest {
@@ -52,6 +94,8 @@ export interface CreateEventRequest {
   calendarId?: string | null;
   /** Absent, busy. */
   availability?: Availability;
+  /** Invite the attendees. Absent, they are only a list and nobody hears anything. */
+  inviteGuests?: boolean;
 }
 
 export interface UpdateEventRequest {
@@ -67,6 +111,8 @@ export interface UpdateEventRequest {
   /** Moves the event, and a repeating one's exceptions with it. Not for one occurrence. */
   calendarId?: string | null;
   availability?: Availability;
+  /** Invite attendees who have not been. Not for one occurrence. */
+  inviteGuests?: boolean;
 }
 
 /** "This and following": the new series' changes from the occurrence it starts at. */
@@ -455,6 +501,15 @@ export const calendarApi = {
     });
   },
 
+  /** Invitations to events still to come, soonest first, answered ones included. */
+  async listInvitations(): Promise<{ invitations: InvitationResponse[] }> {
+    return request('/api/v1/calendar/invitations');
+  },
+
+  async replyToInvitation(id: string, reply: InvitationReply): Promise<InvitationResponse> {
+    return request(`/api/v1/calendar/invitations/${id}/reply`, { method: 'POST', body: JSON.stringify({ reply }) });
+  },
+
   async getEvent(eventId: string): Promise<EventResponse> {
     return request<EventResponse>(`/api/v1/calendar/events/${eventId}`);
   },
@@ -802,4 +857,16 @@ export const calendarApi = {
       body: JSON.stringify({ connectionId }),
     });
   },
+};
+
+/** An invitation opened by the link in its email, signed in or not. */
+export const invitationLinkApi = {
+  read: (token: string) => request<InvitationResponse>('/api/v1/calendar/invitation-link', { headers: { 'X-Invitation-Token': token } }),
+  reply: (token: string, reply: InvitationReply) =>
+    request<InvitationResponse>('/api/v1/calendar/invitation-link/reply', {
+      method: 'POST', headers: { 'X-Invitation-Token': token }, body: JSON.stringify({ reply }),
+    }),
+  /** No more invitations from this server to the address the link was sent to. */
+  stop: (token: string) =>
+    request<void>('/api/v1/calendar/invitation-link/stop', { method: 'POST', headers: { 'X-Invitation-Token': token } }),
 };

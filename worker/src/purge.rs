@@ -79,6 +79,9 @@ const USER_OWNED_TABLES: &[(&str, &str)] = &[
     ("password_history", "user_id"),
     // Calendar
     ("events", "user_id"),
+    ("event_invitations", "organizer_id"),
+    ("event_invitations", "user_id"),
+    ("invitation_messages", "organizer_id"),
     ("reminders", "user_id"),
     ("calendar_connections", "user_id"),
     ("task_lists", "user_id"),

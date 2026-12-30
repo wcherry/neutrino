@@ -179,6 +179,42 @@ diesel::table! {
 }
 
 diesel::table! {
+    event_invitations (id) {
+        id -> Text,
+        event_id -> Text,
+        organizer_id -> Text,
+        email -> Text,
+        user_id -> Nullable<Text>,
+        reply -> Text,
+        told_reply -> Text,
+        guest_event_id -> Nullable<Text>,
+        sent_hash -> Nullable<Text>,
+        sequence -> Integer,
+        checked_at -> Nullable<Timestamp>,
+        attempts -> Integer,
+        next_try_at -> Nullable<Timestamp>,
+        withdrawn_at -> Nullable<Timestamp>,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    invitation_messages (id) {
+        id -> Text,
+        organizer_id -> Text,
+        email -> Text,
+        sent_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    invitation_blocks (email) {
+        email -> Text,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     calendar_connections (id) {
         id -> Text,
         user_id -> Text,
@@ -1506,6 +1542,9 @@ diesel::allow_tables_to_appear_in_same_query!(
     reminders,
     event_attachments,
     event_attendees,
+    event_invitations,
+    invitation_messages,
+    invitation_blocks,
     calendar_connections,
     task_lists,
     tasks,

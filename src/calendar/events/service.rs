@@ -1,4 +1,6 @@
+use crate::auth::email_verification::policy::VerificationMode;
 use crate::calendar::calendars::store as calendars;
+use crate::calendar::invitations::store::{self as invitations, Decorations};
 use crate::calendar::events::{
     attendees::AttendeesRepository,
     dto::{
@@ -25,6 +27,8 @@ pub const DELETED_RETENTION_DAYS: i64 = 90;
 pub struct EventsService {
     repo: Arc<EventsRepository>,
     attendees_repo: Arc<AttendeesRepository>,
+    /// Whether inviting people needs a verified address.
+    verification: VerificationMode,
 }
 
 impl EventsService {
@@ -32,7 +36,13 @@ impl EventsService {
         EventsService {
             repo,
             attendees_repo,
+            verification: VerificationMode::Off,
         }
+    }
+
+    pub fn with_verification(mut self, mode: VerificationMode) -> Self {
+        self.verification = mode;
+        self
     }
 
     pub fn list_events(
@@ -62,20 +72,31 @@ impl EventsService {
                 .collect();
             records.extend(self.repo.find_exceptions_of(&series)?);
         }
+        let decorations = self.decorations(&user.user_id);
         let events = records
             .into_iter()
             .filter(|r| in_calendars(r, calendars))
-            .map(|r| self.response(r))
+            .map(|r| self.response_with(r, &decorations))
             .collect();
         Ok(ListEventsResponse { events })
     }
 
+    fn decorations(&self, user_id: &str) -> Decorations {
+        self.repo.read(|c| Decorations::load(c, user_id)).unwrap_or_default()
+    }
+
     fn response(&self, record: EventRecord) -> EventResponse {
+        let decorations = self.decorations(&record.user_id);
+        self.response_with(record, &decorations)
+    }
+
+    fn response_with(&self, record: EventRecord, decorations: &Decorations) -> EventResponse {
         let attendees = self
             .attendees_repo
             .find_by_event(&record.id)
             .unwrap_or_default();
-        event_to_response(record, attendees)
+        let (guests, invitation) = decorations.of(&record);
+        EventResponse { guests, invitation, ..event_to_response(record, attendees) }
     }
 
     pub fn create_event(
@@ -90,7 +111,7 @@ impl EventsService {
         let saved = self.repo.transaction(|conn| {
             let calendar_id =
                 calendars::for_new_event(conn, &user.user_id, req.calendar_id.as_deref(), now)?;
-            series::insert(
+            let saved = series::insert(
                 conn,
                 NewEventRecord {
                     id: id.clone(),
@@ -113,11 +134,14 @@ impl EventsService {
                     calendar_id: Some(calendar_id),
                     availability: req.availability.unwrap_or_default().as_str().to_string(),
                 },
-            )
+            )?;
+            series::replace_attendees(conn, &id, &req.attendees)?;
+            if req.invite_guests {
+                invitations::invite(conn, self.verification, &saved, now)?;
+            }
+            Ok(saved)
         })?;
-        self.attendees_repo.replace_for_event(&id, &req.attendees)?;
-        let attendees = self.attendees_repo.find_by_event(&id).unwrap_or_default();
-        Ok(event_to_response(saved, attendees))
+        Ok(self.response(saved))
     }
 
     pub fn get_event(
@@ -146,6 +170,10 @@ impl EventsService {
         let updated = self.repo.transaction(|conn| {
             let before = series::find_live(conn, event_id, &user.user_id)?;
             calendars::ensure_writable(conn, &user.user_id, before.calendar_id.as_deref())?;
+            if invitations::guard_edit(conn, &before, &req)? {
+                // Theirs: which calendar it is in, and how it shows their time.
+                changes = UpdateEventRecord { availability: changes.availability.take(), updated_at: now, ..Default::default() };
+            }
             if before.is_exception() && sets_rule(&req) {
                 return Err(ApiError::bad_request(
                     "One occurrence of a repeating event can't repeat",
@@ -175,6 +203,9 @@ impl EventsService {
                     now,
                 )?;
             }
+            if req.invite_guests {
+                invitations::invite(conn, self.verification, &after, now)?;
+            }
             Ok(after)
         })?;
         Ok(self.response(updated))
@@ -202,6 +233,9 @@ impl EventsService {
         self.repo.transaction(|conn| {
             let record = series::find_live(conn, event_id, &user.user_id)?;
             calendars::ensure_writable(conn, &user.user_id, record.calendar_id.as_deref())?;
+            if record.is_exception() || from.is_some_and(|f| record.is_recurring() && f > record.start_time) {
+                invitations::guard_occurrence(conn, &record)?;
+            }
             if record.is_exception() {
                 let cancel = UpdateEventRecord {
                     cancelled: Some(true),
@@ -238,7 +272,8 @@ impl EventsService {
                 ..Default::default()
             };
             series::update(conn, event_id, &deleted)?;
-            series::delete_exceptions(conn, event_id, None, now)
+            series::delete_exceptions(conn, event_id, None, now)?;
+            invitations::copy_deleted(conn, &record, now)
         })
     }
 
@@ -255,6 +290,9 @@ impl EventsService {
             return Err(ApiError::bad_request(
                 "One occurrence of a repeating event can't repeat",
             ));
+        }
+        if req.invite_guests {
+            return Err(ApiError::bad_request("Invite guests to the whole series, not to one occurrence"));
         }
         let original = parse_dt(original_start)?;
         let now = Utc::now().naive_utc();
@@ -415,6 +453,10 @@ impl EventsService {
                 &Shape::of(&created, attendees),
                 now,
             )?;
+            invitations::carry_over(conn, series_id, &created, now)?;
+            if changes.invite_guests {
+                invitations::invite(conn, self.verification, &created, now)?;
+            }
             Ok(created)
         })?;
         Ok(self.response(created))
@@ -435,6 +477,7 @@ impl EventsService {
         self.repo.transaction(|conn| {
             let series = series::find_live(conn, series_id, &user.user_id)?;
             calendars::ensure_writable(conn, &user.user_id, series.calendar_id.as_deref())?;
+            invitations::guard_occurrence(conn, &series)?;
             let exception = series::find_live(conn, exception_id, &user.user_id)?;
             if exception.recurring_event_id.as_deref() != Some(series_id) {
                 return Err(ApiError::not_found("Event not found"));
@@ -463,6 +506,7 @@ impl EventsService {
             return Err(ApiError::bad_request("Not a repeating event"));
         }
         calendars::ensure_writable(conn, user_id, series.calendar_id.as_deref())?;
+        invitations::guard_occurrence(conn, &series)?;
         Ok(series)
     }
 
@@ -498,6 +542,7 @@ impl EventsService {
         if since < now - chrono::Duration::days(DELETED_RETENTION_DAYS) {
             return Ok(empty(true));
         }
+        let decorations = self.decorations(&user.user_id);
         let mut events = vec![];
         let mut deleted_ids = vec![];
         for record in self.repo.find_changed_since(&user.user_id, since)? {
@@ -507,7 +552,7 @@ impl EventsService {
             if record.deleted_at.is_some() {
                 deleted_ids.push(record.id);
             } else if query.exceptions || !record.is_exception() {
-                events.push(self.response(record));
+                events.push(self.response_with(record, &decorations));
             }
         }
         Ok(EventChangesResponse {
@@ -564,7 +609,7 @@ fn sets_rule(req: &UpdateEventRequest) -> bool {
         .is_some_and(|r| !r.is_empty())
 }
 
-fn parse_dt(s: &str) -> Result<NaiveDateTime, ApiError> {
+pub(crate) fn parse_dt(s: &str) -> Result<NaiveDateTime, ApiError> {
     s.parse::<chrono::DateTime<chrono::Utc>>()
         .map(|dt| dt.naive_utc())
         .or_else(|_| s.parse::<NaiveDateTime>())
@@ -593,6 +638,8 @@ fn event_to_response(r: EventRecord, attendees: Vec<String>) -> EventResponse {
         cancelled: r.cancelled,
         calendar_id: r.calendar_id,
         availability: Availability::from_stored(&r.availability),
+        guests: vec![],
+        invitation: None,
     }
 }
 
@@ -650,6 +697,7 @@ mod tests {
                 timezone: None,
                 calendar_id: None,
                 availability: None,
+                invite_guests: false,
             },
         )
         .expect("create")
@@ -847,6 +895,7 @@ mod tests {
                 timezone: None,
                 calendar_id: None,
                 availability: None,
+                invite_guests: false,
             },
         )
         .expect("create")
@@ -1314,6 +1363,7 @@ mod tests {
                     timezone: None,
                     calendar_id: Some(work.clone()),
                     availability: None,
+                    invite_guests: false,
                 },
             )
             .unwrap();
@@ -1338,6 +1388,7 @@ mod tests {
             timezone: None,
             calendar_id: Some(calendar_id.into()),
             availability: None,
+            invite_guests: false,
         };
         assert_eq!(
             svc.create_event(&ada, into(&holidays)).unwrap_err().status,

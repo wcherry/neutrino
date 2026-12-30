@@ -110,6 +110,14 @@ export default function PrivacyPage() {
         <li>your settings and preferences.</li>
       </ul>
 
+      <h3>Event invitations</h3>
+      <p>
+        If you invite someone to an event, we store their email address and their reply. If they have
+        no Neutrino account, we email them the event&apos;s details with your name and email address.
+        Every such email has a link to stop further invitations; we then keep the address only to
+        honour that. An address you add to an event without inviting it is sent nothing.
+      </p>
+
       <h3>Connected calendar accounts</h3>
       <p>
         If you connect a Google, Microsoft Outlook, Apple iCloud or Yahoo calendar, we store the access
