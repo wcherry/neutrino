@@ -159,7 +159,7 @@ leave a hole that should have been a `gap`.
   than 5 s old. Losing access closes the socket with code 1008, which the client takes as final.
   A check that fails (a database error) is not a refusal: it answers 503 at connect, and closes an
   open socket with 1011, and the client reconnects. Lists, diagrams (SVG ones too) and Word
-  documents and templates are relayed; only Lists uses it so far (issue #382). Another kind joins
+  documents and templates are relayed; Lists and Diagrams use it, Docs does not yet (issue #382). Another kind joins
   through `RELAYED_MIME_TYPES` in `src/relay/state.rs`.
 - **Limits**: 1 MiB per update and 16 KiB per presence message. Writes are refused (`LOG_FULL`)
   at 5,000 updates that have not been compacted, until a client compacts.

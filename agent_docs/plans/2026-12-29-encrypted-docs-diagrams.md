@@ -54,6 +54,7 @@ files and don't use live editing.
   left behind.
 
 ### PR 3: Diagrams (web)
+Done; the design is in `agent_docs/diagrams-live-editing.md`.
 - Hold shapes, connectors and pages as separate live fields, as Lists does with items, so edits to
   different shapes both survive. Undo only takes back your own edits.
 - Merge on a version conflict instead of asking the user to reload.

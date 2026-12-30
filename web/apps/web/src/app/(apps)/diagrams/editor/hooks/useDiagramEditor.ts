@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { useUndoRedo } from './useUndoRedo';
+import { withUniqueIds } from '../live/liveDiagram';
+import type { LiveDiagramHandle } from './useLiveDiagram';
 import type {
   DiagramDocument,
   DiagramShape,
@@ -114,7 +115,7 @@ export interface DiagramEditorActions {
   undo: () => void;
   redo: () => void;
 
-  // Full document replacement (for loading from server)
+  // Full document replacement (an import, or a template's starter content): one undoable edit
   setDocument: (doc: DiagramDocument) => void;
 }
 
@@ -192,18 +193,15 @@ const DEFAULT_SHAPE_SIZES: Partial<Record<ShapeType, { w: number; h: number }>> 
 // Hook
 // ---------------------------------------------------------------------------
 
-export function useDiagramEditor(initial: DiagramDocument): DiagramEditorState & DiagramEditorActions {
-  const { state: document, canUndo, canRedo, push, undo, redo, reset } = useUndoRedo<DiagramDocument>(initial);
-  const [activePageIndex, setActivePage] = usePageIndex(0);
+export function useDiagramEditor(
+  live: Pick<LiveDiagramHandle, 'document' | 'canUndo' | 'canRedo' | 'apply' | 'undo' | 'redo' | 'setViewport'>,
+): DiagramEditorState & DiagramEditorActions {
+  const { document, canUndo, canRedo, apply, undo, redo, setViewport } = live;
+  const [activePageIndex, setActivePage] = useActivePage(document.pages);
 
   const activePage = (): DiagramPage => document.pages[activePageIndex] ?? document.pages[0];
 
-  const updateDocument = useCallback(
-    (updater: (prev: DiagramDocument) => DiagramDocument) => {
-      push(updater);
-    },
-    [push],
-  );
+  const updateDocument = apply;
 
   const updatePage = useCallback(
     (pageId: string, updater: (prev: DiagramPage) => DiagramPage) => {
@@ -649,23 +647,14 @@ export function useDiagramEditor(initial: DiagramDocument): DiagramEditorState &
     [updatePage, document, activePageIndex],
   );
 
-  // ── Viewport ───────────────────────────────────────────────────────────────
-
-  const setViewport = useCallback(
-    (v: Partial<Viewport>) => {
-      // Viewport changes don't go into the undo stack
-      push({ ...document, viewport: { ...document.viewport, ...v } });
-    },
-    [document, push],
-  );
-
-  // ── Document reset ─────────────────────────────────────────────────────────
+  // ── Whole document ─────────────────────────────────────────────────────────
 
   const setDocument = useCallback(
     (doc: DiagramDocument) => {
-      reset(doc);
+      updateDocument(() => withUniqueIds(doc));
+      if (doc.viewport) setViewport(doc.viewport);
     },
-    [reset],
+    [updateDocument, setViewport],
   );
 
   return {
@@ -720,9 +709,23 @@ export function useDiagramEditor(initial: DiagramDocument): DiagramEditorState &
 }
 
 // ---------------------------------------------------------------------------
-// Simple page index state (separate from undo stack)
+// Active page
 // ---------------------------------------------------------------------------
-function usePageIndex(initial: number): [number, (i: number) => void] {
-  const [activePageIndex, setActivePage] = useState(initial);
-  return [activePageIndex, setActivePage];
+
+/**
+ * The page on screen, followed by id: somebody else can add or remove a page before it. When it
+ * is itself removed, the one that took its place is shown.
+ */
+function useActivePage(pages: DiagramPage[]): [number, (index: number) => void] {
+  const [active, setActive] = useState<{ id: string | undefined; index: number }>({ id: pages[0]?.id, index: 0 });
+  const found = pages.findIndex((p) => p.id === active.id);
+  const index = found >= 0 ? found : Math.max(0, Math.min(active.index, pages.length - 1));
+  const id = pages[index]?.id;
+  // Adjusting state while rendering, as React documents for state that follows a prop.
+  if (id !== active.id || index !== active.index) setActive({ id, index });
+
+  const setActivePage = useCallback((next: number) => {
+    setActive({ id: pages[next]?.id, index: next });
+  }, [pages]);
+  return [index, setActivePage];
 }

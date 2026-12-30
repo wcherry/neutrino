@@ -45,7 +45,8 @@ vi.mock('@neutrino/ui', async (importOriginal) => ({
 
 // Hoisted: `vi.mock` factories run before the module body, so a plain `const`
 // here would not exist yet when the factory below closes over it.
-const { autosaveEncryptedContent, createDiagram, getDiagram, dek } = vi.hoisted(() => ({
+const { autosaveEncryptedContent, createDiagram, getDiagram, dek, readBytes } = vi.hoisted(() => ({
+  readBytes: vi.fn(),
   autosaveEncryptedContent: vi.fn(() => Promise.resolve({ contentVersion: 2 })),
   createDiagram: vi.fn(),
   getDiagram: vi.fn(),
@@ -86,15 +87,9 @@ vi.mock('@neutrino/e2e-crypto', () => ({
   }),
 }));
 
-vi.mock('@/lib/api', () => ({
-  storageApi: {
-    downloadFile: vi.fn(() =>
-      Promise.resolve(new Blob([FOREIGN_SVG], { type: 'image/svg+xml' })),
-    ),
-  },
-  encryptionApi: { setFileKey: vi.fn() },
-  filesystemApi: { getFolderContents: vi.fn(() => Promise.resolve({ folders: [] })) },
-  useUser: () => ({ id: 'user-1', name: 'Test User' }),
+vi.mock('@neutrino/api-drive', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  driveReadBytes: (...a: unknown[]) => readBytes(...a),
 }));
 
 vi.mock('@/hooks/useEncryptedDocumentContent', () => ({
@@ -109,15 +104,6 @@ vi.mock('@/hooks/useEncryptedDocumentContent', () => ({
     isCreatingVersion: false,
     autosaveError: null,
     createVersionError: null,
-  }),
-}));
-
-vi.mock('../../app/(apps)/diagrams/editor/hooks/useDiagramCollab', () => ({
-  useDiagramCollab: () => ({
-    remoteUsers: [],
-    isConnected: false,
-    sendCursor: vi.fn(),
-    broadcastDocument: vi.fn(),
   }),
 }));
 
@@ -176,10 +162,7 @@ function makeWrapper() {
  * every setup names what it wants.
  */
 async function serveBody(text: string) {
-  const { storageApi } = await import('@/lib/api');
-  (storageApi.downloadFile as ReturnType<typeof vi.fn>).mockResolvedValue(
-    new Blob([text], { type: 'image/svg+xml' }),
-  );
+  readBytes.mockResolvedValue(new Uint8Array(new TextEncoder().encode(text)));
 }
 
 /** Point the editor at a file of the given id and format. */
@@ -275,58 +258,29 @@ describe('DiagramEditor — an SVG it did write', () => {
 });
 
 /**
- * The editor reads the file once before the DEK is in hand — the hook resolves
- * `dekResolved` true with no key while auth is still loading — and that read
- * goes through the plaintext `contentUrl` branch, so what it gets back is the
- * stored *ciphertext* as text.
- *
- * Those are bytes that do not parse as a diagram. Treating that as "somebody
- * else's artwork" made every encrypted SVG diagram unopenable: the refusal
- * latched, and the later read that could actually decrypt the file arrived too
- * late to undo it. Ciphertext cannot start with `<svg`, which is what separates
- * the two.
+ * With no key the stored bytes are ciphertext, which is nobody's artwork and no blank canvas
+ * either: a refusal would latch, and a canvas would be saved over the file once the key came.
  */
 describe('DiagramEditor — an SVG it cannot read yet', () => {
-  const realFetch = global.fetch;
-
   beforeEach(() => {
     vi.clearAllMocks();
     serve('svg-file-id', 'svg');
-    // No key: exactly the state of the first read, which then fetches the
-    // stored bytes directly and gets ciphertext.
     dek.current = null;
   });
 
-  afterEach(() => {
-    dek.current = new Uint8Array(32);
-    global.fetch = realFetch;
-  });
+  afterEach(() => { dek.current = new Uint8Array(32); });
 
-  it('does not call undecryptable bytes a foreign SVG', async () => {
-    global.fetch = vi.fn(async () => ({
-      ok: true,
-      text: async () => '\u00a7ciphertext-not-markup\u00ff',
-    })) as unknown as typeof fetch;
-
+  it('asks for the key instead of calling undecryptable bytes a foreign SVG', async () => {
+    await serveBody('\u00a7ciphertext-not-markup\u00ff');
     render(React.createElement(DiagramEditor), { wrapper: makeWrapper() });
-
-    await waitFor(() => expect(screen.getByTestId('diagram-canvas')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Unlock your encryption key/)).toBeTruthy());
     expect(screen.queryByText(/will not save over it/i)).toBeNull();
+    expect(screen.queryByTestId('diagram-canvas')).toBeNull();
   });
 
-  /**
-   * The other half of the same rule: a *plaintext* foreign SVG read on that
-   * same keyless pass is still refused. Narrowing the test to `looksLikeSvg`
-   * must not have narrowed away the protection it exists for.
-   */
   it('still refuses a foreign SVG it can read', async () => {
-    global.fetch = vi.fn(async () => ({
-      ok: true,
-      text: async () => FOREIGN_SVG,
-    })) as unknown as typeof fetch;
-
+    await serveBody(FOREIGN_SVG);
     render(React.createElement(DiagramEditor), { wrapper: makeWrapper() });
-
     await waitFor(() => expect(screen.getByText(/will not save over it/i)).toBeTruthy());
     expect(screen.queryByTestId('diagram-canvas')).toBeNull();
   });
@@ -335,7 +289,7 @@ describe('DiagramEditor — an SVG it cannot read yet', () => {
 /**
  * `/diagrams/editor` is a single route, so opening another diagram changes the
  * `id` without remounting this component. Everything the refused file left
- * behind therefore has to be cleared explicitly — and it must be, because the
+ * behind has to go (the editor is keyed on the id) — and it must, because the
  * refusal screen carries a button that navigates straight into a new diagram:
  * without the reset that diagram would open showing the *previous* file's
  * refusal and would be unable to save.

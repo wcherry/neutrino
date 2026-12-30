@@ -35,7 +35,7 @@ import { renderHook, act } from '@testing-library/react';
 import { request } from '@neutrino/api-core';
 import { diagramsAI } from '../../app/(apps)/diagrams/api';
 import { parseAiDiagramResponse } from '../../app/(apps)/diagrams/editor/ai/aiDiagramUtils';
-import { useDiagramEditor } from '../../app/(apps)/diagrams/editor/hooks/useDiagramEditor';
+import { useLocalEditor } from './editorHarness';
 import type { DiagramDocument } from '../../app/(apps)/diagrams/types';
 
 const mockRequest = request as ReturnType<typeof vi.fn>;
@@ -89,7 +89,7 @@ describe('parseAiDiagramResponse', () => {
 
 describe('useDiagramEditor.insertElements', () => {
   it('re-points connectors at the rewritten shape ids', () => {
-    const { result } = renderHook(() => useDiagramEditor(emptyDocument));
+    const { result } = renderHook(() => useLocalEditor(emptyDocument));
     const { shapes, connectors } = parseAiDiagramResponse({
       shapes: [{ id: 'a', label: 'Start' }, { id: 'b', label: 'End' }],
       connectors: [{ sourceId: 'a', targetId: 'b' }],
@@ -107,7 +107,7 @@ describe('useDiagramEditor.insertElements', () => {
   });
 
   it('inserts the whole diagram as one undo step', () => {
-    const { result } = renderHook(() => useDiagramEditor(emptyDocument));
+    const { result } = renderHook(() => useLocalEditor(emptyDocument));
     const { shapes, connectors } = parseAiDiagramResponse({
       shapes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
       connectors: [{ sourceId: 'a', targetId: 'b' }, { sourceId: 'b', targetId: 'c' }],
@@ -122,7 +122,7 @@ describe('useDiagramEditor.insertElements', () => {
   });
 
   it('drops a connector whose ends did not come with it', () => {
-    const { result } = renderHook(() => useDiagramEditor(emptyDocument));
+    const { result } = renderHook(() => useLocalEditor(emptyDocument));
     const { shapes, connectors } = parseAiDiagramResponse({
       shapes: [{ id: 'a' }],
       connectors: [{ sourceId: 'a', targetId: 'ghost' }],
@@ -131,5 +131,35 @@ describe('useDiagramEditor.insertElements', () => {
     act(() => result.current.insertElements(shapes, connectors));
 
     expect(result.current.document.pages[0].connectors).toHaveLength(0);
+  });
+});
+
+describe('useDiagramEditor pages', () => {
+  const blank = (id: string) => ({ id, name: id, shapes: [], connectors: [] });
+  const open = () => {
+    const { result } = renderHook(() => useLocalEditor({ ...emptyDocument, pages: ['a', 'b', 'c'].map(blank) }));
+    return { result, shown: () => result.current.document.pages[result.current.activePageIndex].id };
+  };
+
+  it('stays on its page when one before it goes, as when somebody else removes it', () => {
+    const { result, shown } = open();
+    act(() => result.current.setActivePage(1));
+    act(() => result.current.removePage('a'));
+    expect(shown()).toBe('b');
+  });
+
+  it('shows the page that took its place when its own goes', () => {
+    const { result, shown } = open();
+    act(() => result.current.setActivePage(2));
+    act(() => result.current.removePage('c'));
+    expect(shown()).toBe('b');
+  });
+
+  it('imports over the whole diagram as one step that can be undone', () => {
+    const { result } = open();
+    act(() => result.current.setDocument({ ...emptyDocument, pages: [blank('z')] }));
+    expect(result.current.document.pages.map((p) => p.id)).toEqual(['z']);
+    act(() => result.current.undo());
+    expect(result.current.document.pages.map((p) => p.id)).toEqual(['a', 'b', 'c']);
   });
 });

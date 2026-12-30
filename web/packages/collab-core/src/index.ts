@@ -2,7 +2,7 @@
 //
 // Shared wire protocol helpers for the y-websocket binary protocol used by
 // the backend collab server. Extracted from usePresence, useSheetPresence,
-// useSlidePresence, and useDiagramCollab to avoid duplication.
+// and useSlidePresence to avoid duplication.
 
 export function writeVarint(n: number): number[] {
   const bytes: number[] = [];
