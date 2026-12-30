@@ -511,7 +511,8 @@ export const sharingApi = {
   async createGuestSession(token: string, password?: string): Promise<GuestSessionResponse> {
     return request<GuestSessionResponse>(
       `/api/v1/share/${token}/session`,
-      { method: 'POST', body: JSON.stringify(password ? { password } : {}) },
+      // Keeps the cookie that comes with it, which opens the link's own download.
+      { method: 'POST', credentials: 'include', body: JSON.stringify(password ? { password } : {}) },
       { auth: 'none' },
     );
   },

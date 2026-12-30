@@ -532,3 +532,45 @@ test.describe('Folder link with a password', () => {
     await close(d, 'drawing');
   });
 });
+
+test.describe('File link with a password', () => {
+  /** Shares a text file by a link with a password; returns the link's token. */
+  async function shareFile(request: APIRequestContext): Promise<string> {
+    const owner = await registerAndLogin(request);
+    const upload = await request.post(`${BASE_URL}/api/v1/drive/files/upload`, {
+      headers: bearer(owner),
+      multipart: { file: { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') } },
+    });
+    const { id } = (await upload.json()) as { id: string };
+    const link = await request.put(`${BASE_URL}/api/v1/drive/files/${id}/share-link`, {
+      headers: bearer(owner),
+      data: { visibility: 'anyoneWithLink', role: 'viewer', password: PASSWORD },
+    });
+    expect(link.ok(), `create link: ${link.status()} ${await link.text()}`).toBeTruthy();
+    return ((await link.json()) as { token: string }).token;
+  }
+
+  // The `page` fixture fails the test if a session shows up in any address.
+  test('opens and downloads after the password, and only for that link', async ({ page, request }) => {
+    const [token, other] = [await shareFile(request), await shareFile(request)];
+    const preview = (t: string) => `${BASE_URL}/api/v1/share/${t}/preview`;
+    expect((await page.request.get(preview(token))).status()).toBe(401);
+
+    await page.goto(`${BASE_URL}/share?token=${token}`);
+    await page.getByLabel('Link password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Open' }).click();
+
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download' }).click();
+    const file = await (await download).path();
+    expect(fs.readFileSync(file, 'utf8')).toBe('hello');
+
+    await page.getByRole('button', { name: 'View' }).click();
+    await expect(page).toHaveURL(preview(token));
+    await expect(page.getByText('hello')).toBeVisible();
+
+    const cookies = await page.context().cookies(preview(token));
+    expect(cookies.find((c) => c.name === 'neutrino_link')).toMatchObject({ httpOnly: true, sameSite: 'Strict' });
+    expect((await page.request.get(preview(other))).status()).toBe(401);
+  });
+});

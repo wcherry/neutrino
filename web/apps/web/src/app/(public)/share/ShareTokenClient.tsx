@@ -196,8 +196,8 @@ export default function ShareTokenClient() {
   React.useEffect(() => {
     if (!isBookmark) return;
     let cancelled = false;
-    const query = bookmarkToken ? `?token=${encodeURIComponent(bookmarkToken)}` : '';
-    fetch(getShareDownloadUrl(token) + query)
+    const headers = bookmarkToken ? { Authorization: `Bearer ${bookmarkToken}` } : undefined;
+    fetch(getShareDownloadUrl(token), { headers })
       .then((r) => (r.ok ? readAtMost(r, MAX_LINK_FILE_BYTES) : Promise.reject(new Error(String(r.status)))))
       .then(async (bytes): Promise<SharedBookmark> => {
         // Too big to be a bookmark, whatever it is called: shown as the file it is.
@@ -309,10 +309,9 @@ export default function ShareTokenClient() {
   const expiresAt = formatExpiresAt(data.expiresAt);
   const editorApp = editorAppFor({ ...data, resourceName });
   const isPlainFile = data.resourceType === 'file' && !editorApp;
-  // A password-protected link's public download needs that link's session as the bearer.
-  const sessionQuery = unlocked ? `?token=${encodeURIComponent(unlocked.accessToken)}` : '';
-  const downloadUrl = getShareDownloadUrl(token) + sessionQuery;
-  const previewUrl = getSharePreviewUrl(token) + sessionQuery;
+  // For a link with a password, the cookie set with its session is what opens these.
+  const downloadUrl = getShareDownloadUrl(token);
+  const previewUrl = getSharePreviewUrl(token);
 
   const openLabel = editorApp ? OPEN_LABEL[editorApp] : 'Open in Drive';
   const showBookmark = isBookmark && bookmark?.kind !== 'large';

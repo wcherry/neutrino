@@ -28,12 +28,19 @@ pub fn read(req: &HttpRequest) -> Option<String> {
     req.cookie(NAME).map(|c| c.value().to_string()).filter(|v| !v.is_empty())
 }
 
-fn cookie(req: &HttpRequest, value: String, life: Duration) -> Cookie<'static> {
+/// A cookie scripts can't read, sent back only to `path` and only by this site's own pages.
+pub fn private(
+    req: &HttpRequest,
+    name: &'static str,
+    path: String,
+    value: String,
+    life: Duration,
+) -> Cookie<'static> {
     // The page's own address says whether it came over HTTPS, whatever a proxy in between does.
     let origin = req.headers().get(ORIGIN).and_then(|v| v.to_str().ok());
     let https = origin.map_or(req.connection_info().scheme() == "https", |o| o.starts_with("https://"));
-    Cookie::build(NAME, value)
-        .path(PATH)
+    Cookie::build(name, value)
+        .path(path)
         .http_only(true)
         .same_site(SameSite::Strict)
         .secure(https)
@@ -42,11 +49,11 @@ fn cookie(req: &HttpRequest, value: String, life: Duration) -> Cookie<'static> {
 }
 
 pub fn set(req: &HttpRequest, token: &str, secs: i64) -> Cookie<'static> {
-    cookie(req, token.to_string(), Duration::seconds(secs))
+    private(req, NAME, PATH.into(), token.to_string(), Duration::seconds(secs))
 }
 
 pub fn clear(req: &HttpRequest) -> Cookie<'static> {
-    cookie(req, String::new(), Duration::ZERO)
+    private(req, NAME, PATH.into(), String::new(), Duration::ZERO)
 }
 
 #[cfg(test)]
