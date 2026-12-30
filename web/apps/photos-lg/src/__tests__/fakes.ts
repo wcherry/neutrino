@@ -99,9 +99,14 @@ export class FakeServer {
         this.stalls--;
         return new Response(new ReadableStream({ start: (c) => c.enqueue(file.body.slice(0, 2)) }));
       }
-      return path.endsWith('/key') ? json({ encryptedFileKey: file.sealed, keyVersion: file.version }) : new Response(file.body as BodyInit);
+      return path.endsWith('/key') ? json({ encryptedFileKey: file.sealed, keyVersion: file.version }) : new Response(file.body as BodyInit, {
+        headers: this.keyWithCover && path.includes('/thumbnail') ? { 'x-file-key': file.sealed, 'x-file-key-version': String(file.version) } : {},
+      });
     });
   }
+
+  /** Off for an older server. */
+  keyWithCover = true;
 
   /** The access token stops working, as when it expires early or the server's secret changes. */
   forgetAccess(): void { this.access = 'none'; }

@@ -2,18 +2,13 @@
  * Sockets and images for the signed-in user, without the access token in an address: addresses end
  * up in logs, histories and copied links.
  */
-import { BASE_URL, request } from './client';
+import { BASE_URL } from './client';
 
 /** Opens a WebSocket. The token goes in the handshake; see `src/shared/auth/socket.rs`. */
 export function openSocket(path: string): WebSocket {
   const origin = BASE_URL || window.location.origin;
   const token = localStorage.getItem('access_token') ?? '';
   return new WebSocket(`${origin.replace(/^http/, 'ws')}${path}`, ['neutrino', `bearer.${token}`]);
-}
-
-/** A picture stored on the server, such as a file's thumbnail. */
-export function readStoredImage(src: string): Promise<Blob> {
-  return request<Blob>(src.slice(BASE_URL.length), {}, { responseType: 'blob' });
 }
 
 /** How many pictures stay loaded, so scrolling back doesn't fetch them again. */
@@ -45,5 +40,3 @@ export function createImageLoader(read: (src: string) => Promise<Blob>): (src: s
     return url;
   };
 }
-
-export const loadStoredImage = createImageLoader(readStoredImage);

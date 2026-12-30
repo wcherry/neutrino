@@ -17,6 +17,7 @@
 
 import { BASE_URL, request } from '@neutrino/api-core';
 import { encryptionApi, openFileKey, sealBytes, sharingApi } from './client';
+import { readThumbnail } from './thumbnails';
 import { generateThumbnailIfImage } from './encryptedWrites';
 import type {
   FileItem,
@@ -92,12 +93,14 @@ export const linkFolderApi = {
   },
 };
 
-/**
- * A file's cover thumbnail, read as a guest: the small unencrypted preview a file is uploaded with,
- * which the server gives a guest like any other file in the folder.
- */
+/** A file's cover thumbnail, read as a guest and opened with the link's key if it is sealed. */
 export function linkThumbnail(s: LinkSession, coverThumbnailUrl: string): Promise<Blob> {
-  return guest<Blob>(s, coverThumbnailUrl, {}, true);
+  const openKey = async ({ encryptedFileKey }: { encryptedFileKey: string }) => {
+    const { initSodium, openLinkFileKey } = await import('@neutrino/e2e-crypto');
+    await initSodium();
+    return openLinkFileKey(s.seed, encryptedFileKey);
+  };
+  return readThumbnail(coverThumbnailUrl, openKey, guestInit(s), { auth: 'none' });
 }
 
 /** Whether the URL's key is the one this link was made with. A mismatch opens nothing. */

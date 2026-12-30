@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildKeyFile, createKeyring, decryptFile, encryptFileKey, encryptFileNeb1, generateFileKey, initSodium, rotateKeyring, serializeKeyring, type Keyring } from '@neutrino/e2e-crypto';
+import { buildKeyFile, createKeyring, decryptFile, encryptFileKey, encryptFileNeb1, generateFileKey, initSodium, rotateKeyring, sealThumbnail, serializeKeyring, type Keyring } from '@neutrino/e2e-crypto';
 import sodium from 'libsodium-wrappers';
 import { Session, SessionEnded, Stalled, headerSafe, type Saved } from '../session';
 import { CODE_MILLIS, Setup, type SetupState } from '../setup';
@@ -135,6 +135,18 @@ describe('a TV that is set up', () => {
     const session = (await Session.restore(new Vault<Saved>()))!, dek = generateFileKey(), body = new Uint8Array(100).fill(7);
     server.files.set('f', { sealed: encryptFileKey(dek, old.publicKey), version: 1, body: encryptFileNeb1(body, dek) });
     expect(await open(session, 'f')).toEqual(body);
+  });
+
+  it('opens a sealed cover with the key sent along, or asks an older server for it', async () => {
+    const session = await paired(), dek = generateFileKey(), cover = new Uint8Array([0xff, 0xd8, 0xff, 5]);
+    const entry = ring.entries.at(-1)!;
+    server.files.set('f', { sealed: encryptFileKey(dek, entry.publicKey), version: entry.version, body: sealThumbnail(cover, dek) });
+    for (const sent of [true, false]) {
+      server.keyWithCover = sent;
+      expect(await session.cover('f', '/api/v1/drive/files/f/thumbnail?v=1')).toEqual(cover);
+    }
+    server.files.get('f')!.body = cover;
+    expect(await session.cover('f', '/api/v1/drive/files/f/thumbnail?v=2')).toEqual(cover);
   });
 
   it('refreshes once for requests made together, and saves the new token', async () => {

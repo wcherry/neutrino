@@ -359,7 +359,7 @@ async fn put_file_thumbnail(
         .to_string();
     state
         .storage_service
-        .set_cover_thumbnail(&file_id, &body, &mime_type)?;
+        .set_cover_thumbnail(&file_id, &body, &mime_type, false)?;
     Ok(HttpResponse::NoContent().finish())
 }
 
