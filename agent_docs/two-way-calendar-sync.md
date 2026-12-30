@@ -7,7 +7,7 @@ It is off until somebody turns it on, per account, in Settings → Calendar.
 |---|---|
 | Google | yes |
 | Apple, Yahoo (CalDAV) | yes |
-| Outlook | not yet |
+| Outlook | yes |
 
 Code: `src/calendar/connections/two_way/`. `engine.rs` decides what to do and knows no provider;
 each provider implements `Remote` (`mod.rs`).
@@ -98,6 +98,35 @@ in the zone they were written in, even one that only the file explains.
 
 There is no further permission to ask for: an app password can always write.
 
+## Outlook
+
+`two_way/outlook.rs`, over Microsoft Graph v1.0. Much of what matters here Microsoft doesn't
+document, so the code relies on as little as it can:
+
+- **Reading.** `calendarView/delta` says which events may have changed, and each is then read whole:
+  a series with `cancelledOccurrences` and `exceptionOccurrences`. An id that a delta says is gone and
+  that nobody here knows may be a deleted occurrence, so every known series is read again. With no
+  changes a sync is one request.
+- **A delta link goes on covering the time it was first asked about.** The saved cursor starts with
+  a date, 180 days on, after which everything is read afresh.
+- **Ids.** An occurrence is `<series id>#20261006T190000Z` here. Outlook's own id for it changes when
+  it does, and a deleted one has none.
+- **Repeat rules** are converted in `recurrence.rs`, both ways. Outlook can't say every rule (the 1st
+  and the 15th of each month, for one): an event with such a rule stays only in Neutrino, and
+  Settings says so. A series there that repeats in a way we don't know is read-only.
+- **Zones** come by their Windows names; `windows_zones.rs` has the IANA zone of each, from CLDR.
+- **A deleted occurrence can't be brought back** in Graph. It is deleted here again, and Settings
+  says so.
+- **`If-Match` isn't documented** for events, so it isn't used. The event is read just before it is
+  written, which leaves a moment in which a change to *the same part* there could be written over.
+- **Notes** are asked for as text. Writing them replaces the formatted ones, so they are only
+  written when it is the notes that changed: a meeting's join link lives there.
+- An event's id changes when it is moved to another calendar in Outlook. It counts as deleted, since
+  only the default calendar is synced.
+
+Permission is `Calendars.Read` at first, and `Calendars.ReadWrite` when two-way sync is turned on.
+Accounts connected before this have both.
+
 ## When
 
 `ConnectionsService::run_sender` looks every 10 seconds for two-way accounts with a changed event.
@@ -130,4 +159,4 @@ Restarting the server ends the sign-ins under way.
 - Guests are never sent from here. Neutrino has its own invitations (`calendar-invitations.md`).
 - Google's primary calendar only, as before.
 - Changes to an event of a *previous* account that is still in the calendar stay in Neutrino.
-- Tentative and out of office go to Google as busy.
+- Tentative and out of office go to Google as busy. The others know them.

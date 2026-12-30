@@ -9,10 +9,15 @@ pub mod engine;
 pub mod fields;
 pub mod google;
 pub mod links;
+pub mod outlook;
+mod recurrence;
+mod windows_zones;
 #[cfg(test)]
 mod caldav_tests;
 #[cfg(test)]
 mod fake_google;
+#[cfg(test)]
+mod outlook_tests;
 #[cfg(test)]
 mod tests;
 

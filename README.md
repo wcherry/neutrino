@@ -271,7 +271,7 @@ which is how Docker/Kubernetes secrets are mounted — e.g. `JWT_SECRET_PATH=/ru
 | `STORAGE_ENCRYPTION_KEY` | *(optional)* | Base64 32 bytes; enables AES-GCM at-rest encryption for the server-side private store |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(optional)* | Google OAuth, for calendar sync. The consent screen needs the scopes `openid`, `email`, `calendar.events.readonly` and `calendar.events` |
 | `GOOGLE_REDIRECT_URI` | `<origin>/calendar/settings/oauth/google/callback` | Google OAuth redirect URI. Derived from the address the browser reached the app on, so it normally needs no setting — register that URL in the Google console. Set it only to override |
-| `OUTLOOK_CLIENT_ID` / `OUTLOOK_CLIENT_SECRET` | *(optional)* | Microsoft OAuth, for calendar sync |
+| `OUTLOOK_CLIENT_ID` / `OUTLOOK_CLIENT_SECRET` | *(optional)* | Microsoft OAuth, for calendar sync. The app registration needs the delegated permissions `Calendars.Read`, `Calendars.ReadWrite`, `User.Read` and `offline_access` |
 | `OUTLOOK_REDIRECT_URI` | `<origin>/calendar/settings/oauth/outlook/callback` | Microsoft OAuth redirect URI, derived the same way — register that URL in the Azure portal |
 | `ANTHROPIC_API_KEY` | *(deprecated)* | No longer read. The AI features take their provider and API key from **Settings → AI Assistant**, per user — see [AI features](#ai-features) |
 | `MAIL_TRANSPORT` | *(inferred)* | How notification email goes out: `resend`, `smtp` or `outbox`. Unset, it is `resend` if `RESEND_API_KEY` is set, else `smtp` if `SMTP_HOST` is, else `outbox`. A transport that is chosen but missing a required setting stops the server at startup |

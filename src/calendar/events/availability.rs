@@ -101,6 +101,15 @@ impl Availability {
             _ => Availability::Busy,
         }
     }
+
+    pub fn to_outlook(self) -> &'static str {
+        match self {
+            Availability::Busy => "busy",
+            Availability::Free => "free",
+            Availability::Tentative => "tentative",
+            Availability::Away => "oof",
+        }
+    }
 }
 
 #[cfg(test)]
