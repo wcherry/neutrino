@@ -32,7 +32,7 @@ export function neutrinoDestination(url: string, origin: string = window.locatio
 }
 
 /** The kinds' MIME types, each generation of them (`NeutrinoAppLink.Kind.mimeTypes`). */
-const MIMES: Record<Exclude<AppLinkKind, 'file'>, string[]> = {
+const MIMES: Record<Exclude<AppLinkKind, 'file' | 'photo'>, string[]> = {
   note: ['text/markdown'],
   doc: [OOXML_MIME.docx, 'application/x-neutrino-doc', 'application/vnd.neutrino.doc'],
   sheet: [OOXML_MIME.xlsx, 'application/x-neutrino-sheet', 'application/vnd.neutrino.sheet'],
@@ -44,7 +44,7 @@ const MIMES: Record<Exclude<AppLinkKind, 'file'>, string[]> = {
 /** The app that owns `mimeType`, or `file` when no Neutrino editor claims it. */
 export function kindForMime(mimeType: string | null | undefined): AppLinkKind {
   const normalized = (mimeType ?? '').split(';')[0].trim().toLowerCase();
-  return (APP_LINK_KINDS.find((k) => k !== 'file' && MIMES[k].includes(normalized)) as AppLinkKind | undefined) ?? 'file';
+  return APP_LINK_KINDS.find((k) => k !== 'file' && k !== 'photo' && MIMES[k].includes(normalized)) ?? 'file';
 }
 
 /**

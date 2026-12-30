@@ -47,7 +47,7 @@ export default function OpenLinkClient() {
       return;
     }
 
-    // `/open/file/<id>` names a file without saying what it is, so the server has to.
+    // `/open/file/<id>` and `/open/photo/<id>` name a file without saying what it is, so the server has to.
     let cancelled = false;
     storageApi
       .getFileMetadata(id)

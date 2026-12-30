@@ -106,6 +106,21 @@ async fn apple_app_site_association() -> impl Responder {
         .body(APPLE_APP_SITE_ASSOCIATION)
 }
 
+/// The Android half: which apps may open this site's `/open/…` links without asking.
+///
+/// Each app is named with the SHA-256 fingerprints of the certificates its releases are signed
+/// with. Until one is filled in, Android opens that app's links in the browser. With Play App
+/// Signing, take the fingerprint from the Play Console (App integrity), not from the upload key.
+/// Which paths an app takes is in its own manifest.
+const ANDROID_ASSET_LINKS: &str = include_str!("../static/assetlinks.json");
+
+#[get("/.well-known/assetlinks.json")]
+async fn android_asset_links() -> impl Responder {
+    HttpResponse::Ok()
+        .content_type("application/json")
+        .body(ANDROID_ASSET_LINKS)
+}
+
 // ── Health check ─────────────────────────────────────────────────────────────
 
 #[get("/health")]
@@ -1677,6 +1692,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             // Universal Links. Registered ahead of the static web app below, which would
             // otherwise answer this path with index.html.
             .service(apple_app_site_association)
+            .service(android_asset_links)
             // CalDAV (`/.well-known/caldav`, `/dav`), likewise ahead of the static web app.
             .configure(calendar::dav::configure)
             // All /api/v1 routes in a single scope — multiple scopes with the same
@@ -1830,7 +1846,7 @@ mod tests {
             assert!(body.get("applinks").is_some(), "missing applinks key");
         }
 
-        /// The three claims the iOS apps depend on. `NeutrinoAppLink.swift` mints
+        /// The claims the iOS apps depend on. `NeutrinoAppLink.swift` mints
         /// `/open/<kind>/<id>` links in each repository; if a pattern here stops matching, those
         /// links open Safari instead of the app, and nothing reports it.
         #[actix_web::test]
@@ -1843,6 +1859,9 @@ mod tests {
             for (app_id, path) in [
                 ("46KWJJ63FU.com.neutrino.notes", "/open/note/*"),
                 ("46KWJJ63FU.com.neutrino.docs", "/open/doc/*"),
+                ("46KWJJ63FU.com.neutrino.sheets", "/open/sheet/*"),
+                ("46KWJJ63FU.com.neutrino.slides", "/open/slide/*"),
+                ("46KWJJ63FU.com.neutrino.photos", "/open/photo/*"),
                 ("46KWJJ63FU.com.neutrino.drive", "/open/file/*"),
             ] {
                 let entry = details
@@ -1861,17 +1880,61 @@ mod tests {
             }
         }
 
-        /// Two apps claiming the same pattern makes routing a coin flip, and the AASA document is
-        /// the only place that constraint exists.
+        /// iOS asks the installed apps in the order they are listed. Drive also takes the links of
+        /// apps that may not be installed, so it has to come after them.
         #[actix_web::test]
-        async fn no_path_is_claimed_twice() {
+        async fn only_drive_claims_a_path_twice_and_it_comes_last() {
             let body: serde_json::Value = test::read_body_json(get().await).await;
+            let details = body["applinks"]["details"].as_array().unwrap();
+            let (last, others) = details.split_last().unwrap();
+            assert_eq!(last["appIDs"][0], "46KWJJ63FU.com.neutrino.drive");
             let mut seen: Vec<String> = Vec::new();
-            for detail in body["applinks"]["details"].as_array().unwrap() {
+            for detail in others {
                 for component in detail["components"].as_array().unwrap() {
                     let path = component["/"].as_str().unwrap().to_string();
                     assert!(!seen.contains(&path), "{path} is claimed more than once");
                     seen.push(path);
+                }
+            }
+        }
+    }
+
+    mod android_asset_links {
+        use super::*;
+
+        #[actix_web::test]
+        async fn names_every_android_app_that_opens_links() {
+            let app = test::init_service(App::new().service(android_asset_links)).await;
+            let req = test::TestRequest::get()
+                .uri("/.well-known/assetlinks.json")
+                .to_request();
+            let resp = test::call_service(&app, req).await;
+            assert_eq!(resp.status(), 200);
+            assert_eq!(
+                resp.headers().get("content-type").unwrap(),
+                "application/json"
+            );
+
+            let body: serde_json::Value = test::read_body_json(resp).await;
+            let statements = body.as_array().unwrap();
+            let packages: Vec<_> = statements
+                .iter()
+                .map(|s| s["target"]["package_name"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                packages,
+                ["drive", "docs", "sheets", "notes", "photos"].map(|a| format!("com.neutrino.{a}"))
+            );
+            // A malformed fingerprint makes Android ignore the statement without a word.
+            for statement in statements {
+                for print in statement["target"]["sha256_cert_fingerprints"]
+                    .as_array()
+                    .unwrap()
+                {
+                    let bytes: Vec<_> = print.as_str().unwrap().split(':').collect();
+                    assert_eq!(bytes.len(), 32, "{print} is not a SHA-256 fingerprint");
+                    assert!(bytes.iter().all(|b| b.len() == 2
+                        && b.chars().all(|c| matches!(c, '0'..='9' | 'A'..='F'))));
                 }
             }
         }

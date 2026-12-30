@@ -42,9 +42,9 @@ describe('MIME_FOR_KIND', () => {
     expect(MIME_FOR_KIND.drawing).toBe('application/x-neutrino-drawing');
   });
 
-  it('covers every kind except file', () => {
+  it('covers every kind that names a format', () => {
     const covered = Object.keys(MIME_FOR_KIND).sort();
-    const expected = APP_LINK_KINDS.filter((k) => k !== 'file').slice().sort();
+    const expected = APP_LINK_KINDS.filter((k) => k !== 'file' && k !== 'photo').slice().sort();
     expect(covered).toEqual(expected);
   });
 });
@@ -60,13 +60,14 @@ describe('hrefForKind', () => {
   });
 
   /** `file` carries no format, so only the server can say where it goes. */
-  it('defers on the generic file kind', () => {
+  it('defers on a file or a photo', () => {
     expect(hrefForKind('file', 'f1')).toBeNull();
+    expect(hrefForKind('photo', 'f1')).toBeNull();
   });
 
-  it('resolves every non-file kind to somewhere', () => {
+  it('resolves every other kind to somewhere', () => {
     for (const kind of APP_LINK_KINDS) {
-      if (kind === 'file') continue;
+      if (kind === 'file' || kind === 'photo') continue;
       expect(hrefForKind(kind, 'f1')).toBeTruthy();
     }
   });
