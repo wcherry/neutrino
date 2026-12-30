@@ -564,6 +564,7 @@ async fn main() -> std::io::Result<()> {
     // Google, Outlook and Apple calendars are pulled every 15 minutes, as well as when a user
     // asks. The first sweep waits a full period, so a restart doesn't hit every provider at once,
     // and a slow sweep delays the next rather than letting missed ones fire back to back.
+    tokio::spawn(cal_connections_service.clone().run_sender());
     let sync_connections_service = cal_connections_service;
     tokio::spawn(async move {
         let period = std::time::Duration::from_secs(15 * 60);

@@ -122,6 +122,10 @@ pub struct EventResponse {
     /// Set when somebody else invited the user to this event.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invitation: Option<InvitedBy>,
+    /// The event came from a provider that doesn't let this account change it. Writes to it are
+    /// refused, as they are to anything in a read-only calendar.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

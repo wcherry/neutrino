@@ -40,6 +40,8 @@ export interface EventResponse {
   guests?: EventGuest[];
   /** Set when somebody else invited the user: only they can change the event. */
   invitation?: EventInvitedBy;
+  /** Its provider doesn't let this account change it (somebody else's meeting, for one). */
+  readOnly?: boolean;
 }
 
 export type InvitationReply = 'pending' | 'accepted' | 'declined' | 'tentative';
@@ -148,6 +150,8 @@ export interface CalendarResponse {
   isDefault: boolean;
   /** Connection calendars: the provider, `google`, `outlook` or `apple`. */
   source: string | null;
+  /** Connection calendars: changes to its events are sent back to the account. */
+  twoWay?: boolean;
   /** Holiday calendars: ISO 3166-1 alpha-2. */
   country: string | null;
   /** Holiday calendars: a region of the country, as `date-holidays` names it. */
@@ -450,6 +454,12 @@ export interface ConnectionResponse {
   provider: ConnectionProvider;
   email: string | null;
   caldavUrl: string | null;
+  /** Changes made here are sent back to the account. */
+  twoWay: boolean;
+  /** Whether this provider's calendar can be synced both ways at all. */
+  twoWayAvailable: boolean;
+  /** The last change the provider would not take, in words for the user. */
+  writeError: string | null;
   expiresAt: string | null;
   syncCursor: string | null;
   createdAt: string;
@@ -473,10 +483,14 @@ export interface CreateYahooConnectionRequest {
 
 export interface CompleteGoogleOAuthRequest {
   code: string;
+  /** From the redirect. It shows the server that this user started the sign-in. */
+  state: string;
 }
 
 export interface CompleteOutlookOAuthRequest {
   code: string;
+  /** From the redirect. It shows the server that this user started the sign-in. */
+  state: string;
 }
 
 export interface TriggerSyncResponse {
@@ -823,10 +837,10 @@ export const calendarApi = {
    * and calls this method to exchange it for tokens on the backend.
    * This endpoint is authenticated with the user's existing JWT.
    */
-  async completeGoogleOAuth(code: string): Promise<ConnectionResponse> {
+  async completeGoogleOAuth(code: string, state: string): Promise<ConnectionResponse> {
     return request<ConnectionResponse>('/api/v1/calendar/connections/google/complete', {
       method: 'POST',
-      body: JSON.stringify({ code } satisfies CompleteGoogleOAuthRequest),
+      body: JSON.stringify({ code, state } satisfies CompleteGoogleOAuthRequest),
     });
   },
 
@@ -839,10 +853,10 @@ export const calendarApi = {
    * {@link calendarApi.completeGoogleOAuth}, called by the callback page with the
    * code Microsoft put in the URL and the user's existing JWT.
    */
-  async completeOutlookOAuth(code: string): Promise<ConnectionResponse> {
+  async completeOutlookOAuth(code: string, state: string): Promise<ConnectionResponse> {
     return request<ConnectionResponse>('/api/v1/calendar/connections/outlook/complete', {
       method: 'POST',
-      body: JSON.stringify({ code } satisfies CompleteOutlookOAuthRequest),
+      body: JSON.stringify({ code, state } satisfies CompleteOutlookOAuthRequest),
     });
   },
 
@@ -862,6 +876,17 @@ export const calendarApi = {
 
   async disconnectConnection(connectionId: string): Promise<void> {
     return request<void>(`/api/v1/calendar/connections/${connectionId}`, { method: 'DELETE' });
+  },
+
+  /**
+   * Turns two-way sync on or off. Answers with an `authUrl` to send the browser to when the
+   * account has yet to allow changes; it is on once that comes back.
+   */
+  async setTwoWaySync(connectionId: string, enabled: boolean): Promise<{ connection: ConnectionResponse; authUrl?: string }> {
+    return request(`/api/v1/calendar/connections/${connectionId}/two-way`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
   },
 
   async triggerSync(connectionId: string): Promise<TriggerSyncResponse> {

@@ -328,11 +328,13 @@ impl EventsRepository {
         )
         .bind::<diesel::sql_types::Timestamp, _>(cutoff)
         .execute(&mut conn)?;
-        diesel::delete(events::table.filter(events::deleted_at.lt(cutoff)))
+        let purged = diesel::delete(events::table.filter(events::deleted_at.lt(cutoff)))
             .execute(&mut conn)
             .map_err(|e| {
                 tracing::error!("DB purge deleted events error: {:?}", e);
                 ApiError::internal("Database error")
-            })
+            })?;
+        crate::calendar::connections::two_way::links::purge(&mut conn)?;
+        Ok(purged)
     }
 }

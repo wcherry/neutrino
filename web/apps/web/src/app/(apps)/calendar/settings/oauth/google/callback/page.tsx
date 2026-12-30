@@ -48,7 +48,7 @@ export default function GoogleOAuthCallbackPage() {
     }
 
     calendarApi
-      .completeGoogleOAuth(code)
+      .completeGoogleOAuth(code, searchParams.get('state') ?? '')
       .then(() => {
         setStatus('success');
         // Give the user a moment to see the success state, then navigate back.

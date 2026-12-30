@@ -2,7 +2,7 @@
 //! service can make them inside the transaction that writes the event.
 
 use crate::calendar::calendars::model::{CalendarRecord, NewCalendarRecord, CONNECTION, LOCAL};
-use crate::schema::calendars;
+use crate::schema::{calendar_connections, calendars};
 use crate::shared::ApiError;
 use chrono::NaiveDateTime;
 use diesel::prelude::*;
@@ -123,6 +123,15 @@ pub fn provider_calendar(
         })
         .execute(conn)?;
     find_it(conn)?.ok_or_else(|| ApiError::internal("Provider calendar missing"))
+}
+
+/// The providers whose accounts `user_id` syncs both ways.
+pub fn two_way_providers(conn: &mut SqliteConnection, user_id: &str) -> Result<Vec<String>, ApiError> {
+    Ok(calendar_connections::table
+        .filter(calendar_connections::user_id.eq(user_id))
+        .filter(calendar_connections::two_way.eq(true))
+        .select(calendar_connections::provider)
+        .load(conn)?)
 }
 
 /// Refuses a write to an event in a read-only calendar. An event with no calendar is one deleted

@@ -227,6 +227,24 @@ diesel::table! {
         updated_at -> Timestamp,
         email -> Nullable<Text>,
         caldav_url -> Nullable<Text>,
+        two_way -> Bool,
+        can_write -> Bool,
+        pushed_at -> Nullable<Timestamp>,
+        write_error -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    calendar_links (event_id) {
+        event_id -> Text,
+        user_id -> Text,
+        provider -> Text,
+        external_id -> Nullable<Text>,
+        series_external_id -> Nullable<Text>,
+        create_key -> Text,
+        read_only -> Bool,
+        local_base -> Nullable<Text>,
+        remote_base -> Nullable<Text>,
     }
 }
 
@@ -1603,6 +1621,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     invitation_messages,
     invitation_blocks,
     calendar_connections,
+    calendar_links,
     task_lists,
     tasks,
     task_attachments,

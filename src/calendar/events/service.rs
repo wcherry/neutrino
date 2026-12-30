@@ -1,5 +1,6 @@
 use crate::auth::email_verification::policy::VerificationMode;
 use crate::calendar::calendars::store as calendars;
+use crate::calendar::connections::two_way::links;
 use crate::calendar::invitations::store::{self as invitations, Decorations};
 use crate::calendar::events::{
     attendees::AttendeesRepository,
@@ -96,7 +97,8 @@ impl EventsService {
             .find_by_event(&record.id)
             .unwrap_or_default();
         let (guests, invitation) = decorations.of(&record);
-        EventResponse { guests, invitation, ..event_to_response(record, attendees) }
+        let read_only = decorations.is_read_only(&record);
+        EventResponse { guests, invitation, read_only, ..event_to_response(record, attendees) }
     }
 
     pub fn create_event(
@@ -170,6 +172,7 @@ impl EventsService {
         let updated = self.repo.transaction(|conn| {
             let before = series::find_live(conn, event_id, &user.user_id)?;
             calendars::ensure_writable(conn, &user.user_id, before.calendar_id.as_deref())?;
+            links::ensure_writable(conn, &before)?;
             if invitations::guard_edit(conn, &before, &req)? {
                 // Theirs: which calendar it is in, and how it shows their time.
                 changes = UpdateEventRecord { availability: changes.availability.take(), updated_at: now, ..Default::default() };
@@ -233,6 +236,7 @@ impl EventsService {
         self.repo.transaction(|conn| {
             let record = series::find_live(conn, event_id, &user.user_id)?;
             calendars::ensure_writable(conn, &user.user_id, record.calendar_id.as_deref())?;
+            links::ensure_writable(conn, &record)?;
             if record.is_exception() || from.is_some_and(|f| record.is_recurring() && f > record.start_time) {
                 invitations::guard_occurrence(conn, &record)?;
             }
@@ -477,6 +481,7 @@ impl EventsService {
         self.repo.transaction(|conn| {
             let series = series::find_live(conn, series_id, &user.user_id)?;
             calendars::ensure_writable(conn, &user.user_id, series.calendar_id.as_deref())?;
+            links::ensure_writable(conn, &series)?;
             invitations::guard_occurrence(conn, &series)?;
             let exception = series::find_live(conn, exception_id, &user.user_id)?;
             if exception.recurring_event_id.as_deref() != Some(series_id) {
@@ -506,6 +511,7 @@ impl EventsService {
             return Err(ApiError::bad_request("Not a repeating event"));
         }
         calendars::ensure_writable(conn, user_id, series.calendar_id.as_deref())?;
+        links::ensure_writable(conn, &series)?;
         invitations::guard_occurrence(conn, &series)?;
         Ok(series)
     }
@@ -640,6 +646,7 @@ fn event_to_response(r: EventRecord, attendees: Vec<String>) -> EventResponse {
         availability: Availability::from_stored(&r.availability),
         guests: vec![],
         invitation: None,
+        read_only: false,
     }
 }
 

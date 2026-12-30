@@ -117,10 +117,16 @@ export default function PrivacyPage() {
       <h3>Connected calendar accounts</h3>
       <p>
         If you connect a Google, Microsoft Outlook, Apple iCloud or Yahoo calendar, we store the access
-        credentials that let the Service read and update that calendar for you: an OAuth token
+        credentials that let the Service use that calendar for you: an OAuth token
         for Google and Microsoft, or the app password you enter for Apple or Yahoo. We copy your
         events into your Neutrino calendar and refresh them periodically while the account is
         connected. Disconnecting the account in Settings deletes the stored credentials.
+      </p>
+      <p>
+        We change nothing in the connected account unless you turn on sending your changes back,
+        in Settings. While that is on, the events you add, change or delete in that account&apos;s
+        calendar in Neutrino are sent to the provider, which may tell the events&apos; guests. We
+        ask Google for permission to change events only when you turn it on.
       </p>
       <p>
         Neutrino&apos;s use and transfer of information received from Google APIs adheres to the{' '}
