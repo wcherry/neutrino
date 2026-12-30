@@ -35,5 +35,5 @@ Addresses end up in logs, histories and copied links, so the access token is nev
   an `HttpOnly` cookie, `neutrino_link`, sent only to that link's own addresses.
 - **The request log** leaves out queries, which also hold password reset and invitation codes.
 
-The server still accepts `?token=` for apps that haven't been updated. The browser tests fail if the
+The server refuses `?token=`. The browser tests fail if the
 web app ever does it (`e2e/fixtures/base.ts`).

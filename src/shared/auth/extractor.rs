@@ -39,45 +39,22 @@ pub fn pat_not_allowed() -> ApiError {
     )
 }
 
-/// The token a request carries: the `Authorization: Bearer` header, or the `?token=` query
-/// parameter (direct download URLs). A personal access token is refused in the query outright,
-/// so one never ends up in an access log, and refused in the header here (`pat_not_allowed`).
-pub fn bearer_or_query_token(req: &HttpRequest) -> Result<String, ApiError> {
-    let token = if let Some(auth_header) = req.headers().get("Authorization") {
-        let header_str = auth_header
-            .to_str()
-            .map_err(|_| ApiError::unauthorized("Invalid Authorization header"))?;
-        let token = header_str
-            .strip_prefix("Bearer ")
-            .ok_or_else(|| ApiError::unauthorized("Authorization header must use Bearer scheme"))?
-            .to_string();
-        if pat::is_pat(&token) {
-            return Err(pat_not_allowed());
-        }
-        token
-    } else {
-        let query = req.query_string();
-        let token = query
-            .split('&')
-            .find_map(|pair| {
-                let mut parts = pair.splitn(2, '=');
-                let key = parts.next()?;
-                let val = parts.next()?;
-                if key == "token" {
-                    Some(val.to_string())
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
-        if pat::is_pat(&token) {
-            return Err(ApiError::unauthorized(
-                "Access tokens are accepted only in the Authorization header",
-            ));
-        }
-        token
-    };
-    Ok(token)
+/// The token in a request's `Authorization: Bearer` header. Never one in the address, which ends up
+/// in logs. A personal access token is refused here (`pat_not_allowed`).
+pub fn bearer_token(req: &HttpRequest) -> Result<String, ApiError> {
+    let header = req
+        .headers()
+        .get("Authorization")
+        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?
+        .to_str()
+        .map_err(|_| ApiError::unauthorized("Invalid Authorization header"))?;
+    let token = header
+        .strip_prefix("Bearer ")
+        .ok_or_else(|| ApiError::unauthorized("Authorization header must use Bearer scheme"))?;
+    if pat::is_pat(token) {
+        return Err(pat_not_allowed());
+    }
+    Ok(token.to_string())
 }
 
 fn extract_user(req: &HttpRequest) -> Result<AuthenticatedUser, ApiError> {
@@ -85,7 +62,7 @@ fn extract_user(req: &HttpRequest) -> Result<AuthenticatedUser, ApiError> {
         .app_data::<web::Data<Arc<TokenService>>>()
         .ok_or_else(|| ApiError::internal("Token service unavailable"))?;
 
-    let token = bearer_or_query_token(req)?;
+    let token = bearer_token(req)?;
     let claims = token_service.validate_access_token(&token)?;
 
     Ok(AuthenticatedUser {
@@ -113,6 +90,8 @@ mod tests {
         let jwt = service.generate_access_token_with_admin("u1", "a@b.c", false).unwrap();
         let ok = user(TestRequest::default().insert_header(("Authorization", format!("Bearer {jwt}"))));
         assert_eq!(ok.unwrap().user_id, "u1");
+        let in_address = user(TestRequest::with_uri(&format!("/x?token={jwt}")));
+        assert_eq!(in_address.err().map(|e| e.status), Some(401));
     }
 
     #[test]
