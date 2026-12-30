@@ -118,8 +118,9 @@ the rows before it and rebuilds the file after it. The rebuild needs free disk s
 database, once.
 
 - A copy written after its file's last save may hold an edit the file doesn't have. The server can't
-  tell, because the file is encrypted. The log names those files at the upgrade. To see them before
-  upgrading, and open and save each in the web app:
+  tell, because the file is encrypted. The log names those files at the upgrade. Such an edit can
+  only be rescued before the web app moves to the relay: that version no longer reads the copies. So
+  run this first, then open each file in the old web app, change something, and wait for the save:
 
   ```sql
   SELECT s.file_id, f.name FROM doc_yjs_state s JOIN files f ON f.id = s.file_id
