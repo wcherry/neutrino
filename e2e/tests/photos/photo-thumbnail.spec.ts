@@ -153,7 +153,7 @@ test.describe('Photo thumbnail generation', () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(thumbRes.ok(), `fetching the thumbnail must succeed: ${thumbRes.status()}`).toBeTruthy();
-    expect(thumbRes.headers()['content-type']).toContain('image/');
+    expect(thumbRes.headers()['content-type']).toBe('application/vnd.neutrino.sealed-thumbnail');
     expect(thumbRes.headers()['cache-control']).toContain('immutable');
     expect((await thumbRes.body()).length, 'thumbnail must not be empty').toBeGreaterThan(0);
   });
