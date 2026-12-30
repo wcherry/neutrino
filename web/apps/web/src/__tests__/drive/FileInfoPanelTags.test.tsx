@@ -72,7 +72,7 @@ function renderPanel(focusTags = false) {
   });
   return render(
     <QueryClientProvider client={client}>
-      <FileInfoPanel file={FILE} onClose={vi.fn()} focusTags={focusTags} />
+      <FileInfoPanel file={FILE} focusTags={focusTags} />
     </QueryClientProvider>,
   );
 }

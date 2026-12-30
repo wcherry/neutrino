@@ -16,7 +16,7 @@ import { useDocumentPreview } from '@/hooks/useDocumentPreview';
 
 const image = new Blob(['jpeg'], { type: 'image/jpeg' });
 
-function setup(render = vi.fn(async () => image), canEdit = true) {
+function setup(render = vi.fn(async (): Promise<Blob | null> => image), canEdit = true) {
   const hook = renderHook(() => useDocumentPreview('file-1', { render, canEdit }));
   return { preview: () => hook.result.current, render };
 }
@@ -108,7 +108,7 @@ describe('useDocumentPreview', () => {
   });
 
   it('stores nothing when the editor has nothing to draw', async () => {
-    const { preview, render } = setup(vi.fn(async () => null));
+    const { preview, render } = setup(vi.fn(async (): Promise<Blob | null> => null));
     preview().loaded('page-1', false);
     await waitFor(() => expect(render).toHaveBeenCalled());
     await settle();

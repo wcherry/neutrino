@@ -48,7 +48,7 @@ class ApiClientError extends Error {
   }
 }
 
-const downloadFileMock = vi.fn(() =>
+const downloadFileMock = vi.fn((..._args: unknown[]) =>
   Promise.reject(new ApiClientError(409, 'NO_CONTENT', 'File has no content')),
 );
 

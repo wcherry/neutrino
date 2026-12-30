@@ -138,7 +138,7 @@ function setupHook() {
     sheetsRowHeightsRef: { current: [new Map()] },
     activeSheetIndexRef: { current: 0 },
     sheetNamesRef: { current: ['Sheet1'] },
-    sheetColorsRef: { current: [null] },
+    sheetColorsRef: { current: [null] as (string | null)[] },
     flushActiveSheet: vi.fn(),
     setData: vi.fn(),
     setColWidths: vi.fn(),

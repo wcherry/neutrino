@@ -148,7 +148,7 @@ vi.mock('@neutrino/sheet-embed', () => ({
  * test can put the editor on either side of that fork; the container itself is
  * covered by `__tests__/ooxml/container.test.ts`.
  */
-const mockReadNeutrinoModel = vi.fn<[], Promise<string | null>>(() => Promise.resolve(null));
+const mockReadNeutrinoModel = vi.fn<() => Promise<string | null>>(() => Promise.resolve(null));
 vi.mock('@/lib/ooxmlContainer', () => ({
   readNeutrinoModel: () => mockReadNeutrinoModel(),
   readLiveState: () => Promise.resolve(null),

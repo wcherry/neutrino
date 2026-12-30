@@ -59,7 +59,7 @@ const extractNoteTextMock = vi.fn((raw: string) => raw);
 
 vi.mock('@/lib/noteFiles', () => ({
   listAllNotes: (...args: unknown[]) => listAllNotesMock(...args),
-  extractNoteText: (...args: unknown[]) => extractNoteTextMock(...args),
+  extractNoteText: (raw: string) => extractNoteTextMock(raw),
 }));
 
 const getBacklinksMock = vi.fn();

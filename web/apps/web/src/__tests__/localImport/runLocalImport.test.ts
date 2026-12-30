@@ -225,8 +225,8 @@ describe('runLocalImportStep — per product', () => {
     (h.deps as { linkMotionPairs?: unknown }).linkMotionPairs = linkMotionPairs;
 
     await run(h, 'Photos', [
-      planned('Trip/IMG_1.HEIC', 'image/heic', 'media'),
-      planned('Trip/IMG_1.MOV', 'video/quicktime', 'media'),
+      planned('Trip/IMG_1.HEIC', 'Photos', { mimeType: 'image/heic' }),
+      planned('Trip/IMG_1.MOV', 'Photos', { mimeType: 'video/quicktime' }),
     ]);
 
     expect(linkMotionPairs).toHaveBeenCalledTimes(1);
@@ -239,8 +239,8 @@ describe('runLocalImportStep — per product', () => {
     const linkMotionPairs = vi.fn(async () => 0);
     (h.deps as { linkMotionPairs?: unknown }).linkMotionPairs = linkMotionPairs;
     await run(h, 'Photos', [
-      planned('IMG_1.HEIC', 'image/heic', 'media'),
-      planned('IMG_1.MOV', 'video/quicktime', 'media'),
+      planned('IMG_1.HEIC', 'Photos', { mimeType: 'image/heic' }),
+      planned('IMG_1.MOV', 'Photos', { mimeType: 'video/quicktime' }),
     ]);
     expect(linkMotionPairs).not.toHaveBeenCalled();
   });
