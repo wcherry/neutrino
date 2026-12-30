@@ -3,16 +3,13 @@
 import React, { useState } from 'react';
 import { ColorPickerPopover } from '@neutrino/ui';
 import type { DiagramDocument, DiagramPage, Viewport } from '../../types';
-import { exportSVG, exportPNG, exportJPEG, exportPNGCropped, exportJPEGCropped, exportSVGCropped, exportJSON, exportMermaid, triggerDownload, withDiagramSource } from './exportUtils';
+import { RASTER_SIZE_SCALE, exportSVG, exportPNG, exportJPEG, exportPNGCropped, exportJPEGCropped, exportSVGCropped, exportJSON, exportMermaid, triggerDownload, withDiagramSource } from './exportUtils';
 import { useDismiss } from '@neutrino/commands';
 import styles from './ExportDialog.module.css';
 
 export type ExportFormat = 'png' | 'jpeg' | 'svg' | 'json' | 'mermaid';
 export type RasterSize = 'xl' | 'large' | 'medium' | 'small';
 
-export const RASTER_SIZE_SCALE: Record<RasterSize, number> = {
-  xl: 6, large: 4, medium: 2, small: 1,
-};
 
 interface ExportDialogProps {
   document: DiagramDocument;

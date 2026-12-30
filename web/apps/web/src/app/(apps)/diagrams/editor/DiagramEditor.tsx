@@ -7,8 +7,8 @@ import React, {
   useState,
 } from 'react';
 import type { ExportFormat, RasterSize } from './io/ExportDialog';
-import { RASTER_SIZE_SCALE } from './io/ExportDialog';
-import { exportPNGCropped, exportJPEGCropped, exportSVGCropped, triggerDownload, withDiagramSource } from './io/exportUtils';
+import { RASTER_SIZE_SCALE, exportPNGCropped, exportJPEGCropped, exportSVGCropped, triggerDownload, withDiagramSource } from './io/exportUtils';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEditorExit } from '@/lib/editorReturn';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -23,7 +23,6 @@ import {
 } from '@neutrino/api-diagrams';
 import { useUser } from '@neutrino/auth';
 import { encryptionApi, type FileItem } from '@/lib/api';
-import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { useDiagramEditor } from './hooks/useDiagramEditor';
@@ -34,24 +33,28 @@ import { DiagramToolbar } from './DiagramToolbar';
 import { ShapePanel } from './ShapePanel';
 import { PropertiesPanel } from './PropertiesPanel';
 import { PagePanel } from './PagePanel';
-import { CommentsPanel } from './collab/CommentsPanel';
-import { DataPanel } from './data/DataPanel';
-import { ExportDialog } from './io/ExportDialog';
-import { ImportDialog } from './io/ImportDialog';
 import { svgAsImageDocument, svgDataUrl, svgPictureIndex } from './io/svgFormat';
 import { pageToPng, selectionPage, selectionSize } from './io/selectionImage';
 import { useDocumentPreview } from '@/hooks/useDocumentPreview';
 import { blobToPreviewJpeg } from '@/lib/documentPreview';
 import { writeCanvasClip } from '@/lib/canvasClipboard';
-import { SaveAsDialog, type SaveAsOptions } from '@/components/SaveAsDialog';
-import { MermaidPanel } from './developer/MermaidPanel';
-import { AiDiagramPanel } from './ai/AiDiagramPanel';
+import type { SaveAsOptions } from '@/components/SaveAsDialog';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 import type { DiagramDocument, EditorSelection, SelectionMode, FreehandStroke, DiagramShape, DiagramConnector } from '../types';
 import type { LayoutAlgorithm } from './layout/layoutEngine';
 import { useCommands, useDismiss } from '@neutrino/commands';
 import styles from './DiagramEditor.module.css';
 import { useAccessRevocation } from '@/hooks/useAccessRevocation';
+
+// Loaded when first opened.
+const ShareDialog = dynamic(() => import('@/app/(apps)/drive/ShareDialog').then((m) => m.ShareDialog), { ssr: false });
+const CommentsPanel = dynamic(() => import('./collab/CommentsPanel').then((m) => m.CommentsPanel), { ssr: false });
+const DataPanel = dynamic(() => import('./data/DataPanel').then((m) => m.DataPanel), { ssr: false });
+const ExportDialog = dynamic(() => import('./io/ExportDialog').then((m) => m.ExportDialog), { ssr: false });
+const ImportDialog = dynamic(() => import('./io/ImportDialog').then((m) => m.ImportDialog), { ssr: false });
+const MermaidPanel = dynamic(() => import('./developer/MermaidPanel').then((m) => m.MermaidPanel), { ssr: false });
+const AiDiagramPanel = dynamic(() => import('./ai/AiDiagramPanel').then((m) => m.AiDiagramPanel), { ssr: false });
+const SaveAsDialog = dynamic(() => import('@/components/SaveAsDialog').then((m) => m.SaveAsDialog), { ssr: false });
 
 // ---------------------------------------------------------------------------
 // Export region selection overlay
