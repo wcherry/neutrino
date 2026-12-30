@@ -526,6 +526,7 @@ async fn main() -> std::io::Result<()> {
         pool: pool.clone(),
         secret: config.jwt_secret.clone(),
     });
+    let cal_export_state = web::Data::new(calendar::export::CalendarExportState { pool: pool.clone() });
     let cal_calendars_service = Arc::new(CalendarsService::new(pool.clone()));
     let cal_calendars_state = web::Data::new(calendar::calendars::api::CalendarsApiState {
         calendars_service: cal_calendars_service.clone(),
@@ -1514,6 +1515,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(auth::access_tokens::api::AccessTokensApiDoc::openapi());
         doc.merge(calendar::events::api::EventsApiDoc::openapi());
         doc.merge(calendar::invitations::api::InvitationsApiDoc::openapi());
+        doc.merge(calendar::export::CalendarExportApiDoc::openapi());
         doc.merge(calendar::task_places::api::TaskPlacesApiDoc::openapi());
         doc.merge(calendar::reminders::api::RemindersApiDoc::openapi());
         doc.merge(calendar::attachments::api::AttachmentsApiDoc::openapi());
@@ -1618,6 +1620,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .app_data(cal_calendars_state.clone())
             .app_data(cal_events_state.clone())
             .app_data(cal_invitations_state.clone())
+            .app_data(cal_export_state.clone())
             .app_data(cal_task_places_state.clone())
             .app_data(cal_reminders_state.clone())
             .app_data(cal_attachments_state.clone())

@@ -12,12 +12,14 @@
  */
 
 import { createHash } from 'node:crypto';
+import sodium from 'libsodium-wrappers';
 import { describe, it, expect, beforeAll } from 'vitest';
 import {
   initSodium,
   generateFileKey,
   encryptFile,
   decryptFile,
+  decryptFileInPieces,
   encryptFileNeb1,
   decryptNeb1,
   decryptPhotosChunked,
@@ -237,5 +239,56 @@ describe('a Node Buffer', () => {
       expect(decryptNeb1Chunk(blob.subarray(0, 44), layout, i, blob.subarray(offset, offset + length), dek)[0]).toBe(7);
     }
     expect(blob.equals(before)).toBe(true);
+  });
+});
+
+describe('decryptFileInPieces', () => {
+  const read = async (blob: Uint8Array, dek: Uint8Array) => {
+    const parts: Uint8Array[] = [];
+    for await (const part of decryptFileInPieces(new Blob([blob as Uint8Array<ArrayBuffer>]), dek)) parts.push(part);
+    return { parts, all: new Uint8Array(Buffer.concat(parts)) };
+  };
+  const body = (n: number) => Uint8Array.from({ length: n }, (_, i) => (i * 7) % 251);
+
+  it.each([NEB1_ALG_SEQUENTIAL, NEB1_ALG_SEEKABLE])('gives alg %i a chunk at a time', async (alg) => {
+    const dek = generateFileKey();
+    for (const size of [0, 1, 4096, 10_000]) {
+      const { parts, all } = await read(encryptFileNeb1(body(size), dek, 4096, alg), dek);
+      expect(all).toEqual(body(size));
+      expect(parts).toHaveLength(Math.max(1, Math.ceil(size / 4096)));
+    }
+  });
+
+  it('reads a v0 body whole, and one longer than a Photos chunk', async () => {
+    const dek = generateFileKey();
+    for (const size of [0, 100, (1 << 20) + 500]) expect((await read(encryptFile(body(size), dek), dek)).all).toEqual(body(size));
+  });
+
+  it('reads the Photos layout a chunk at a time', async () => {
+    const dek = generateFileKey();
+    const plain = body((2 << 20) + 5);
+    const { state, header } = sodium.crypto_secretstream_xchacha20poly1305_init_push(dek);
+    const chunks = [0, 1, 2].map((i) => sodium.crypto_secretstream_xchacha20poly1305_push(
+      state, plain.subarray(i << 20, (i + 1) << 20), null,
+      i === 2 ? sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL : sodium.crypto_secretstream_xchacha20poly1305_TAG_MESSAGE,
+    ));
+    const blob = new Uint8Array(Buffer.concat([header, ...chunks]));
+    const { parts, all } = await read(blob, dek);
+    expect(Buffer.compare(all, plain)).toBe(0);
+    expect(parts).toHaveLength(3);
+    // Cut at a chunk's edge: every chunk is good and the file isn't whole.
+    await expect(read(blob.slice(0, header.length + 2 * chunks[0].length), dek)).rejects.toThrow(ChunkedAuthError);
+  });
+
+  it('refuses a body that was cut short, changed, or is under another key', async () => {
+    const dek = generateFileKey();
+    for (const alg of [NEB1_ALG_SEQUENTIAL, NEB1_ALG_SEEKABLE] as const) {
+      const blob = encryptFileNeb1(body(10_000), dek, 4096, alg);
+      await expect(read(blob.slice(0, -1), dek)).rejects.toThrow();
+      const changed = blob.slice();
+      changed[changed.length - 3] ^= 1;
+      await expect(read(changed, dek)).rejects.toThrow(ChunkedAuthError);
+      await expect(read(blob, generateFileKey())).rejects.toThrow(ChunkedAuthError);
+    }
   });
 });

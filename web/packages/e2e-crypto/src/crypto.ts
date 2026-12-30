@@ -172,6 +172,66 @@ export function decryptFile(
   }
 }
 
+/**
+ * Decrypt a stored body a chunk at a time, for a file too large to hold twice over: the blob is read
+ * as it is needed, and each piece is authenticated before it is given out. The last chunk is what
+ * proves the file is whole, so nothing is finished until the generator is.
+ *
+ * Only a chunked body can be read this way. A v0 body is one message, and comes out as one piece.
+ */
+export async function* decryptFileInPieces(blob: Blob, dek: Uint8Array): AsyncGenerator<Uint8Array> {
+  ensureReady();
+  const read = async (from: number, to: number) => new Uint8Array(await blob.slice(from, to).arrayBuffer());
+  const { crypto_secretstream_xchacha20poly1305_TAG_FINAL: FINAL } = sodium;
+
+  const head = await read(0, NEB1_HEADER_BYTES);
+  let layout: Neb1Layout | null = null;
+  try {
+    layout = parseNeb1Header(head, blob.size);
+  } catch (err) {
+    if (!(err instanceof ChunkedHeaderError)) throw err;
+  }
+  if (layout) {
+    const prefix = head.slice(0, NEB1_PREFIX_BYTES);
+    const state = layout.alg === NEB1_ALG_SEQUENTIAL
+      ? sodium.crypto_secretstream_xchacha20poly1305_init_pull(head.slice(NEB1_PREFIX_BYTES, NEB1_HEADER_BYTES), dek)
+      : null;
+    for (let i = 0; i < layout.chunkCount; i++) {
+      const { offset, length } = neb1ChunkRange(layout, i);
+      const chunk = await read(offset, offset + length);
+      if (!state) {
+        yield decryptNeb1Chunk(head, layout, i, chunk, dek);
+        continue;
+      }
+      const result = pullOrNull(state, chunk, prefix);
+      if (!result || (result.tag === FINAL) !== (i === layout.chunkCount - 1)) throw new ChunkedAuthError();
+      yield result.message;
+    }
+    return;
+  }
+
+  // The Photos layout has no mark of its own; its first chunk authenticating is the mark.
+  const headerLen = sodium.crypto_secretstream_xchacha20poly1305_HEADERBYTES;
+  const step = PHOTOS_CHUNK_SIZE + ABYTES;
+  if (blob.size > headerLen + step) {
+    const state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(head.slice(0, headerLen), dek);
+    let result = pullOrNull(state, await read(headerLen, headerLen + step), null);
+    if (result) {
+      let at = headerLen + step;
+      for (;;) {
+        if (!result) throw new ChunkedAuthError();
+        const last = at >= blob.size;
+        if ((result.tag === FINAL) !== last) throw new ChunkedAuthError();
+        yield result.message;
+        if (last) return;
+        result = pullOrNull(state, await read(at, at + step), null);
+        at += step;
+      }
+    }
+  }
+  yield decryptFile(await read(0, blob.size), dek);
+}
+
 /** The chunk size recorded in a file's decrypted metadata, if it was written chunked. */
 export function chunkSizeFromMetadata(metadata: Record<string, unknown> | null | undefined): number | undefined {
   const value = metadata?.chunkSize;
