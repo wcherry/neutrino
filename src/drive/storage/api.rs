@@ -9,11 +9,11 @@ use crate::drive::storage::{
     dto::{
         parse_import_timestamp, AutosaveMetadata, CoverThumbnailResponse, CreateFileRequest, DocFileMetadataResponse,
         FileMetadataResponse, FileOrderField, FileVersionResponse, ImportMetadataRequest,
-        ListFilesResponse, ListVersionsResponse, QuotaResponse, SaveVersionRequest,
+        ListFilesResponse, ListVersionsResponse, QuotaResponse, ReadableThumbnailsResponse, SaveVersionRequest,
         UpdateVersionLabelRequest, VersionOrderField, ZipContentsResponse, ZipEntry,
         ZipEntryOrderField,
     },
-    model::{UploadExtras, UploadFileKey},
+    model::{cover_thumbnail_url, UploadExtras, UploadFileKey},
     native_types,
     service::{StorageService, UploadAllowance},
     store::TempUpload,
@@ -838,7 +838,7 @@ pub async fn get_file_thumbnail(
 }
 
 /// What a thumbnail sealed with its file's key is stored and served as.
-const SEALED_THUMBNAIL: &str = "application/vnd.neutrino.sealed-thumbnail";
+pub const SEALED_THUMBNAIL: &str = "application/vnd.neutrino.sealed-thumbnail";
 
 /// The largest preview a client may store. A 512px JPEG of a document page is
 /// tens of kilobytes; this leaves room for a busy PNG and refuses anything that
@@ -861,6 +861,25 @@ fn sniff_thumbnail(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The caller's encrypted files whose thumbnail the server can still read.
+///
+/// For a client to seal, a few at a time: each one it seals drops off the list.
+#[utoipa::path(
+    get,
+    path = "/api/v1/drive/readable-thumbnails",
+    responses((status = 200, description = "Up to 50 file IDs, and none once all are sealed", body = ReadableThumbnailsResponse)),
+    security(("bearer_auth" = [])),
+    tag = "storage"
+)]
+#[get("/readable-thumbnails")]
+pub async fn list_readable_thumbnails(
+    state: web::Data<StorageApiState>,
+    user: AuthenticatedUser,
+) -> Result<web::Json<ReadableThumbnailsResponse>, ApiError> {
+    let file_ids = state.storage_service.readable_thumbnails(&user.user_id)?;
+    Ok(web::Json(ReadableThumbnailsResponse { file_ids }))
+}
+
 #[derive(serde::Deserialize)]
 pub struct SetThumbnailQuery {
     #[serde(default)]
@@ -874,7 +893,7 @@ pub struct SetThumbnailQuery {
 /// here — only when that page has changed, not on every autosave. The body is the image itself
 /// (JPEG, PNG or WebP, told from its bytes), or that image sealed with the file's key. With
 /// `same_picture`, which replaces a readable thumbnail with the same one sealed, the file doesn't count
-/// as changed.
+/// as changed, and a thumbnail that is already sealed is left as it is: it may be a newer one.
 #[utoipa::path(
     put,
     path = "/api/v1/drive/files/{id}/thumbnail",
@@ -927,6 +946,11 @@ pub async fn set_file_thumbnail(
     let mime_type = sniff_thumbnail(&body)
         .ok_or_else(|| ApiError::bad_request("Thumbnail must be a JPEG, PNG or WebP image"))?;
 
+    if query.same_picture && existing.cover_thumbnail_mime_type.as_deref() == Some(SEALED_THUMBNAIL) {
+        return Ok(web::Json(CoverThumbnailResponse {
+            cover_thumbnail_url: cover_thumbnail_url(&file_id, existing.updated_at),
+        }));
+    }
     let cover_thumbnail_url = state
         .storage_service
         .set_cover_thumbnail(&file_id, &body, mime_type, query.same_picture)?;
@@ -1579,6 +1603,7 @@ pub fn configure(conf: &mut web::ServiceConfig) {
         .service(preview_file)
         .service(get_file_thumbnail)
         .service(set_file_thumbnail)
+        .service(list_readable_thumbnails)
         .service(zip_contents)
         .service(download_file)
         .service(get_quota)
@@ -1596,7 +1621,7 @@ pub fn configure(conf: &mut web::ServiceConfig) {
 #[openapi(
     paths(
         upload_file, create_file_record, set_import_metadata, get_file_info, list_files, get_file_metadata,
-        preview_file, get_file_thumbnail, set_file_thumbnail, zip_contents, download_file, get_quota, autosave_file, save_version,
+        preview_file, get_file_thumbnail, set_file_thumbnail, list_readable_thumbnails, zip_contents, download_file, get_quota, autosave_file, save_version,
         list_versions, get_version, update_version_label, restore_version, download_version, delete_version,
     ),
     components(schemas(
@@ -1650,7 +1675,7 @@ impl utoipa::Modify for SecurityAddon {
 
 #[cfg(test)]
 mod tests {
-    use super::{sniff_thumbnail, validate_mime_type};
+    use super::{sniff_thumbnail, validate_mime_type, SEALED_THUMBNAIL};
 
     #[test]
     fn an_autosave_mime_type_must_be_a_plain_type_and_subtype() {
@@ -1934,6 +1959,7 @@ mod autosave_route_tests {
             ("?same_picture=true", b"NTH1sealed".as_slice(), Some("sealed-to-1")),
         ] {
             let last = changed();
+            assert_eq!(f.state.storage_service.readable_thumbnails("user-1").unwrap().len(), usize::from(!query.is_empty()));
             let put = test::TestRequest::put()
                 .uri(&format!("{uri}{query}"))
                 .insert_header(auth.clone())
@@ -1948,6 +1974,16 @@ mod autosave_route_tests {
             assert_eq!(test::read_body(answer).await, body);
         }
         assert!(changed() > before);
+        assert!(f.state.storage_service.readable_thumbnails("user-1").unwrap().is_empty());
+
+        // Someone sealing an older picture they had already read doesn't replace this one.
+        let late = test::TestRequest::put()
+            .uri(&format!("{uri}?same_picture=true"))
+            .insert_header(auth.clone())
+            .set_payload(b"NTH1older".as_slice());
+        assert_eq!(test::call_service(&app, late.to_request()).await.status(), 200);
+        let get = test::TestRequest::get().uri(&uri).insert_header(auth.clone());
+        assert_eq!(test::call_and_read_body(&app, get.to_request()).await, b"NTH1sealed".as_slice());
         let _ = std::fs::remove_dir_all(&f.base);
     }
 

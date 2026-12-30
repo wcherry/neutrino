@@ -30,6 +30,12 @@ pub enum ZipEntryOrderField {
     IsDir,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadableThumbnailsResponse {
+    pub file_ids: Vec<String>,
+}
+
 /// What `PUT /files/{id}/thumbnail` answers: where the new picture is served.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

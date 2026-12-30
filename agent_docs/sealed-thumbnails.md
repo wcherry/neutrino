@@ -28,9 +28,12 @@ If the thumbnail doesn't open, show what is shown for a file without one.
 ## Writing
 
 Send the sealed bytes where the image went before: `thumbnail_b64` on an upload or autosave, or
-`PUT /files/{id}/thumbnail`. A client that opens a file whose thumbnail is still readable, and may
-edit the file, seals that thumbnail and puts it back with `?same_picture=true`, which leaves the
-file's modified time alone. Files without a key keep readable thumbnails, since the file itself is.
+`PUT /files/{id}/thumbnail`. Files without a key keep readable thumbnails, since the file itself is.
+
+For thumbnails stored before this, `GET /api/v1/drive/readable-thumbnails` names up to 50 of the
+caller's encrypted files that still have a readable one. A client seals each and puts it back with
+`?same_picture=true`, which leaves the file's modified time alone and never replaces a sealed
+thumbnail, then asks again until none are left.
 
 ## Order of release
 
