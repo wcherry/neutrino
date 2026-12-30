@@ -55,3 +55,21 @@ pub fn read_var_bytes(data: &[u8]) -> Option<(&[u8], usize)> {
     }
     Some((&data[header_len..end], end))
 }
+
+/// Top-level message type, the same on all four editor sockets: "I saved this file". It carries
+/// the file version the sender's copy held and the one its save made. The others in the session
+/// have the sender's edits already, so without this they would take the new version for a change
+/// from somewhere else.
+pub const MESSAGE_SAVED: u64 = 4;
+
+/// The message to pass on, from what follows its type. `None` if it isn't two file versions.
+pub fn saved_message(rest: &[u8]) -> Option<Vec<u8>> {
+    let (from, used) = read_varint(rest)?;
+    let (to, _) = read_varint(&rest[used..])?;
+    i32::try_from(from.max(to)).ok()?;
+    let mut msg = Vec::new();
+    write_varint(&mut msg, MESSAGE_SAVED);
+    write_varint(&mut msg, from);
+    write_varint(&mut msg, to);
+    Some(msg)
+}

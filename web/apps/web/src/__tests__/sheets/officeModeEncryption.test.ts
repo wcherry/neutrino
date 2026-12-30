@@ -75,7 +75,8 @@ vi.mock('@neutrino/auth', () => ({ useUser: () => ({ id: 'user-1' }) }));
 vi.mock('@/lib/searchIndexUpdate', () => ({ indexOnSave: vi.fn() }));
 vi.mock('@/hooks/useContentVersionGuard', () => ({
   useContentVersionGuard: () => ({
-    observe: vi.fn(), check: () => undefined, handleError: () => false,
+    observe: vi.fn(), saved: vi.fn(), check: () => undefined, handleError: () => false,
+    inConflict: () => false, write: (attempt: (check: undefined) => unknown) => attempt(undefined),
   }),
 }));
 

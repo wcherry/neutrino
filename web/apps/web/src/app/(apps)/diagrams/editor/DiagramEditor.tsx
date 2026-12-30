@@ -28,6 +28,7 @@ import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
 import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
+import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { useDiagramEditor } from './hooks/useDiagramEditor';
 import { useDiagramCollab } from './hooks/useDiagramCollab';
 import { DiagramCanvas } from './DiagramCanvas';
@@ -329,6 +330,7 @@ export function DiagramEditor() {
       editor.setDocument(doc);
     }, [editor]),
     fileVersion: heldVersionRef,
+    versionGuard,
     onReplaced: () => toast.warning('This diagram was changed somewhere else, so live editing has stopped. Reload to get the latest version.'),
   });
 
@@ -459,27 +461,28 @@ export function DiagramEditor() {
       // the callers, which are three effects and two buttons.
       if (foreignSvgRef.current) return null;
       if (!dekRef.current) throw new Error('no-dek');
-      const content = await serializeDocument(editor.document, format, editor.activePageIndex);
-      const meta = await diagramsApi.autosaveEncryptedContent(
-        diagramId,
-        content,
-        DIAGRAM_CONTENT_FILENAME[format],
-        dekRef.current,
-        { title },
-        versionGuard.check(),
-      );
+      const dek = dekRef.current;
+      // The document on screen, not this render's: a co-editor's changes may have come in since.
+      let document = editorDocRef.current;
+      let content = '';
+      const meta = await versionGuard.write(async (check) => {
+        document = editorDocRef.current;
+        content = await serializeDocument(document, format, editor.activePageIndex);
+        return diagramsApi.autosaveEncryptedContent(
+          diagramId, content, DIAGRAM_CONTENT_FILENAME[format], dek, { title }, check,
+        );
+      });
       return {
         content,
         contentVersion: meta.contentVersion,
         coverThumbnailUrl: meta.coverThumbnailUrl,
-        signature: firstDiagramPageSignature(editor.document),
+        signature: firstDiagramPageSignature(document),
       };
     },
     onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['diagrams'] });
       if (!saved) return;
       const { content } = saved;
-      versionGuard.observe(saved.contentVersion);
       heldVersionRef.current = saved.contentVersion ?? heldVersionRef.current;
       preview.saved(saved.signature, !!saved.coverThumbnailUrl);
       indexOnSave(currentUser?.id, {
@@ -494,12 +497,7 @@ export function DiagramEditor() {
         toast.warning(ENCRYPTION_WARNING_MESSAGE);
         return;
       }
-      if (versionGuard.handleError(err)) {
-        toast.warning(
-          'This document changed elsewhere since you opened it. Reload to get the ' +
-            'latest version, or save again to keep your copy.',
-        );
-      }
+      versionGuard.handleError(err);
     },
   });
 
@@ -612,9 +610,11 @@ export function DiagramEditor() {
   const handleBack = useCallback(async () => {
     try {
       await saveMutation.mutateAsync();
-    } finally {
-      exitEditor();
+    } catch {
+      // Any other failure must not keep someone in an editor they asked to leave.
+      if (versionGuard.inConflict()) return;
     }
+    exitEditor();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exitEditor]);
 
@@ -1227,6 +1227,8 @@ export function DiagramEditor() {
           onClose={() => setShowImport(false)}
         />
       )}
+
+      <VersionConflictDialog guard={versionGuard} noun="diagram" onSave={() => saveMutation.mutate()} />
     </div>
   );
 }

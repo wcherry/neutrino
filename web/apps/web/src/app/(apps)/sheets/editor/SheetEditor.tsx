@@ -28,6 +28,7 @@ import { rangeAddress, numToAlpha, alphaToNum, navigateCell, parseCellId, getRan
 import { useHistory, type HistorySideEffect } from './hooks/useHistory';
 import { useClipboard } from './hooks/useClipboard';
 import { useSheets } from './hooks/useSheets';
+import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { usePersistence } from './hooks/usePersistence';
 import { useExport } from './hooks/useExport';
 import { useCellEditing } from './hooks/useCellEditing';
@@ -195,21 +196,6 @@ export function SheetEditor() {
     const prevDataForBroadcastRef = useRef<Map<string, CellProps> | null>(null);
     const broadcastCellsRef = useRef<(sheetIndex: number, cells: CellSyncItem[]) => void>(() => {});
     const editLockedRef = useRef(true);
-
-    // Presence is keyed on the Drive file id and carries the editor's own cell
-    // model, so it does not care which format the file is stored in. It used to
-    // be skipped for `.xlsx` files back when those were only ever uploads
-    // (issue #43); leaving it that way now would mean no spreadsheet created
-    // from this point on could be co-edited.
-    const { remoteUsers, broadcastCells } = useSheetPresence({
-        sheetId,
-        userName: currentUser?.name ?? 'Anonymous',
-        authToken,
-        enabled: !!sheetId,
-        selectedCellId: selectionAnchor ?? null,
-        onRemoteCellsRef,
-    });
-    useEffect(() => { broadcastCellsRef.current = broadcastCells; }, [broadcastCells]);
     const [keyboardMode, setKeyboardMode] = useState<SheetKeyboardMode>('movement');
     const [data, setData] = useState<Map<string, CellProps>>(new Map());
     const dataRef = useRef<Map<string, CellProps>>(data);
@@ -396,6 +382,22 @@ export function SheetEditor() {
         flushActiveTableRegions: tableRegions.flushActiveTableRegions,
         setTableRegions: tableRegions.setTableRegions,
     });
+
+    // Presence is keyed on the Drive file id and carries the editor's own cell
+    // model, so it does not care which format the file is stored in. It used to
+    // be skipped for `.xlsx` files back when those were only ever uploads
+    // (issue #43); leaving it that way now would mean no spreadsheet created
+    // from this point on could be co-edited.
+    const { remoteUsers, broadcastCells } = useSheetPresence({
+        sheetId,
+        userName: currentUser?.name ?? 'Anonymous',
+        authToken,
+        enabled: !!sheetId,
+        selectedCellId: selectionAnchor ?? null,
+        onRemoteCellsRef,
+        versionGuard: persist.versionGuard,
+    });
+    useEffect(() => { broadcastCellsRef.current = broadcastCells; }, [broadcastCells]);
 
     const isViewer = persist.yourRole === 'viewer';
     // No edits until the stored workbook is in (issue #265): a cell typed into the
@@ -1437,7 +1439,10 @@ export function SheetEditor() {
 
     const handleBack = useCallback(async () => {
         try { flushSync(() => {}); } catch (_) {}
-        try { await persist.save(); } finally { exitEditor(); }
+        // Never rejects, whatever the save did.
+        await persist.save();
+        if (persist.versionGuard.inConflict()) return;
+        exitEditor();
     }, [persist, exitEditor]);
 
     /**
@@ -1474,6 +1479,7 @@ export function SheetEditor() {
             // `finally`, not `then`: a save that fails must not strand the user
             // in an editor they asked to leave.
             void Promise.resolve(persist.save()).finally(() => {
+                if (persist.versionGuard.inConflict()) return;
                 router.push(`${url.pathname}${url.search}`);
             });
         }
@@ -2181,6 +2187,12 @@ export function SheetEditor() {
                     }}
                 />
             )}
+
+            <VersionConflictDialog
+                guard={persist.versionGuard}
+                noun="spreadsheet"
+                onSave={() => { void persist.save(); }}
+            />
         </div>
     );
 }

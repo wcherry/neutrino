@@ -33,7 +33,10 @@ vi.mock('@neutrino/e2e-crypto', () => ({ decryptFile: (b: Uint8Array) => b }));
 vi.mock('@neutrino/auth', () => ({ useUser: () => ({ id: 'user-1' }) }));
 vi.mock('@/lib/searchIndexUpdate', () => ({ indexOnSave: vi.fn() }));
 vi.mock('@/hooks/useContentVersionGuard', () => ({
-  useContentVersionGuard: () => ({ observe: vi.fn(), check: () => undefined, handleError: () => false }),
+  useContentVersionGuard: () => ({
+    observe: vi.fn(), saved: vi.fn(), check: () => undefined, handleError: () => false,
+    inConflict: () => false, write: (attempt: (check: undefined) => unknown) => attempt(undefined),
+  }),
 }));
 vi.mock('@neutrino/ui', () => ({
   useToast: () => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() }),

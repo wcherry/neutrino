@@ -8,7 +8,9 @@ use yrs::{ReadTxn, StateVector, Transact, Update};
 
 use crate::docs::collab::repository::CollabRepository;
 use crate::docs::collab::state::CollabState;
-use crate::shared::collab_protocol::{read_var_bytes, read_varint, write_var_bytes, write_varint};
+use crate::shared::collab_protocol::{
+    read_var_bytes, read_varint, saved_message, write_var_bytes, write_varint, MESSAGE_SAVED,
+};
 use crate::shared::live_access::{FileAccess, LiveAccess};
 use crate::shared::live_room::{
     file_version_question, read_file_version, CLOSE_REPLACED, MESSAGE_FILE_VERSION,
@@ -37,6 +39,7 @@ enum ParsedMessage {
     SyncStep1(Vec<u8>), // client's state vector bytes
     Update(Vec<u8>),    // Yjs update bytes (syncStep2 or update)
     FileVersion(i32),   // the file version this client's copy holds
+    Saved(Vec<u8>),     // the whole message, ready to pass on
     Awareness(Vec<u8>), // raw awareness payload bytes (pass-through)
 }
 
@@ -60,6 +63,7 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
             Some(ParsedMessage::Awareness(rest.to_vec()))
         }
         MESSAGE_FILE_VERSION => read_file_version(rest).map(ParsedMessage::FileVersion),
+        MESSAGE_SAVED => saved_message(rest).map(ParsedMessage::Saved),
         _ => None,
     }
 }
@@ -204,6 +208,18 @@ pub async fn collab_ws(
                                 Some(ParsedMessage::FileVersion(version)) => {
                                     match live.may_write().await {
                                         Ok(true) => room.holds_version(version),
+                                        Ok(false) => {}
+                                        Err(reason) => {
+                                            closing = Some(reason);
+                                            break;
+                                        }
+                                    }
+                                }
+                                Some(ParsedMessage::Saved(msg)) => {
+                                    match live.may_write().await {
+                                        Ok(true) => {
+                                            let _ = room.tx.send(msg);
+                                        }
                                         Ok(false) => {}
                                         Err(reason) => {
                                             closing = Some(reason);

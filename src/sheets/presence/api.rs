@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tracing::warn;
 
-use crate::shared::collab_protocol::{read_varint, write_varint};
+use crate::shared::collab_protocol::{read_varint, saved_message, write_varint, MESSAGE_SAVED};
 use crate::shared::live_access::{FileAccess, LiveAccess};
 use crate::shared::TokenService;
 use crate::sheets::presence::state::SheetPresenceState;
@@ -23,6 +23,7 @@ enum ParsedMessage {
     SyncStep1,
     Awareness(Vec<u8>),
     CellUpdate(Vec<u8>),
+    Saved(Vec<u8>), // the whole message, ready to pass on
     Other,
 }
 
@@ -34,6 +35,7 @@ fn parse_message(data: &[u8]) -> ParsedMessage {
         0 => ParsedMessage::SyncStep1,
         1 => ParsedMessage::Awareness(data[c1..].to_vec()),
         2 => ParsedMessage::CellUpdate(data[c1..].to_vec()),
+        MESSAGE_SAVED => saved_message(&data[c1..]).map_or(ParsedMessage::Other, ParsedMessage::Saved),
         _ => ParsedMessage::Other,
     }
 }
@@ -134,6 +136,17 @@ pub async fn sheet_presence_ws(
                                     let mut msg = Vec::new();
                                     write_varint(&mut msg, 2);
                                     msg.extend_from_slice(&cell_bytes);
+                                    let _ = room_clone.tx.send(msg);
+                                }
+                                ParsedMessage::Saved(msg) => {
+                                    match live.may_write().await {
+                                        Ok(true) => {}
+                                        Ok(false) => continue,
+                                        Err(reason) => {
+                                            closing = Some(reason);
+                                            break;
+                                        }
+                                    }
                                     let _ = room_clone.tx.send(msg);
                                 }
                                 ParsedMessage::Other => {}

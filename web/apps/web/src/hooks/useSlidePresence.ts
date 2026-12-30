@@ -9,7 +9,11 @@ import {
   HEARTBEAT_INTERVAL_MS,
   STALE_TIMEOUT_MS,
   STALE_CHECK_INTERVAL_MS,
+  MESSAGE_SAVED,
+  readSaved,
 } from '@neutrino/collab-core';
+import type { ContentVersionGuard } from './useContentVersionGuard';
+import { useLiveSaves } from './useLiveSaves';
 
 export interface SlideRemoteUser {
   clientId: string;
@@ -38,6 +42,7 @@ export function useSlidePresence({
   enabled,
   selectedSlideIndex,
   onRemotePresentationRef,
+  versionGuard,
 }: {
   slideId: string;
   userName: string;
@@ -45,6 +50,8 @@ export function useSlidePresence({
   enabled: boolean;
   selectedSlideIndex?: number;
   onRemotePresentationRef?: MutableRefObject<((presentation: unknown) => void) | null>;
+  /** Learns which newer versions of the file are the others' saves. */
+  versionGuard?: ContentVersionGuard;
 }): { remoteUsers: SlideRemoteUser[]; broadcastPresentation: (presentation: unknown) => void } {
   const [remoteUsers, setRemoteUsers] = useState<SlideRemoteUser[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
@@ -81,6 +88,7 @@ export function useSlidePresence({
   // latest one back and sending it on arrival is therefore lossless.
   // Awareness keeps running: it is how we learn a peer arrived.
   const hasPeersRef = useRef(false);
+  useLiveSaves(versionGuard, wsRef, hasPeersRef);
   const pendingPresentationRef = useRef<unknown>(null);
 
   const sendPresentation = useCallback((presentation: unknown) => {
@@ -175,6 +183,11 @@ export function useSlidePresence({
           // ignore malformed presentation update messages
         }
         return;
+      }
+
+      if (msgType === MESSAGE_SAVED) {
+        const { from, to } = readSaved(data, offset);
+        versionGuard?.peerSaved(to, from);
       }
     };
 

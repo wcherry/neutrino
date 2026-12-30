@@ -16,6 +16,7 @@ import { useUser } from '@neutrino/auth';
 import { readStoredBody } from '@/lib/storedBody';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
+import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 import type { ImagePickerResult } from '@/components/InsertImageDialog';
@@ -421,7 +422,7 @@ export function DrawingEditor() {
               drawingId!, raw, 'drawing.json', dekRef.current, { title: drawing.title },
               versionGuard.check(),
             )
-            .then((meta) => versionGuard.observe(meta.contentVersion))
+            .then((meta) => versionGuard.saved(meta.contentVersion))
             .catch(() => {});
         }
 
@@ -512,6 +513,8 @@ export function DrawingEditor() {
   // ── Autosave ──────────────────────────────────────────────────────
 
   const saveInProgress = useRef(false);
+  /** Moves to save again without an edit. */
+  const [saveRequest, setSaveRequest] = useState(0);
   // For the title bar's save state in the new looks; a store so a save does not re-render the editor.
   const saveStateRef = useRef(createSaveStateStore());
 
@@ -587,7 +590,7 @@ export function DrawingEditor() {
         })
         .then((meta) => {
           saveStateRef.current.set('saved');
-          guard.observe(meta.contentVersion);
+          guard.saved(meta.contentVersion);
           serverTitleRef.current = meta.title;
           previewRef.current.saved(serializeDocument(docRef.current), !!meta.coverThumbnailUrl);
           indexOnSave(userId, {
@@ -603,12 +606,7 @@ export function DrawingEditor() {
             notify.warning(ENCRYPTION_WARNING_MESSAGE);
             return;
           }
-          if (guard.handleError(err)) {
-            notify.warning(
-              'This document changed elsewhere since you opened it. Reload to get the ' +
-              'latest version, or save again to keep your copy.',
-            );
-          }
+          guard.handleError(err);
         })
         .finally(() => { saveInProgress.current = false; });
     };
@@ -618,7 +616,7 @@ export function DrawingEditor() {
     // `withSessionState` is stable — it reads everything through refs — so
     // listing it here costs nothing. Anything that is *not* stable belongs in
     // `saveDepsRef`; see the note above it.
-  }, [doc, title, drawingId, loading, withSessionState]);
+  }, [doc, title, drawingId, loading, saveRequest, withSessionState]);
 
   // ── Brushes ───────────────────────────────────────────────────────
 
@@ -1376,6 +1374,12 @@ export function DrawingEditor() {
           const file = e.target.files?.[0];
           if (file) handleImportFile(file);
         }}
+      />
+
+      <VersionConflictDialog
+        guard={versionGuard}
+        noun="drawing"
+        onSave={() => { isDirtyRef.current = true; setSaveRequest((n) => n + 1); }}
       />
     </div>
   );

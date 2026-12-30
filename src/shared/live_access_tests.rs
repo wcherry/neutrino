@@ -384,6 +384,34 @@ async fn a_viewers_cell_and_slide_changes_go_nowhere() {
     s.handle.stop(false).await;
 }
 
+/// People editing together learn of each other's saves (#413). A follower can't claim one: an
+/// editor who believed it would save over a version they never saw.
+#[actix_web::test]
+async fn only_someone_who_can_write_may_say_they_saved() {
+    let s = Server::start().await;
+    for app in SOCKETS {
+        let mut editor = s.join(app, "editor").await;
+        if app != "slides" {
+            editor.message().await; // the room as it is
+        }
+        let mut viewer = s.join(app, "viewer").await;
+        viewer.send(&[4, 5, 6]).await;
+        viewer.send(&[4, 5]).await; // cut short
+        viewer.send(&awareness("v")).await;
+        assert_eq!(editor.message().await, awareness("v"), "{app}: no claim before it");
+
+        editor.send(&[4, 5, 6]).await;
+        let saved = loop {
+            let m = viewer.message().await;
+            if m[0] == 4 {
+                break m;
+            }
+        };
+        assert_eq!(saved, [4, 5, 6], "{app}: an editor's save is passed on");
+    }
+    s.handle.stop(false).await;
+}
+
 #[actix_web::test]
 async fn unsharing_the_file_closes_every_open_socket() {
     let s = Server::start().await;

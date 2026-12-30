@@ -12,43 +12,86 @@
  * The guard is deliberately *not* automatic-merge: the editors here own opaque
  * document formats (Tiptap JSON, sheet cell maps, slide trees) with no
  * meaningful three-way merge, so the honest options are to reload and lose
- * local edits, or to overwrite and lose remote ones. This hook surfaces exactly
- * that choice and leaves it to the user.
+ * local edits, or to overwrite and lose remote ones. From the rejected save on,
+ * nothing is written until the user picks one (`VersionConflictDialog`); an
+ * autosave must never make that choice for them (issue #413).
+ *
+ * People editing the same file live are not in conflict: each has the others'
+ * edits. They tell each other which versions they saved (`peerSaved`), so only
+ * a save from outside the session is one.
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { isContentVersionConflict, type ContentVersionCheck } from '@neutrino/api-core';
+
+/** How long a rejected save waits to hear that someone in the live session made the newer one. */
+export const PEER_SAVE_WAIT_MS = 3_000;
+
+/** Lets edits that arrived just before a peer's save reach the editor before it is read again. */
+const SETTLE_MS = 50;
+
+const MAX_PEER_RETRIES = 4;
+
+/** The people editing this file with us, as a presence hook knows them. */
+export interface LiveSession {
+  hasPeers: () => boolean;
+  /** Tell them we saved version `to` over a copy that held `from`. */
+  announce: (from: number, to: number) => void;
+}
 
 export interface ContentVersionGuard {
   /**
-   * The guard for the next save.
+   * The guard for the next save: the version this editor last saw, or
+   * `{ force: true }` once after `keepMine`.
    *
-   * Normally the version this editor last saw. After a rejected save it is
-   * `{ force: true }` and the conflict is cleared — the user has been told the
-   * document changed and that saving again keeps their copy, so the second save
-   * is their answer. Deliberately one-shot: a later save re-arms the guard
-   * against the revision the overwrite produced.
+   * Throws the rejection again while a conflict is unresolved, so a save that
+   * nobody chose fails where it stands instead of reaching the server.
    */
   check: () => ContentVersionCheck | undefined;
   /**
-   * Record the version a load or a successful save reported.
+   * Record the version of content that is now in the editor.
    *
    * Only ever moves forward. `content_version` is monotonic server-side (it is
    * incremented, never assigned), so a lower number is always a stale read —
    * typically a metadata query that resolved before a save it does not know
    * about. Letting one of those win would re-arm the guard against a revision
    * the server has already passed, and every later save would 409.
+   *
+   * Never pass a version whose content the editor does not hold: the next save
+   * would then overwrite it unnoticed.
    */
   observe: (version: number | undefined) => void;
+  /** Record a save of this editor's own, which settles any conflict, and tell the live session. */
+  saved: (version: number | undefined) => void;
+  /**
+   * Make a guarded save. `attempt` must read the editor afresh each time: when
+   * someone in the live session saved first, it is called again.
+   */
+  write: <T extends { contentVersion?: number } | null | undefined>(
+    attempt: (check: ContentVersionCheck | undefined) => Promise<T>,
+  ) => Promise<T>;
   /**
    * Classify a save failure. Returns true when it was a version conflict, which
-   * the caller should surface rather than treat as a transient error.
+   * from then on stops saves until it is settled.
    */
   handleError: (error: unknown) => boolean;
   /** True while a conflict is unresolved. */
   hasConflict: boolean;
+  /** `hasConflict` as of now, for code that has just awaited a save. */
+  inConflict: () => boolean;
+  /** The user's answer: the next save, and only that one, overwrites. */
+  keepMine: () => void;
   /** Drop the conflict without saving — for a reload path. */
   dismiss: () => void;
+  /**
+   * Someone in the live session saved version `to`, and this editor has their
+   * edits. `from` is what their copy held before: an editor that never saw that
+   * version is missing something, and stays where it is. Leave it out where the
+   * session itself guarantees that everyone holds the same content.
+   */
+  peerSaved: (to: number, from?: number) => void;
+  /** Filled in by the presence hook. */
+  live: { current: LiveSession | null };
 }
 
 /**
@@ -60,47 +103,104 @@ export interface ContentVersionGuard {
  * before this existed.
  */
 export function useContentVersionGuard(initialVersion?: number): ContentVersionGuard {
-  const versionRef = useRef<number | undefined>(initialVersion);
-  // Read inside `check`, which must not be re-created per render or every
-  // mutation depending on it would be rebuilt on each keystroke.
-  const conflictRef = useRef(false);
   const [hasConflict, setHasConflict] = useState(false);
+  const initialRef = useRef(initialVersion);
 
-  const check = useCallback((): ContentVersionCheck | undefined => {
-    if (conflictRef.current) {
-      conflictRef.current = false;
+  // Built once. Callers put these in effect and mutation dependency lists, and
+  // a fresh function every render would re-run them on every keystroke.
+  const actions = useMemo(() => {
+    let held = initialRef.current;
+    let conflict: { error: unknown } | null = null;
+    let force = false;
+    const waiting = new Set<() => void>();
+    const live: { current: LiveSession | null } = { current: null };
+
+    const settle = () => {
+      conflict = null;
       setHasConflict(false);
-      return { force: true };
-    }
-    if (versionRef.current === undefined) return undefined;
-    return { expectedContentVersion: versionRef.current };
+    };
+
+    const check = (): ContentVersionCheck | undefined => {
+      if (conflict) throw conflict.error;
+      if (force) {
+        force = false;
+        return { force: true };
+      }
+      return held === undefined ? undefined : { expectedContentVersion: held };
+    };
+
+    const observe = (version: number | undefined) => {
+      if (version === undefined || (held !== undefined && version < held)) return;
+      held = version;
+    };
+
+    const recordSave = (version: number | undefined, from: number | undefined) => {
+      settle();
+      observe(version);
+      if (version !== undefined && from !== undefined) live.current?.announce(from, version);
+    };
+
+    const peerSaved = (to: number, from?: number) => {
+      if (from !== undefined && (held === undefined || held < from)) return;
+      if (held !== undefined && held >= to) return;
+      held = to;
+      settle();
+      waiting.forEach((wake) => wake());
+    };
+
+    /** Whether a peer's save moves us past `version` soon enough. */
+    const movedPast = (version: number | undefined) => new Promise<boolean>((resolve) => {
+      const done = (moved: boolean) => {
+        clearTimeout(timer);
+        waiting.delete(wake);
+        if (moved) setTimeout(() => resolve(true), SETTLE_MS);
+        else resolve(false);
+      };
+      const wake = () => done(true);
+      const timer = setTimeout(() => done(false), PEER_SAVE_WAIT_MS);
+      waiting.add(wake);
+      if (held !== version) wake();
+    });
+
+    const write: ContentVersionGuard['write'] = async (attempt) => {
+      for (let retries = 0; ; retries += 1) {
+        const from = held;
+        const guard = check();
+        try {
+          const result = await attempt(guard);
+          recordSave(result?.contentVersion, from);
+          return result;
+        } catch (error) {
+          const mayBePeer = isContentVersionConflict(error)
+            && retries < MAX_PEER_RETRIES
+            && !!live.current?.hasPeers();
+          if (!mayBePeer || !(await movedPast(from))) throw error;
+        }
+      }
+    };
+
+    return {
+      check,
+      observe,
+      saved: (version: number | undefined) => recordSave(version, held),
+      write,
+      handleError: (error: unknown): boolean => {
+        if (!isContentVersionConflict(error)) return false;
+        conflict = { error };
+        setHasConflict(true);
+        return true;
+      },
+      inConflict: () => conflict !== null,
+      keepMine: () => {
+        if (!conflict) return;
+        force = true;
+        settle();
+      },
+      dismiss: settle,
+      peerSaved,
+      live,
+    };
   }, []);
 
-  const observe = useCallback((version: number | undefined) => {
-    if (version === undefined) return;
-    if (versionRef.current !== undefined && version < versionRef.current) return;
-    versionRef.current = version;
-  }, []);
-
-  const handleError = useCallback((error: unknown): boolean => {
-    if (!isContentVersionConflict(error)) return false;
-    conflictRef.current = true;
-    setHasConflict(true);
-    return true;
-  }, []);
-
-  /** Drop the conflict without saving — for a reload path. */
-  const dismiss = useCallback(() => {
-    conflictRef.current = false;
-    setHasConflict(false);
-  }, []);
-
-  // Stable identity: callers put the guard in effect and mutation dependency
-  // lists, and a fresh object every render re-runs them on every keystroke —
-  // including the `observe(loadedVersion)` effect every editor has, which would
-  // then keep resetting the guard to the version the page was opened with.
-  return useMemo(
-    () => ({ check, observe, handleError, hasConflict, dismiss }),
-    [check, observe, handleError, hasConflict, dismiss],
-  );
+  return useMemo(() => ({ ...actions, hasConflict }), [actions, hasConflict]);
 }

@@ -26,6 +26,7 @@ import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { looksLikeJsonBody } from '@/lib/storedBody';
 import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
+import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { useFileSync } from '@/hooks/useFileSync';
 import BlockEditor, { Block, type BlockEditorHandle, serializeBlocks, parseNote, serializeNote } from './BlockEditor';
 import { extractWikiLinkTitles, blocksToHtml, type NoteLinkTarget } from './blockEditorHelpers';
@@ -266,6 +267,21 @@ function NoteEditor({ noteId }: { noteId: string }) {
     refetchInterval: connected ? false : OFFLINE_POLL_MS,
   });
 
+  /**
+   * The last content read, and the file version it holds at least: the one known before the read
+   * began. Kept together because the details refresh on their own (on focus, on a peer's signal),
+   * and the version guard must only learn of a version whose text is in the editor (issue #413).
+   */
+  const readRef = useRef<{ text: string; version: number | undefined } | null>(null);
+  const noteRef = useRef(note);
+  noteRef.current = note;
+  const readAsVersion = async (read: () => Promise<string>): Promise<string> => {
+    const version = noteRef.current?.contentVersion;
+    const text = await read();
+    readRef.current = { text, version };
+    return text;
+  };
+
   // Content is fetched directly from the drive API, the same pattern
   // docs/sheets/slides use, rather than embedded in a notes-specific response.
   const {
@@ -274,7 +290,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
     dataUpdatedAt: contentUpdatedAt,
   } = useQuery({
     queryKey: ['note-content', noteId, dekResolved],
-    queryFn: async () => {
+    queryFn: () => readAsVersion(async () => {
       // `awaitDek`, not `dekRef.current` — the same reason the save path below
       // uses it. The ref is empty while the key is still being fetched, and on
       // a reload this query is gated on `dekResolved`, which only means the
@@ -369,7 +385,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
       const plain = await driveReadContent(`/api/v1/drive/files/${noteId}`);
       serverPlaintextRef.current = !!dek && looksLikeJsonBody(plain);
       return plain;
-    },
+    }),
     enabled: !!note && dekResolved,
   });
 
@@ -427,13 +443,6 @@ function NoteEditor({ noteId }: { noteId: string }) {
     }
   }, [note, noteId, queryClient]);
 
-  // The note metadata query is also the guard's source of truth: it refetches
-  // on focus and polls while the live socket is down, so a revision written by
-  // another device reaches the guard before the next local save does.
-  useEffect(() => {
-    versionGuard.observe(note?.contentVersion);
-  }, [note?.contentVersion, versionGuard]);
-
   useEffect(() => {
     if (!note || noteContent === undefined) return;
     // A note with front matter waits for the reader, so its title and tags are
@@ -442,6 +451,8 @@ function NoteEditor({ noteId }: { noteId: string }) {
       void loadFrontMatterLib().then(setFmLib);
       return;
     }
+
+    const version = readRef.current?.text === noteContent ? readRef.current.version : undefined;
 
     /**
      * `preserveEdits` applies only what the user has not already changed. The
@@ -466,6 +477,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
       }
       lastSavedRef.current = { content: noteContent, title: note.name };
       appliedUpdatedAtRef.current = note.updatedAt;
+      versionGuard.observe(version);
       seededRef.current = true;
       preview.loaded(notePreviewSignature(noteContent), !!note.coverThumbnailUrl);
     };
@@ -484,9 +496,11 @@ function NoteEditor({ noteId }: { noteId: string }) {
       return;
     }
 
-    // Never overwrite edits the user is still making. Their autosave wins
-    // (last write wins, as before); the revision it produces is picked up by
-    // the next update signal.
+    // The text those edits were made to is still what is stored, whatever its version is now.
+    if (noteContent === lastSavedRef.current.content) versionGuard.observe(version);
+
+    // Never overwrite edits the user is still making. Their next save is refused as stale, and
+    // they choose which copy to keep.
     if (dirtyRef.current || savingRef.current) return;
 
     // Echo of our own save — nothing to apply, but the revision is now current.
@@ -496,7 +510,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
     }
 
     apply();
-  }, [note, noteContent, preview, fmLib]);
+  }, [note, noteContent, contentUpdatedAt, preview, fmLib, versionGuard]);
 
   // Seal a note the server is holding in the clear. The read above is what
   // establishes that — plaintext bytes with a key in hand — and this writes
@@ -514,7 +528,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
         if (!dek) return;
         return driveAutosaveEncryptedContent(
           noteId, noteContent, 'note.md', dek, versionGuard.check(),
-        ).then((meta) => versionGuard.observe(meta.contentVersion));
+        ).then((meta) => versionGuard.saved(meta.contentVersion));
         // `appliedUpdatedAtRef` is deliberately left alone: this write changes
         // how the body is stored, not what it says, so the revision the editor
         // is showing is still the one it applied. The re-read the next metadata
@@ -557,9 +571,15 @@ function NoteEditor({ noteId }: { noteId: string }) {
           dek,
           versionGuard.check(),
         );
-        versionGuard.observe(meta.contentVersion);
+        versionGuard.saved(meta.contentVersion);
         lastSavedRef.current = { content: serialized, title: nextTitle };
         appliedUpdatedAtRef.current = meta.updatedAt;
+        // The cache still has the note as it was read. Left there, the next refresh of the details
+        // would put that back on screen over what was just saved.
+        readRef.current = { text: serialized, version: meta.contentVersion };
+        queryClient.setQueryData(['note', noteId], (n: typeof note) =>
+          n && { ...n, name: nextTitle, updatedAt: meta.updatedAt, contentVersion: meta.contentVersion });
+        queryClient.setQueriesData({ queryKey: ['note-content', noteId] }, serialized);
         clearDirtyIfSettled();
         setSaveStatus('saved');
         preview.saved(notePreviewSignature(serialized), !!meta.coverThumbnailUrl);
@@ -629,13 +649,8 @@ function NoteEditor({ noteId }: { noteId: string }) {
           return;
         }
         // Another device saved this note while we were editing. Overwriting it
-        // is a choice the user makes, not something autosave does quietly.
-        if (versionGuard.handleError(err)) {
-          toast.warning(
-            'This note changed elsewhere since you opened it. Reload to get the ' +
-              'latest version, or save again to keep your copy.',
-          );
-        }
+        // is a choice the user makes (`VersionConflictDialog`), never autosave.
+        versionGuard.handleError(err);
       } finally {
         savingRef.current = false;
       }
@@ -704,8 +719,9 @@ function NoteEditor({ noteId }: { noteId: string }) {
   const handleBack = useCallback(async () => {
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
     await save(serializeNote(frontMatterRef.current, blocksRef.current), titleRef.current);
+    if (versionGuard.inConflict()) return;
     exitEditor();
-  }, [save, exitEditor]);
+  }, [save, exitEditor, versionGuard]);
 
   const handleNewNote = useCallback(async () => {
     const newNote = await createNote('Untitled note');
@@ -871,6 +887,8 @@ function NoteEditor({ noteId }: { noteId: string }) {
           </aside>
         )}
       </div>
+
+      <VersionConflictDialog guard={versionGuard} noun="note" onSave={handleManualSave} />
     </div>
   );
 }

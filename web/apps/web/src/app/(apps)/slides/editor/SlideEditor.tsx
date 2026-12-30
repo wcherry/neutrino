@@ -42,6 +42,7 @@ import {
 } from '@/lib/api';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
+import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { officeAppForFile, withOoxmlExtension, stripOoxmlExtension, isTemplateFile } from '@/lib/officeFormats';
 import { setPackageKind, type PackageKind } from '@/lib/ooxml/packageKind';
 import { TemplateBadge, UseTemplateButton } from '@/components/editorChrome/TemplateControls';
@@ -203,6 +204,9 @@ function LineSpacingMenu({
 // ── Save status ──────────────────────────────────────────────────────────────
 
 type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'error';
+
+/** A save's answer, and the deck it wrote: newer than what was asked for if a co-editor saved first. */
+type WrittenDeck = { saved: FileItem; content: string };
 
 // ── Line SVG preview (insert panel) ──────────────────────────────────────────
 
@@ -469,6 +473,7 @@ export function SlideEditor() {
     enabled: !!slideId,
     selectedSlideIndex: selectedSlideIdx,
     onRemotePresentationRef,
+    versionGuard,
   });
 
   // A presentation is a `.pptx`, so the Drive file's own metadata identifies
@@ -479,6 +484,7 @@ export function SlideEditor() {
     data: officeFileMeta,
     isLoading: officeFallbackLoading,
     isError: officeFallbackIsError,
+    isFetchedAfterMount: officeFileMetaIsFresh,
   } = useQuery({
     queryKey: ['slide-file', slideId],
     queryFn: () => storageApi.getFileMetadata(slideId),
@@ -494,11 +500,6 @@ export function SlideEditor() {
   // keeps its name and its main part's content type, which PowerPoint checks
   // against the extension.
   const isTemplate = !!officeFileMeta && isTemplateFile(officeFileMeta.mimeType ?? '', officeFileMeta.name);
-
-  // Seed the stale-write guard from the revision this load saw.
-  useEffect(() => {
-    versionGuard.observe(officeFileMeta?.contentVersion);
-  }, [officeFileMeta?.contentVersion, versionGuard]);
 
   useEffect(() => { officeModeRef.current = officeMode; }, [officeMode]);
   const officeFileMetaRef = useRef<FileItem | null>(null);
@@ -577,7 +578,12 @@ export function SlideEditor() {
     // that the window never opened.
     if (!currentUser?.id) return;
     if (!officeMode || !officeFileMeta || !dekResolved || officeContentLoadStartedRef.current) return;
+    // Details cached from the last visit name the version the deck had then.
+    if (!officeFileMetaIsFresh) return;
     officeContentLoadStartedRef.current = true;
+    // Only here, where the deck is read. The details are fetched again whenever the window gets
+    // focus, and taking their version then would let the next save overwrite a deck nobody read.
+    versionGuard.observe(officeFileMeta.contentVersion);
     let cancelled = false;
     (async () => {
       try {
@@ -677,7 +683,7 @@ export function SlideEditor() {
   // toast is intentionally omitted — a fresh identity on every render would
   // otherwise cancel this one-shot load via the cleanup function above.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [officeMode, officeFileMeta, slideId, dekResolved, currentUser?.id]);
+  }, [officeMode, officeFileMeta, officeFileMetaIsFresh, slideId, dekResolved, currentUser?.id]);
 
   /**
    * Write `content` to Drive — the one place a presentation is persisted.
@@ -701,7 +707,7 @@ export function SlideEditor() {
     return kind === 'template' ? setPackageKind(bytes, 'slides', 'template') : bytes;
   }
 
-  async function writeContent(content: string, keepalive = false): Promise<FileItem> {
+  async function writeContent(content: string, keepalive = false): Promise<WrittenDeck> {
     // One write at a time. Two saves in flight both carried the version the deck had before
     // either, so the second was refused as a conflict (409) — and Back, which waits for its save,
     // then stayed on the page. Each write now starts after the last, with the version it left.
@@ -711,7 +717,7 @@ export function SlideEditor() {
     return next;
   }
 
-  async function writeContentNow(content: string, keepalive: boolean): Promise<FileItem> {
+  async function writeContentNow(asked: string, keepalive: boolean): Promise<WrittenDeck> {
     const transport = keepalive ? { keepalive: true } : undefined;
     // Re-serialize the current presentation into real PPTX bytes and write
     // them to the SAME Drive file id via the binary-safe transport.
@@ -726,30 +732,32 @@ export function SlideEditor() {
       // read, and this editor's own presentation model, which is what keeps
       // themes, transitions and gradient backgrounds — none of which survive
       // pptxgenjs — across a save. See `lib/ooxmlContainer.ts`.
-      const bytes = await buildDeckPackage(
-        presentationRef.current, content,
-        isTemplateFile(meta.mimeType ?? '', meta.name) ? 'template' : 'document',
-      );
       // Those bytes are encrypted like everything else. They used not to be,
       // on the grounds that "downloading the raw file must open in real
       // PowerPoint" (issue #43, criterion 3) — but Drive's download decrypts
       // client-side, so the .pptx that reaches the user's disk is the same
       // either way. What the plaintext write bought was a readable deck in
       // object storage: issue #95.
-      const saved = await driveAutosaveEncryptedBytes(
-        slideId, bytes, meta.name, dekRef.current, versionGuard.check(), transport,
-      );
-      versionGuard.observe(saved?.contentVersion);
-      return saved;
+      const dek = dekRef.current;
+      let content: string | null = null;
+      const saved = await versionGuard.write(async (check) => {
+        // Again only when a co-editor saved first, whose changes are on screen by now.
+        content = content === null ? asked : JSON.stringify(presentationRef.current);
+        const bytes = await buildDeckPackage(
+          presentationRef.current, content,
+          isTemplateFile(meta.mimeType ?? '', meta.name) ? 'template' : 'document',
+        );
+        return driveAutosaveEncryptedBytes(slideId, bytes, meta.name, dek, check, transport);
+      });
+      return { saved, content: content ?? asked };
     }
   }
 
   const contentMutation = useMutation({
     mutationFn: ({ content }: { content: string }) => writeContent(content),
     onMutate: () => setSaveStatus('saving'),
-    onSuccess: (saved, { content }) => {
+    onSuccess: ({ saved, content }) => {
       setSaveStatus('saved');
-      versionGuard.observe(saved?.contentVersion);
       lastSavedRef.current = content;
       preview.saved(firstSlideSignature(presentationRef.current), !!saved?.coverThumbnailUrl);
       queryClient.invalidateQueries({ queryKey: ['slides'] });
@@ -766,12 +774,7 @@ export function SlideEditor() {
         toast.warning(ENCRYPTION_WARNING_MESSAGE);
         return;
       }
-      if (versionGuard.handleError(err)) {
-        toast.warning(
-          'This presentation changed elsewhere since you opened it. Reload to get the ' +
-            'latest version, or save again to keep your copy.',
-        );
-      }
+      versionGuard.handleError(err);
     },
   });
 
@@ -973,19 +976,19 @@ export function SlideEditor() {
     lastFlushedRef.current = content;
     setStatus('saving');
     writeContent(content, true)
-      .then((saved) => {
-        lastSavedRef.current = content;
-        versionGuard.observe(saved?.contentVersion);
+      .then(({ content: written }) => {
+        lastSavedRef.current = written;
         setStatus('saved');
         queryClient.invalidateQueries({ queryKey: ['slides'] });
         indexOnSave(currentUser?.id, {
           id: slideId,
           type: 'slide',
           title,
-          content: extractSlideText(content),
+          content: extractSlideText(written),
         });
       })
-      .catch(() => {
+      .catch((err) => {
+        versionGuard.handleError(err);
         // Let the next flush try again. Only the tab-hidden path has a next
         // one, but that is exactly the path where the editor lives on and the
         // user has no idea the write failed.
@@ -2955,6 +2958,14 @@ export function SlideEditor() {
           onClose={() => setShowShareDialog(false)}
         />
       )}
+
+      <VersionConflictDialog
+        guard={versionGuard}
+        noun="presentation"
+        onSave={() => contentMutation.mutate({ content: JSON.stringify(presentationRef.current) })}
+        // Nothing here is worth asking about on the way out: they just gave it up.
+        onReload={() => { hasEditedRef.current = false; }}
+      />
     </div>
   );
 }
