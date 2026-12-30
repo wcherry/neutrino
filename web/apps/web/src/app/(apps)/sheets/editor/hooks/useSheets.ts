@@ -2,6 +2,7 @@
 
 import { useRef, useState, useEffect, useCallback } from 'react';
 import type { CellProps } from '../types';
+import { refreshAcrossSheets } from '../recalculate';
 
 export function useSheets({
     dataRef,
@@ -47,6 +48,8 @@ export function useSheets({
 
     const switchSheet = useCallback((newIndex: number) => {
         flushActiveSheet();
+        // The sheet about to be shown may read the one just edited.
+        sheetsDataRef.current = refreshAcrossSheets(sheetsDataRef.current, sheetNamesRef.current);
         activeSheetIndexRef.current = newIndex;
         setActiveSheetIndex(newIndex);
         setData(sheetsDataRef.current[newIndex]);

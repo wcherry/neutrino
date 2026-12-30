@@ -17,7 +17,8 @@ import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent
 import { useToast } from '@neutrino/ui';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 import type { SheetRef } from '../formula';
-import { buildRawSheetMap, evaluateSheetMap } from './sheetFileUtils';
+import { refreshAcrossSheets } from '../recalculate';
+import { buildRawSheetMap, evaluateSheets } from './sheetFileUtils';
 import { officeAppForFile, withOoxmlExtension, stripOoxmlExtension, isTemplateFile } from '@/lib/officeFormats';
 import { setPackageKind, type PackageKind } from '@/lib/ooxml/packageKind';
 import { readNeutrinoModel } from '@/lib/ooxmlContainer';
@@ -284,7 +285,8 @@ export function usePersistence({
         flushActiveCharts?.();
         flushActiveConditionalFormats?.();
         flushActiveTableRegions?.();
-        const fileSheets = sheetsDataRef.current.map((sheetData, i) => {
+        const sheetsData = refreshAcrossSheets(sheetsDataRef.current, sheetNamesRef.current);
+        const fileSheets = sheetsData.map((sheetData, i) => {
             const cells: SheetFile['sheets'][0]['cells'] = {};
             for (const [id, cell] of sheetData) {
                 cells[id] = { id, raw: cell.raw, value: cell.value, cellStyle: cell.cellStyle,
@@ -519,11 +521,8 @@ export function usePersistence({
             await yieldToMain();
             // Pass 2: evaluate formulas with full cross-sheet context
             const allSheets: SheetRef[] = names.map((name, i) => ({ name, data: rawMaps[i] }));
-            const allData: ReturnType<typeof evaluateSheetMap>[] = [];
-            for (const rawMap of rawMaps) {
-                allData.push(evaluateSheetMap(rawMap, allSheets));
-                await yieldToMain();
-            }
+            for (const _ of evaluateSheets(allSheets)) await yieldToMain();
+            const allData = rawMaps;
             const allColWidths = rawSheets.map(s => {
                 const m = new Map<number, number>();
                 for (const [k, v] of Object.entries(s.colWidths ?? {})) m.set(Number(k), v);

@@ -39,10 +39,10 @@ import {
     shiftCFRules,
     shiftFormula,
     shiftReferencesFromOtherSheet,
-    rebuildFormulaGraph,
     computeStructuralShift,
     type RectBounds,
 } from '../../app/(apps)/sheets/editor/structuralShift';
+import { rebuildFormulaGraph } from '../../app/(apps)/sheets/editor/recalculate';
 import { TABLE_STYLES, type RegularTableStyle } from '../../app/(apps)/sheets/editor/styles/tableStyles';
 import { computeTableStylePatches } from '../../app/(apps)/sheets/editor/styles/applyTableStyle';
 import { numToAlpha } from '../../app/(apps)/sheets/editor/utils';

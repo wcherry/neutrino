@@ -6,7 +6,7 @@ import { getRangeCells, encodeFormula, decodeFormula } from '../utils';
 import { alphaToNum, numToAlpha } from '../utils';
 import { computeCell, propagateDeps, type SheetRef } from '../formula';
 import { moveCells } from '../moveCells';
-import { rebuildFormulaGraph } from '../structuralShift';
+import { rebuildFormulaGraph } from '../recalculate';
 import type { HistorySideEffect } from './useHistory';
 import { parseGoogleSpreadsheetCompactTableJson, parseGoogleSheetsHtml, fixRealtiveFormulas, mergeCellStyles, preferUnderlyingValue } from '../google.transfomer';
 import { NEUTRINO_SHEET_SELECTION_MIME, buildSheetSelectionPayload } from '@neutrino/sheet-embed';
