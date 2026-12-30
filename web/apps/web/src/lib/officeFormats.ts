@@ -10,7 +10,7 @@
  * Scope is intentionally narrow: only the modern, zip-based OOXML formats
  * (.docx/.xlsx/.pptx). Legacy binary formats (.doc/.xls/.ppt) are never
  * matched — those aren't handled by the in-browser conversion libraries
- * (mammoth, xlsx, pptxImport) the editors read them with.
+ * (mammoth, xlsx, lib/ooxml/pptx) the editors read them with.
  */
 
 import {

@@ -30,7 +30,7 @@ vi.mock('@neutrino/ui', () => ({ useToast: () => toast }));
 import { DEK, lastWrite, relay, seal, server, session, settle, startOver, unseal, writeElsewhere } from '../support/liveServer';
 import { useLiveDeck } from '@/app/(apps)/slides/editor/hooks/useLiveDeck';
 import { packDeck, readDeckFile } from '@/app/(apps)/slides/editor/live/deckFile';
-import { exportAsPptxBytes } from '@/app/(apps)/slides/editor/pptxExport';
+import { pptxBytes } from '@/app/(apps)/slides/editor/pptxExport';
 import { SLIDE_STARTER_TEMPLATES } from '@/app/(apps)/slides/editor/slideStarterTemplates';
 import type { SlidePresentation, TextElement } from '@/app/(apps)/slides/editor/slideEditorTypes';
 import { filesystemApi } from '@/lib/api';
@@ -65,8 +65,6 @@ const stored = async () => JSON.parse((await readNeutrinoModel(lastWrite().bytes
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  // pptxgenjs says so of every shape without a fill.
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   startOver({ bytes: seal(await packDeck(DECK)), name: 'Pitch.pptx', mime: PPTX_MIME });
 });
 
@@ -88,7 +86,7 @@ describe('opening a presentation', () => {
   });
 
   it('imports a deck from somewhere else, the same in every window, and stores it encrypted', async () => {
-    server.bytes = await exportAsPptxBytes(DECK);
+    server.bytes = await pptxBytes(DECK);
     const [a, b] = await Promise.all([readDeckFile(server.id, DEK), readDeckFile(server.id, DEK)]);
     expect(a.state).toEqual(b.state);
     const e = await open();

@@ -37,9 +37,9 @@ written only if the cells are different.
 
 ## The stored file
 
-A `.pptx` holds three things: the slides PowerPoint reads, the live state (`neutrino/live.json`) and the
-editor's own model (`neutrino/model.json`). The model is still needed because the PowerPoint part does not
-carry pictures, gradients or themes yet (issue #399), and because the phone app reads it.
+A `.pptx` holds the slides, complete, as PowerPoint reads them (`pptx-format.md`), the live state
+(`neutrino/live.json`) and for now the editor's own model (`neutrino/model.json`), because phone apps
+released before the slides were complete read that.
 
 The model records what the rest of the package was when it was written, and is ignored if that has changed.
 So it goes in last. `setPackageKind`, which turns a template into a presentation and back, writes it again.
@@ -52,8 +52,8 @@ makes the file larger. One added in the editor is stored as its own file.
 
 The phone app saves whole files and takes no part in the live session. A save from a phone, PowerPoint or a
 restored version starts a new epoch: everyone moves to that file, and the edits made here that no save had
-taken are made again on top. If that file came from PowerPoint, its slides have new ids, so an unsaved edit
-is kept only where the new slide or element has the same id.
+taken are made again on top. Slides and elements keep their ids in PowerPoint, so an unsaved edit is lost
+only if what it changed was deleted there.
 
 ## Tests
 

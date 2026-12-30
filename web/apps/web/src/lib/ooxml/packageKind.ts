@@ -38,8 +38,8 @@ const MAIN_CONTENT_TYPE: Record<OoxmlApp, Record<PackageKind, string>> = {
 };
 
 // Matched by suffix so the rewrite does not depend on how the writer spelled
-// the part name or ordered the attributes — Office, LibreOffice, pptxgenjs and
-// the `docx` package all differ.
+// the part name or ordered the attributes — Office, LibreOffice, `writePptx`
+// and the `docx` package all differ.
 const MAIN_CONTENT_TYPE_RE: Record<OoxmlApp, RegExp> = {
   docs: /application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.(?:document|template)\.main\+xml/,
   sheets: /application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.(?:sheet|template)\.main\+xml/,

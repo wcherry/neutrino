@@ -41,7 +41,7 @@ import { resolveFillImages } from '@/app/(apps)/diagrams/editor/utils/fillImages
 
 // ── Page geometry ─────────────────────────────────────────────────────────────
 
-/** 10in at 72dpi — pptxgenjs' LAYOUT_16x9, so both exports lay a deck out alike. */
+/** 10in at 72dpi, the size of the `.pptx` too, so both exports lay a deck out alike. */
 export const PDF_PAGE_WIDTH = 720;
 /** 5.625in at 72dpi. */
 export const PDF_PAGE_HEIGHT = 405;
@@ -605,7 +605,7 @@ interface RasterOptions {
  * which is separately necessary: pdfmake embeds PNG and JPEG and throws on
  * anything else, failing the whole export over one WebP.
  */
-async function rasterize(src: string, boxW: number, boxH: number, opts: RasterOptions): Promise<string> {
+export async function rasterize(src: string, boxW: number, boxH: number, opts: RasterOptions): Promise<string> {
   const img = await loadImage(src);
   const iw = img.naturalWidth || img.width;
   const ih = img.naturalHeight || img.height;
