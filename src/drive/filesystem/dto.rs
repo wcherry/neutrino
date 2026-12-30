@@ -22,6 +22,10 @@ pub struct UpdateFolderRequest {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>)]
     pub color: Option<Option<String>>,
+    /// Move into this folder (null = move to root)
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub parent_id: Option<Option<String>>,
     pub is_starred: Option<bool>,
 }
 

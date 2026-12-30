@@ -345,7 +345,7 @@ export function useFileActions({
 
   const moveFolderMutation = useMutation({
     mutationFn: ({ id, parentId }: { id: string; parentId: string | null }) =>
-      filesystemApi.updateFolder(id, { parentId: parentId ?? undefined }),
+      filesystemApi.updateFolder(id, { parentId }),
     onSuccess: () => {
       refreshListings();
       toast.success('Folder moved');
@@ -522,7 +522,7 @@ export function useFileActions({
       await Promise.all(
         ids.map((id) => {
           if (fileMap.has(id)) return filesystemApi.updateFile(id, { folderId: targetFolderId });
-          if (folderMap.has(id)) return filesystemApi.updateFolder(id, { parentId: targetFolderId ?? undefined });
+          if (folderMap.has(id)) return filesystemApi.updateFolder(id, { parentId: targetFolderId });
           return Promise.resolve();
         })
       );
@@ -682,6 +682,7 @@ export function useFileActions({
         <MoveFolderDialog
           itemName={movingFolder.name}
           currentFolderId={movingFolder.parentId}
+          movingIds={[movingFolder.id]}
           onMove={(targetFolderId) => moveFolderMutation.mutate({ id: movingFolder.id, parentId: targetFolderId })}
           onClose={() => setMovingFolder(null)}
           isPending={moveFolderMutation.isPending}
@@ -707,6 +708,7 @@ export function useFileActions({
         <MoveFolderDialog
           itemName={`${selectedIds.size} ${selectedIds.size === 1 ? 'item' : 'items'}`}
           currentFolderId={currentFolderId}
+          movingIds={Array.from(selectedIds)}
           onMove={handleBulkMove}
           onClose={() => setBulkMoveOpen(false)}
           isPending={bulkMovePending}

@@ -13,6 +13,7 @@ use crate::drive::storage::model::FileRecord;
 use crate::drive::storage::store::LocalFileStore;
 use crate::shared::{apply_list_query, ApiError, AuthenticatedUser, OrderDirection};
 use chrono::{Duration, Utc};
+use std::collections::HashSet;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -121,6 +122,48 @@ impl FilesystemService {
         })
     }
 
+    /// Where a move is to land, checked: a live folder of the caller's own, or `None` for the top
+    /// level, which the caller's own id also names (see `get_folder_contents`).
+    ///
+    /// `moving` is the folders being moved. None of them may be the destination or hold it: that
+    /// would cut the folder loose from the tree, out of sight with everything in it.
+    fn move_destination(
+        &self,
+        user_id: &str,
+        target: Option<&str>,
+        moving: &[String],
+    ) -> Result<Option<String>, ApiError> {
+        let Some(target) = target.filter(|&id| id != user_id) else {
+            return Ok(None);
+        };
+        let mut folder = self
+            .repo
+            .find_folder(target, user_id)?
+            .ok_or_else(|| ApiError::not_found("Destination folder not found"))?;
+        if moving.is_empty() {
+            return Ok(Some(folder.id));
+        }
+
+        let mut seen = HashSet::new();
+        loop {
+            if moving.contains(&folder.id) {
+                return Err(ApiError::bad_request("A folder cannot be moved into itself"));
+            }
+            // Folders already in a loop, from before this check, must not hang the request.
+            if !seen.insert(folder.id) {
+                break;
+            }
+            let Some(parent) = folder.parent_id else {
+                break;
+            };
+            match self.repo.find_folder(&parent, user_id)? {
+                Some(up) => folder = up,
+                None => break,
+            }
+        }
+        Ok(Some(target.to_string()))
+    }
+
     pub fn update_folder(
         &self,
         user_id: &str,
@@ -139,9 +182,17 @@ impl FilesystemService {
             Some(false) => Some(None),
             None => None,
         };
-        // Renaming or recolouring is an edit; starring is not, and must not make the folder look
-        // recently changed.
-        let edited = req.name.is_some() || req.color.is_some();
+        let parent_id = match req.parent_id {
+            Some(target) => Some(self.move_destination(
+                user_id,
+                target.as_deref(),
+                &[folder_id.to_string()],
+            )?),
+            None => None,
+        };
+        // Renaming, recolouring or moving is an edit; starring is not, and must not make the
+        // folder look recently changed.
+        let edited = req.name.is_some() || req.color.is_some() || parent_id.is_some();
         if !edited && req.is_starred.is_none() {
             // Nothing to write — and an empty changeset is an error in Diesel, not a no-op.
             let folder = self
@@ -155,7 +206,7 @@ impl FilesystemService {
             color: req.color,
             is_starred: req.is_starred,
             starred_at,
-            parent_id: None,
+            parent_id,
             updated_at: edited.then_some(now),
         };
 
@@ -188,7 +239,11 @@ impl FilesystemService {
         }
 
         let name = req.name.as_deref();
-        let folder_id = req.folder_id.as_ref().map(|opt| opt.as_deref());
+        let folder_id = match req.folder_id {
+            Some(target) => Some(self.move_destination(user_id, target.as_deref(), &[])?),
+            None => None,
+        };
+        let folder_id = folder_id.as_ref().map(|opt| opt.as_deref());
 
         let file = self
             .repo
@@ -231,7 +286,9 @@ impl FilesystemService {
     // ── Bulk operations ───────────────────────────────────────────────────────
 
     pub fn bulk_move(&self, user_id: &str, req: BulkMoveRequest) -> Result<BulkResult, ApiError> {
-        let target = req.target_folder_id.as_deref();
+        let target =
+            self.move_destination(user_id, req.target_folder_id.as_deref(), &req.folder_ids)?;
+        let target = target.as_deref();
         let mut affected = 0;
 
         if !req.file_ids.is_empty() {
@@ -459,7 +516,8 @@ mod tests {
     use diesel::r2d2::ConnectionManager;
     use diesel_migrations::MigrationHarness;
 
-    /// `report.txt` inside `work`, a red folder that is itself inside `parent`.
+    /// `report.txt` inside `work`, a red folder inside `parent` with `drafts` inside it. Also
+    /// `other`, `binned` (in the trash) and `theirs` (someone else's), all at the top level.
     fn drive() -> FilesystemService {
         let pool: DbPool = diesel::r2d2::Pool::builder()
             .max_size(1)
@@ -469,11 +527,18 @@ mod tests {
             let mut conn = pool.get().expect("conn");
             conn.run_pending_migrations(crate::MIGRATIONS)
                 .expect("migrations");
-            for (id, parent, color) in [("parent", None, None), ("work", Some("parent"), Some("red"))] {
+            for (id, user, parent, color) in [
+                ("parent", "owner", None, None),
+                ("work", "owner", Some("parent"), Some("red")),
+                ("drafts", "owner", Some("work"), None),
+                ("other", "owner", None, None),
+                ("binned", "owner", None, None),
+                ("theirs", "someone-else", None, None),
+            ] {
                 diesel::insert_into(folders::table)
                     .values((
                         folders::id.eq(id),
-                        folders::user_id.eq("owner"),
+                        folders::user_id.eq(user),
                         folders::parent_id.eq(parent),
                         folders::name.eq(id),
                         folders::color.eq(color),
@@ -481,6 +546,10 @@ mod tests {
                     .execute(&mut conn)
                     .expect("folder");
             }
+            diesel::update(folders::table.find("binned"))
+                .set(folders::deleted_at.eq(Utc::now().naive_utc()))
+                .execute(&mut conn)
+                .expect("trash");
             diesel::insert_into(files::table)
                 .values((
                     files::id.eq("report"),
@@ -559,5 +628,107 @@ mod tests {
         let folder = patch_folder(&drive, r#"{"name":"Work"}"#);
         assert_eq!(folder.name, "Work");
         assert_eq!(folder.color.as_deref(), Some("red"));
+    }
+
+    fn try_patch_folder(drive: &FilesystemService, json: &str) -> Result<FolderResponse, ApiError> {
+        let req = serde_json::from_str(json).expect("request");
+        drive.update_folder("owner", "work", req)
+    }
+
+    fn try_bulk_move(drive: &FilesystemService, json: &str) -> Result<usize, ApiError> {
+        let req = serde_json::from_str(json).expect("request");
+        drive.bulk_move("owner", req).map(|r| r.affected)
+    }
+
+    fn parent_of(drive: &FilesystemService, id: &str) -> Option<String> {
+        let folder = drive.repo.find_folder(id, "owner").expect("query");
+        folder.expect("folder").parent_id
+    }
+
+    #[test]
+    fn a_parent_id_moves_the_folder_there() {
+        let drive = drive();
+        let folder = patch_folder(&drive, r#"{"parentId":"other","name":"Work"}"#);
+        assert_eq!(folder.parent_id.as_deref(), Some("other"));
+        assert_eq!(folder.name, "Work");
+        assert_eq!(parent_of(&drive, "drafts").as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn a_null_parent_id_moves_the_folder_to_the_top_level() {
+        let drive = drive();
+        assert_eq!(patch_folder(&drive, r#"{"parentId":null}"#).parent_id, None);
+    }
+
+    #[test]
+    fn a_missing_parent_id_leaves_the_folder_where_it_is() {
+        let drive = drive();
+        for json in ["{}", r#"{"name":"Work"}"#, r#"{"isStarred":true}"#] {
+            let folder = patch_folder(&drive, json);
+            assert_eq!(folder.parent_id.as_deref(), Some("parent"), "{json}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_never_moved_into_itself_or_anything_inside_it() {
+        let drive = drive();
+        for (json, bulk) in [
+            (
+                r#"{"parentId":"work"}"#,
+                r#"{"fileIds":["report"],"folderIds":["other","work"],"targetFolderId":"work"}"#,
+            ),
+            (
+                r#"{"parentId":"drafts"}"#,
+                r#"{"fileIds":["report"],"folderIds":["other","work"],"targetFolderId":"drafts"}"#,
+            ),
+        ] {
+            assert_eq!(try_patch_folder(&drive, json).unwrap_err().status, 400);
+            assert_eq!(try_bulk_move(&drive, bulk).unwrap_err().status, 400);
+        }
+        // Refused whole: nothing else in the selection moved either.
+        assert_eq!(parent_of(&drive, "work").as_deref(), Some("parent"));
+        assert_eq!(parent_of(&drive, "other"), None);
+        assert_eq!(patch_file(&drive, "{}").folder_id.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn a_move_needs_a_live_folder_of_the_callers_own() {
+        let drive = drive();
+        for dest in ["theirs", "binned", "nowhere"] {
+            let folder = try_patch_folder(&drive, &format!(r#"{{"parentId":"{dest}"}}"#));
+            assert_eq!(folder.unwrap_err().status, 404, "folder to {dest}");
+            let req = serde_json::from_str(&format!(r#"{{"folderId":"{dest}"}}"#)).unwrap();
+            let file = drive.update_file("owner", "report", req);
+            assert_eq!(file.unwrap_err().status, 404, "file to {dest}");
+            let bulk = try_bulk_move(
+                &drive,
+                &format!(r#"{{"fileIds":["report"],"folderIds":["work"],"targetFolderId":"{dest}"}}"#),
+            );
+            assert_eq!(bulk.unwrap_err().status, 404, "bulk to {dest}");
+        }
+        assert_eq!(parent_of(&drive, "work").as_deref(), Some("parent"));
+        assert_eq!(patch_file(&drive, "{}").folder_id.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn the_callers_own_id_means_the_top_level() {
+        let drive = drive();
+        assert_eq!(patch_folder(&drive, r#"{"parentId":"owner"}"#).parent_id, None);
+        assert_eq!(patch_file(&drive, r#"{"folderId":"owner"}"#).folder_id, None);
+    }
+
+    #[test]
+    fn a_bulk_move_takes_files_and_folders_together() {
+        let drive = drive();
+        let moved = try_bulk_move(
+            &drive,
+            r#"{"fileIds":["report"],"folderIds":["work"],"targetFolderId":"other"}"#,
+        );
+        assert_eq!(moved.unwrap(), 2);
+        assert_eq!(parent_of(&drive, "work").as_deref(), Some("other"));
+        assert_eq!(patch_file(&drive, "{}").folder_id.as_deref(), Some("other"));
+        let top = try_bulk_move(&drive, r#"{"fileIds":[],"folderIds":["work"],"targetFolderId":null}"#);
+        assert_eq!(top.unwrap(), 1);
+        assert_eq!(parent_of(&drive, "work"), None);
     }
 }

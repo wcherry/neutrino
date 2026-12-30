@@ -128,10 +128,10 @@ pub async fn get_recent(
     Ok(web::Json(contents))
 }
 
-/// Rename, recolour or star a folder.
+/// Rename, recolour, move or star a folder.
 ///
 /// Patches only the supplied fields; sending `color: null` clears the colour label rather
-/// than leaving it alone.
+/// than leaving it alone, and `parentId: null` moves the folder to the drive root.
 #[utoipa::path(
     patch,
     path = "/api/v1/drive/folders/{id}",
@@ -139,7 +139,8 @@ pub async fn get_recent(
     request_body = UpdateFolderRequest,
     responses(
         (status = 200, description = "Folder updated", body = FolderResponse),
-        (status = 404, description = "Folder not found"),
+        (status = 400, description = "Empty name, or a move into the folder itself"),
+        (status = 404, description = "Folder or destination not found"),
     ),
     security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "filesystem"
@@ -153,12 +154,14 @@ pub async fn update_folder(
     body: web::Json<UpdateFolderRequest>,
 ) -> Result<web::Json<FolderResponse>, ApiError> {
     let folder_id = path.into_inner();
+    let body = body.into_inner();
     token_scope::ensure_inside(&pool, &principal, Permission::DriveWrite, &folder_id)?;
-    let folder = state.filesystem_service.update_folder(
-        principal.user_id(),
-        &folder_id,
-        body.into_inner(),
-    )?;
+    if let Some(destination) = &body.parent_id {
+        token_scope::ensure_destination(&pool, &principal, Permission::DriveWrite, destination.as_deref())?;
+    }
+    let folder = state
+        .filesystem_service
+        .update_folder(principal.user_id(), &folder_id, body)?;
     Ok(web::Json(folder))
 }
 
@@ -205,7 +208,7 @@ pub async fn trash_folder(
     request_body = UpdateFileRequest,
     responses(
         (status = 200, description = "File updated", body = FileResponse),
-        (status = 404, description = "File not found"),
+        (status = 404, description = "File or destination not found"),
     ),
     security(("bearer_auth" = []), ("pat_auth" = ["drive:write"])),
     tag = "filesystem"
@@ -349,6 +352,8 @@ pub async fn list_shortcuts(
     request_body = BulkMoveRequest,
     responses(
         (status = 200, description = "Items moved", body = BulkResult),
+        (status = 400, description = "A folder would be moved into itself; nothing moved"),
+        (status = 404, description = "Destination not found; nothing moved"),
     ),
     security(("bearer_auth" = [])),
     tag = "filesystem"

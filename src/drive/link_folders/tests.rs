@@ -1022,6 +1022,10 @@ async fn a_drive_token_works_inside_its_folder_only() {
     assert_eq!(s, 403, "the scoped folder itself can't be renamed");
     let (s, _) = call!("PATCH", "/api/v1/drive/folders/sub", t, Some(json!({"name": "renamed"})));
     assert_eq!(s, 200);
+    for (dest, refused) in [(json!("outside"), 404), (Value::Null, 403)] {
+        let (s, _) = call!("PATCH", "/api/v1/drive/folders/sub", t, Some(json!({"parentId": dest})));
+        assert_eq!(s, refused, "can't move a folder out of reach");
+    }
     let (s, _) = call!("PATCH", "/api/v1/drive/files/top.txt", t, Some(json!({"folderId": "outside"})));
     assert_eq!(s, 404, "can't move a file out of reach");
     // `folderId: null` is a move to the Drive root, which is out of reach too.
