@@ -707,6 +707,25 @@ impl AuthRepository {
         Ok(())
     }
 
+    /// Whether the account at `email` has a session that was started from `ip`.
+    pub fn has_session_from(&self, email: &str, ip: &str) -> Result<bool, ApiError> {
+        let mut conn = self.pool.get().map_err(|e| {
+            tracing::error!("DB pool error: {:?}", e);
+            ApiError::internal("Database connection error")
+        })?;
+        diesel::select(diesel::dsl::exists(
+            refresh_tokens::table
+                .inner_join(users::table.on(users::id.eq(refresh_tokens::user_id)))
+                .filter(users::email.eq(email))
+                .filter(refresh_tokens::ip_address.eq(ip)),
+        ))
+        .get_result(&mut conn)
+        .map_err(|e| {
+            tracing::error!("DB read error: {:?}", e);
+            ApiError::internal("Database error")
+        })
+    }
+
     /// Count one sign-in that got the password wrong, and report the new total.
     ///
     /// The read-back is what the caller compares against the policy's

@@ -1,4 +1,4 @@
-//! Which address a request came from, for the per-IP sign-up limits.
+//! Which address a request came from, for the per-IP limits on sign-up and sign-in.
 //!
 //! Trusting a forwarding header the server does not sit behind would let a
 //! script put any address it likes in it and walk around every per-IP limit,
@@ -67,6 +67,16 @@ impl ClientIpSource {
             .or_else(|| peer.map(|ip| ip.to_string()))
             .unwrap_or_else(|| "unknown".into())
     }
+
+    /// The address to count sign-in tries against, or `None` when it is only the proxy's: then
+    /// everyone shares it, and a stranger's wrong guesses would keep all of them out.
+    pub fn for_sign_in(&self, req: &HttpRequest) -> Option<String> {
+        if *self == Self::Peer && proxied(req.peer_addr().map(|a| a.ip()), req).is_some() {
+            warn_if_behind_proxy(req.peer_addr().map(|a| a.ip()), req);
+            return None;
+        }
+        Some(self.client_ip(req)).filter(|ip| ip != "unknown")
+    }
 }
 
 /// Parses an address and gives its canonical text. IPv6 addresses are cut to
@@ -88,24 +98,29 @@ fn normalise(raw: &str) -> Option<String> {
 
 static WARNED: AtomicBool = AtomicBool::new(false);
 
-/// Says once, loudly, when the peer is a private address and the request
-/// carries a forwarding header: the server is behind a proxy and
-/// `CLIENT_IP_HEADER` should be set, or every sign-up shares one address.
-fn warn_if_behind_proxy(peer: Option<IpAddr>, req: &HttpRequest) {
+/// The forwarding header a request from a private address carries, which is what a request through a
+/// proxy looks like.
+fn proxied(peer: Option<IpAddr>, req: &HttpRequest) -> Option<&'static str> {
     let private = match peer {
         Some(IpAddr::V4(v4)) => v4.is_private() || v4.is_loopback(),
         Some(IpAddr::V6(v6)) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
         None => false,
     };
-    let forwarded = ["x-forwarded-for", "x-real-ip", "cf-connecting-ip"]
-        .iter()
-        .find(|h| req.headers().contains_key(**h));
-    if let (true, Some(h)) = (private, forwarded) {
+    ["x-forwarded-for", "x-real-ip", "cf-connecting-ip"]
+        .into_iter()
+        .find(|h| private && req.headers().contains_key(*h))
+}
+
+/// Says once, loudly, that the server is behind a proxy and `CLIENT_IP_HEADER` should be set, or
+/// every sign-up shares one address and sign-in tries aren't limited per address.
+fn warn_if_behind_proxy(peer: Option<IpAddr>, req: &HttpRequest) {
+    if let Some(h) = proxied(peer, req) {
         if !WARNED.swap(true, Ordering::Relaxed) {
             tracing::warn!(
-                "sign-up arrived from private address {:?} with a {} header: the server looks to be \
+                "a request arrived from private address {:?} with a {} header: the server looks to be \
                  behind a proxy. Set CLIENT_IP_HEADER (e.g. `x-forwarded-for` or `cf-connecting-ip`), \
-                 or every sign-up counts against the proxy's address.",
+                 or every sign-up counts against the proxy's address and sign-in tries are limited \
+                 per account only.",
                 peer,
                 h
             );
@@ -157,5 +172,23 @@ mod tests {
         assert_eq!(normalise("2001:db8:1:2:aaaa::1").unwrap(), "2001:db8:1:2::/64");
         assert_eq!(normalise("2001:db8:1:2:bbbb::9").unwrap(), "2001:db8:1:2::/64");
         assert_eq!(normalise("::ffff:203.0.113.4").unwrap(), "203.0.113.4");
+    }
+
+    #[test]
+    fn sign_in_is_not_counted_against_a_proxy_nobody_named() {
+        let through = |peer: &str, header: Option<&str>| {
+            let mut req = TestRequest::default().peer_addr(peer.parse().unwrap());
+            if let Some(ip) = header {
+                req = req.insert_header(("x-forwarded-for", ip));
+            }
+            req.to_http_request()
+        };
+        let peer = ClientIpSource::Peer;
+        assert_eq!(peer.for_sign_in(&through("172.18.0.2:1", Some("198.51.100.1"))), None);
+        assert_eq!(peer.for_sign_in(&through("192.168.1.9:1", None)).as_deref(), Some("192.168.1.9"));
+        // A header from the open internet proves nothing, so it changes nothing.
+        assert_eq!(peer.for_sign_in(&through("203.0.113.9:1", Some("::1"))).as_deref(), Some("203.0.113.9"));
+        let named = ClientIpSource::XForwardedFor;
+        assert_eq!(named.for_sign_in(&through("172.18.0.2:1", Some("198.51.100.1"))).as_deref(), Some("198.51.100.1"));
     }
 }

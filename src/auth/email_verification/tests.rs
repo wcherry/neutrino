@@ -130,6 +130,7 @@ fn sign_in(fx: &Fx, mode: VerificationMode) -> Result<String, ApiError> {
             None,
             None,
             None,
+            None,
         )
         .map(|r| r.auth.expect("no two-factor").refresh_token)
 }

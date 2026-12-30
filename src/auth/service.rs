@@ -14,6 +14,7 @@ use super::repository::{
     AuthRepository, NewRefreshToken, NewTotpBackupCode, NewUser, UpsertUserProfile, User,
 };
 use super::tokens::{hash_token, TokenService};
+use super::attempts::{Attempt, AttemptLimiter};
 use super::totp::{generate_otpauth_uri, generate_secret, verify_totp};
 
 use super::dto::LoginRequest;
@@ -71,6 +72,7 @@ pub struct AuthService {
     /// Whether an unverified account is refused at sign-in and refresh once
     /// its grace period is over. `Off` unless [`Self::with_email_verification`].
     verification: VerificationMode,
+    attempts: AttemptLimiter,
 }
 
 impl AuthService {
@@ -84,7 +86,21 @@ impl AuthService {
             token_service,
             password_policy,
             verification: VerificationMode::Off,
+            attempts: AttemptLimiter::default(),
         }
+    }
+
+    /// Begin checking a password or two-factor code for `email`; `from` is where the request came
+    /// from. See [`crate::auth::attempts`].
+    pub fn attempt(&self, email: &str, from: Option<&str>) -> Result<Attempt<'_>, ApiError> {
+        self.attempts.begin(email, from, || {
+            from.is_some_and(|ip| {
+                self.repo.has_session_from(email.trim(), ip).unwrap_or_else(|e| {
+                    tracing::warn!("Could not look for an earlier session: {e}");
+                    false
+                })
+            })
+        })
     }
 
     /// Refuse sign-in and refresh to accounts past their verification grace
@@ -162,7 +178,7 @@ impl AuthService {
         Ok(())
     }
 
-    /// Count a sign-in that got the password wrong, locking the account if that
+    /// Count a sign-in that got the password or the two-factor code wrong, locking the account if that
     /// reaches the policy's threshold.
     ///
     /// The caller still answers with the same "invalid email or password" it
@@ -222,13 +238,17 @@ impl AuthService {
         })
     }
 
+    /// `ip_address` is recorded with the session, and tries are counted against it unless it is
+    /// not to be relied on, when `from` says so by being `None`.
     pub fn login(
         &self,
         req: LoginRequest,
         device_name: Option<String>,
         user_agent: Option<String>,
         ip_address: Option<String>,
+        from: Option<&str>,
     ) -> Result<LoginResponse, ApiError> {
+        let attempt = self.attempt(&req.email, from)?;
         let user = self
             .repo
             .find_user_by_email(&req.email)?
@@ -274,17 +294,11 @@ impl AuthService {
         self.verification
             .check_sign_in(&user, Utc::now().naive_utc())?;
 
-        // The run of failures is over, so it stops counting towards a lockout —
-        // a typo today and a typo next week are not one attack. Written only
-        // when there is something to clear, so an ordinary sign-in stays a read.
-        if user.failed_login_attempts > 0 {
-            self.repo.clear_lockout(&user.id)?;
-        }
-
         // Check if 2FA is required
         if user.totp_enabled == 1 {
             match &req.totp_code {
                 None => {
+                    attempt.undecided();
                     return Ok(LoginResponse {
                         auth: None,
                         requires_two_factor: true,
@@ -296,10 +310,19 @@ impl AuthService {
                         .as_deref()
                         .ok_or_else(|| ApiError::internal("TOTP configuration error"))?;
                     if !verify_totp(secret, code) {
+                        self.count_failed_login(&user)?;
                         return Err(ApiError::unauthorized("Invalid two-factor code"));
                     }
                 }
             }
+        }
+
+        attempt.succeeded();
+        // The run of failures is over, so it stops counting towards a lockout —
+        // a typo today and a typo next week are not one attack. Written only
+        // when there is something to clear, so an ordinary sign-in stays a read.
+        if user.failed_login_attempts > 0 {
+            self.repo.clear_lockout(&user.id)?;
         }
 
         let is_admin = user.role == "admin";
@@ -490,7 +513,12 @@ impl AuthService {
         })
     }
 
-    pub fn confirm_two_factor(&self, user_id: &str, code: &str) -> Result<(), ApiError> {
+    pub fn confirm_two_factor(
+        &self,
+        user_id: &str,
+        code: &str,
+        from: Option<&str>,
+    ) -> Result<(), ApiError> {
         let user = self
             .repo
             .find_user_by_id(user_id)?
@@ -501,9 +529,11 @@ impl AuthService {
             .as_deref()
             .ok_or_else(|| ApiError::bad_request("2FA enrollment not started"))?;
 
+        let attempt = self.attempt(&user.email, from)?;
         if !verify_totp(secret, code) {
             return Err(ApiError::bad_request("Invalid verification code"));
         }
+        attempt.succeeded();
 
         self.repo.update_user_totp(user_id, Some(secret), true)?;
         Ok(())
@@ -513,12 +543,14 @@ impl AuthService {
         &self,
         user_id: &str,
         req: TwoFactorDisableRequest,
+        from: Option<&str>,
     ) -> Result<(), ApiError> {
         let user = self
             .repo
             .find_user_by_id(user_id)?
             .ok_or_else(|| ApiError::not_found("User not found"))?;
 
+        let attempt = self.attempt(&user.email, from)?;
         let parsed_hash = PasswordHash::new(&user.password_hash)
             .map_err(|_| ApiError::internal("Authentication error"))?;
         Argon2::default()
@@ -532,6 +564,7 @@ impl AuthService {
         if !verify_totp(secret, &req.code) {
             return Err(ApiError::unauthorized("Invalid two-factor code"));
         }
+        attempt.succeeded();
 
         self.repo.update_user_totp(user_id, None, false)?;
         Ok(())
@@ -707,7 +740,12 @@ impl AuthService {
     /// same one sign-in takes — the current password, and a two-factor code if
     /// the account has it — and a disabled account is refused outright, since
     /// setting a new password must not be a way back into one.
-    pub fn change_password(&self, req: ChangePasswordRequest) -> Result<(), ApiError> {
+    pub fn change_password(
+        &self,
+        req: ChangePasswordRequest,
+        from: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let attempt = self.attempt(&req.email, from)?;
         let user = self
             .repo
             .find_user_by_email(&req.email)?
@@ -739,10 +777,10 @@ impl AuthService {
         }
 
         if user.totp_enabled == 1 {
-            let code = req
-                .totp_code
-                .as_deref()
-                .ok_or_else(|| ApiError::unauthorized("Two-factor code required"))?;
+            let Some(code) = req.totp_code.as_deref() else {
+                attempt.undecided();
+                return Err(ApiError::unauthorized("Two-factor code required"));
+            };
             let secret = user
                 .totp_secret
                 .as_deref()
@@ -751,6 +789,8 @@ impl AuthService {
                 return Err(ApiError::unauthorized("Invalid two-factor code"));
             }
         }
+
+        attempt.succeeded();
 
         // Refused rather than accepted as a no-op: re-setting the same password
         // would clear the expiry and hand back exactly the password that was
@@ -1321,7 +1361,7 @@ mod tests {
         svc.register(reg("bob@test.com", "mypassword", "Bob"))
             .unwrap();
         let resp = svc
-            .login(login_req("bob@test.com", "mypassword"), None, None, None)
+            .login(login_req("bob@test.com", "mypassword"), None, None, None, None)
             .unwrap();
         assert!(!resp.requires_two_factor);
         let auth = resp.auth.unwrap();
@@ -1341,6 +1381,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap_err();
         assert_eq!(err.status, 401);
@@ -1350,7 +1391,7 @@ mod tests {
     fn login_unknown_user_returns_401() {
         let svc = make_service();
         let err = svc
-            .login(login_req("nobody@test.com", "anything"), None, None, None)
+            .login(login_req("nobody@test.com", "anything"), None, None, None, None)
             .unwrap_err();
         assert_eq!(err.status, 401);
     }
@@ -1363,7 +1404,7 @@ mod tests {
         svc.register(reg("dave@test.com", "password123", "Dave"))
             .unwrap();
         let login_resp = svc
-            .login(login_req("dave@test.com", "password123"), None, None, None)
+            .login(login_req("dave@test.com", "password123"), None, None, None, None)
             .unwrap();
         let old_refresh = login_resp.auth.unwrap().refresh_token;
 
@@ -1400,7 +1441,7 @@ mod tests {
         svc.register(reg("eve@test.com", "password123", "Eve"))
             .unwrap();
         let login_resp = svc
-            .login(login_req("eve@test.com", "password123"), None, None, None)
+            .login(login_req("eve@test.com", "password123"), None, None, None, None)
             .unwrap();
         let refresh_token = login_resp.auth.unwrap().refresh_token;
 
@@ -1465,6 +1506,7 @@ mod tests {
             Some("iPhone".into()),
             None,
             None,
+            None,
         )
         .unwrap();
         let user = svc.lookup_user_by_email("grace@test.com").unwrap().unwrap();
@@ -1477,7 +1519,7 @@ mod tests {
         let svc = make_service();
         svc.register(reg("henry@test.com", "password123", "Henry"))
             .unwrap();
-        svc.login(login_req("henry@test.com", "password123"), None, None, None)
+        svc.login(login_req("henry@test.com", "password123"), None, None, None, None)
             .unwrap();
         let user = svc.lookup_user_by_email("henry@test.com").unwrap().unwrap();
         let sessions = svc.list_sessions(&user.id).unwrap();
@@ -1540,7 +1582,7 @@ mod tests {
             .expect("create");
         assert_eq!(created.email, "made@test.com");
         let resp = svc
-            .login(login_req("made@test.com", "password123"), None, None, None)
+            .login(login_req("made@test.com", "password123"), None, None, None, None)
             .expect("login");
         assert!(resp.auth.is_some());
     }
@@ -1594,7 +1636,7 @@ mod tests {
         assert!(svc.admin_get_user(&created.id).expect("get").password_expired);
 
         let err = svc
-            .login(login_req("fresh@test.com", "password123"), None, None, None)
+            .login(login_req("fresh@test.com", "password123"), None, None, None, None)
             .unwrap_err();
         assert_eq!(err.code, "PASSWORD_EXPIRED");
 
@@ -1603,11 +1645,12 @@ mod tests {
             current_password: "password123".to_string(),
             new_password: "adifferentpassword".to_string(),
             totp_code: None,
-        })
+        }, None)
         .expect("change");
         assert!(svc
             .login(
                 login_req("fresh@test.com", "adifferentpassword"),
+                None,
                 None,
                 None,
                 None
@@ -1626,7 +1669,7 @@ mod tests {
             .register(reg("locked@test.com", "password123", "Locked"))
             .expect("register");
         let session = svc
-            .login(login_req("locked@test.com", "password123"), None, None, None)
+            .login(login_req("locked@test.com", "password123"), None, None, None, None)
             .expect("login")
             .auth
             .expect("tokens");
@@ -1643,7 +1686,7 @@ mod tests {
         assert!(view.disabled_at.is_some());
 
         let err = svc
-            .login(login_req("locked@test.com", "password123"), None, None, None)
+            .login(login_req("locked@test.com", "password123"), None, None, None, None)
             .unwrap_err();
         assert_eq!(err.status, 403);
         assert_eq!(err.code, "ACCOUNT_DISABLED");
@@ -1682,7 +1725,7 @@ mod tests {
         )
         .expect("enable");
         assert!(svc
-            .login(login_req("back@test.com", "password123"), None, None, None)
+            .login(login_req("back@test.com", "password123"), None, None, None, None)
             .expect("login")
             .auth
             .is_some());
@@ -1706,7 +1749,7 @@ mod tests {
         .expect("expire");
 
         let err = svc
-            .login(login_req("stale@test.com", "password123"), None, None, None)
+            .login(login_req("stale@test.com", "password123"), None, None, None, None)
             .unwrap_err();
         assert_eq!(err.code, "PASSWORD_EXPIRED");
     }
@@ -1724,7 +1767,7 @@ mod tests {
                 current_password: "password123".to_string(),
                 new_password: "password123".to_string(),
                 totp_code: None,
-            })
+            }, None)
             .unwrap_err();
         assert_eq!(err.status, 400);
     }
@@ -1740,7 +1783,7 @@ mod tests {
                 current_password: "not-it".to_string(),
                 new_password: "anotherpassword".to_string(),
                 totp_code: None,
-            })
+            }, None)
             .unwrap_err();
         assert_eq!(err.status, 401);
     }
@@ -1767,7 +1810,7 @@ mod tests {
                 current_password: "password123".to_string(),
                 new_password: "anotherpassword".to_string(),
                 totp_code: None,
-            })
+            }, None)
             .unwrap_err();
         assert_eq!(err.code, "ACCOUNT_DISABLED");
     }
@@ -1788,11 +1831,12 @@ mod tests {
         .expect("reset");
 
         assert!(svc
-            .login(login_req("reset@test.com", "password123"), None, None, None)
+            .login(login_req("reset@test.com", "password123"), None, None, None, None)
             .is_err());
         assert!(svc
             .login(
                 login_req("reset@test.com", "brandnewpassword"),
+                None,
                 None,
                 None,
                 None
@@ -1887,7 +1931,7 @@ mod tests {
 
         for _ in 0..3 {
             let err = svc
-                .login(login_req("lock@test.com", "wrongpassword"), None, None, None)
+                .login(login_req("lock@test.com", "wrongpassword"), None, None, None, None)
                 .unwrap_err();
             assert_eq!(
                 err.status, 401,
@@ -1898,10 +1942,119 @@ mod tests {
         // The *right* password now, and it is refused — which is the whole
         // point of the rule.
         let err = svc
-            .login(login_req("lock@test.com", "password123"), None, None, None)
+            .login(login_req("lock@test.com", "password123"), None, None, None, None)
             .unwrap_err();
         assert_eq!(err.status, 403);
         assert_eq!(err.code, "ACCOUNT_LOCKED");
+    }
+
+    const HOME: Option<&str> = Some("192.0.2.1");
+
+    fn sign_in(svc: &AuthService, password: &str, code: Option<&str>, from: Option<&str>) -> Result<LoginResponse, ApiError> {
+        let mut req = login_req("two@test.com", password);
+        req.totp_code = code.map(str::to_string);
+        svc.login(req, None, None, from.map(str::to_string), from)
+    }
+
+    /// An account with two-factor sign-in on, and its secret.
+    fn with_two_factor(svc: &AuthService) -> (String, String) {
+        let id = svc.register(reg("two@test.com", "password123", "Two")).unwrap().id;
+        let secret = svc.enroll_two_factor(&id, "two@test.com").unwrap().secret;
+        svc.confirm_two_factor(&id, &totp_now(&secret), None).unwrap();
+        (id, secret)
+    }
+
+    fn totp_now(secret: &str) -> String {
+        crate::auth::totp::current_code(secret)
+    }
+
+    #[test]
+    fn wrong_passwords_and_codes_have_to_wait_and_a_sign_in_ends_that() {
+        let svc = make_service();
+        let (_, secret) = with_two_factor(&svc);
+        for _ in 0..3 {
+            assert_eq!(sign_in(&svc, "wrongpassword", None, HOME).unwrap_err().status, 401);
+        }
+        for _ in 0..2 {
+            // The page asks for the code after the password was right, which counts for nothing.
+            assert!(sign_in(&svc, "password123", None, HOME).unwrap().requires_two_factor);
+            assert_eq!(sign_in(&svc, "password123", Some("000000"), HOME).unwrap_err().status, 401);
+        }
+        let err = sign_in(&svc, "password123", Some(&totp_now(&secret)), HOME).unwrap_err();
+        assert_eq!((err.status, err.code.as_str()), (429, "TOO_MANY_ATTEMPTS"));
+        assert!(sign_in(&svc, "password123", Some(&totp_now(&secret)), Some("192.0.2.2")).is_ok());
+
+        svc.attempts.skip(std::time::Duration::from_secs(30));
+        assert!(sign_in(&svc, "password123", Some(&totp_now(&secret)), HOME).unwrap().auth.is_some());
+        for _ in 0..5 {
+            assert_eq!(sign_in(&svc, "wrongpassword", None, HOME).unwrap_err().status, 401);
+        }
+        assert_eq!(sign_in(&svc, "wrongpassword", None, HOME).unwrap_err().status, 429);
+    }
+
+    #[test]
+    fn an_email_without_an_account_is_slowed_the_same() {
+        let svc = make_service();
+        let status = || svc.login(login_req("nobody@test.com", "x"), None, None, None, HOME).unwrap_err().status;
+        assert_eq!([(); 6].map(|_| status()), [401, 401, 401, 401, 401, 429]);
+    }
+
+    #[test]
+    fn the_owner_still_gets_in_where_they_have_signed_in_while_others_guess() {
+        let svc = make_service();
+        let (_, secret) = with_two_factor(&svc);
+        let code = || totp_now(&secret);
+        sign_in(&svc, "password123", Some(&code()), HOME).unwrap();
+        for n in 0..50 {
+            sign_in(&svc, "wrongpassword", None, Some(&format!("198.51.100.{n}"))).unwrap_err();
+        }
+        let elsewhere = sign_in(&svc, "password123", Some(&code()), Some("203.0.113.5"));
+        assert_eq!(elsewhere.unwrap_err().status, 429);
+        assert!(sign_in(&svc, "password123", Some(&code()), HOME).is_ok());
+    }
+
+    #[test]
+    fn wrong_codes_count_towards_the_administrators_lockout() {
+        let (svc, policy) = make_service_with_policy();
+        policy
+            .update(PasswordPolicyUpdate { lockout_threshold: Some(3), ..Default::default() })
+            .unwrap();
+        let (_, secret) = with_two_factor(&svc);
+        for _ in 0..3 {
+            sign_in(&svc, "password123", None, None).unwrap();
+            sign_in(&svc, "password123", Some("000000"), None).unwrap_err();
+        }
+        let err = sign_in(&svc, "password123", Some(&totp_now(&secret)), None).unwrap_err();
+        assert_eq!(err.code, "ACCOUNT_LOCKED");
+    }
+
+    #[test]
+    fn the_other_places_that_check_a_password_or_code_share_the_count() {
+        let svc = make_service();
+        let (id, secret) = with_two_factor(&svc);
+        let off = |password: &str, code: &str| {
+            let req = TwoFactorDisableRequest { password: password.into(), code: code.into() };
+            svc.disable_two_factor(&id, req, HOME).map_err(|e| e.status)
+        };
+        let change = |code: Option<&str>| {
+            let req = ChangePasswordRequest {
+                email: "two@test.com".into(),
+                current_password: "password123".into(),
+                new_password: "password456".into(),
+                totp_code: code.map(str::to_string),
+            };
+            svc.change_password(req, HOME).map_err(|e| e.status)
+        };
+        assert_eq!(off("wrongpassword", "000000"), Err(401));
+        assert_eq!(off("password123", "000000"), Err(401));
+        assert_eq!(change(None), Err(401)); // asked for the code: not a guess
+        assert_eq!(change(Some("000000")), Err(401));
+        assert_eq!(svc.confirm_two_factor(&id, "000000", HOME).unwrap_err().status, 400);
+        assert_eq!(sign_in(&svc, "wrongpassword", None, HOME).unwrap_err().status, 401);
+        assert_eq!(change(Some(&totp_now(&secret))), Err(429));
+        assert_eq!(off("password123", &totp_now(&secret)), Err(429));
+        svc.attempts.skip(std::time::Duration::from_secs(30));
+        assert_eq!(off("password123", &totp_now(&secret)), Ok(()));
     }
 
     /// A typo today and a typo next week are not one attack.
@@ -1924,11 +2077,12 @@ mod tests {
                     login_req("reset@test.com", "wrongpassword"),
                     None,
                     None,
+                    None,
                     None
                 )
                 .is_err());
         }
-        svc.login(login_req("reset@test.com", "password123"), None, None, None)
+        svc.login(login_req("reset@test.com", "password123"), None, None, None, None)
             .expect("login");
         assert_eq!(
             svc.admin_get_user(&created.id)
@@ -1944,12 +2098,13 @@ mod tests {
                     login_req("reset@test.com", "wrongpassword"),
                     None,
                     None,
+                    None,
                     None
                 )
                 .is_err());
         }
         assert!(svc
-            .login(login_req("reset@test.com", "password123"), None, None, None)
+            .login(login_req("reset@test.com", "password123"), None, None, None, None)
             .is_ok());
     }
 
@@ -1960,11 +2115,11 @@ mod tests {
             .expect("register");
         for _ in 0..10 {
             assert!(svc
-                .login(login_req("free@test.com", "wrongpassword"), None, None, None)
+                .login(login_req("free@test.com", "wrongpassword"), None, None, None, None)
                 .is_err());
         }
         assert!(svc
-            .login(login_req("free@test.com", "password123"), None, None, None)
+            .login(login_req("free@test.com", "password123"), None, None, None, None)
             .is_ok());
     }
 
@@ -1984,6 +2139,7 @@ mod tests {
             assert!(svc
                 .login(
                     login_req("unlock@test.com", "wrongpassword"),
+                    None,
                     None,
                     None,
                     None
@@ -2008,7 +2164,7 @@ mod tests {
         assert!(view.locked_out_at.is_none());
         assert_eq!(view.failed_login_attempts, 0);
         assert!(svc
-            .login(login_req("unlock@test.com", "password123"), None, None, None)
+            .login(login_req("unlock@test.com", "password123"), None, None, None, None)
             .is_ok());
     }
 
@@ -2032,6 +2188,7 @@ mod tests {
                     login_req("relock@test.com", "wrongpassword"),
                     None,
                     None,
+                    None,
                     None
                 )
                 .is_err());
@@ -2050,6 +2207,7 @@ mod tests {
         assert!(svc
             .login(
                 login_req("relock@test.com", "anotherpassword"),
+                None,
                 None,
                 None,
                 None
@@ -2076,7 +2234,7 @@ mod tests {
             current_password: "firstpassword".to_string(),
             new_password: "secondpassword".to_string(),
             totp_code: None,
-        })
+        }, None)
         .expect("second");
 
         // Back to the first, which is still inside the window.
@@ -2086,7 +2244,7 @@ mod tests {
                 current_password: "secondpassword".to_string(),
                 new_password: "firstpassword".to_string(),
                 totp_code: None,
-            })
+            }, None)
             .unwrap_err();
         assert_eq!(err.status, 400);
         assert!(err.message.contains("used before"), "{}", err.message);
@@ -2115,7 +2273,7 @@ mod tests {
                 current_password: current.to_string(),
                 new_password: next.to_string(),
                 totp_code: None,
-            })
+            }, None)
             .expect("change");
         }
 
@@ -2125,7 +2283,7 @@ mod tests {
             current_password: "thirdpassword".to_string(),
             new_password: "firstpassword".to_string(),
             totp_code: None,
-        })
+        }, None)
         .expect("the first password is outside the window");
     }
 
@@ -2166,14 +2324,14 @@ mod tests {
             current_password: "firstpassword".to_string(),
             new_password: "secondpassword".to_string(),
             totp_code: None,
-        })
+        }, None)
         .expect("second");
         svc.change_password(ChangePasswordRequest {
             email: "nohist@test.com".to_string(),
             current_password: "secondpassword".to_string(),
             new_password: "firstpassword".to_string(),
             totp_code: None,
-        })
+        }, None)
         .expect("the rule is off, so the first password is free");
     }
 
@@ -2199,7 +2357,7 @@ mod tests {
         let svc = make_service();
         svc.register(reg("ivy@test.com", "password123", "Ivy"))
             .unwrap();
-        svc.login(login_req("ivy@test.com", "password123"), None, None, None)
+        svc.login(login_req("ivy@test.com", "password123"), None, None, None, None)
             .unwrap();
         let user = svc.lookup_user_by_email("ivy@test.com").unwrap().unwrap();
 
@@ -2208,7 +2366,7 @@ mod tests {
         // The account is gone as far as every `deleted_at IS NULL` lookup goes.
         assert!(svc.lookup_user_by_email("ivy@test.com").unwrap().is_none());
         assert!(svc
-            .login(login_req("ivy@test.com", "password123"), None, None, None)
+            .login(login_req("ivy@test.com", "password123"), None, None, None, None)
             .is_err());
         // And the refresh tokens went with it — otherwise the access token the
         // caller still holds could be traded for a fresh one after deletion.
@@ -2278,7 +2436,7 @@ mod tests {
         // Restored means usable, not merely visible.
         assert!(svc.lookup_user_by_email("kim@test.com").unwrap().is_some());
         assert!(svc
-            .login(login_req("kim@test.com", "password123"), None, None, None)
+            .login(login_req("kim@test.com", "password123"), None, None, None, None)
             .is_ok());
     }
 

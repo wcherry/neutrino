@@ -39,6 +39,8 @@ function SignInForm() {
    */
   const [unverified, setUnverified] = useState<string | null>(null);
   const [linkSent, setLinkSent] = useState(false);
+  // The email the server asked a two-factor code for.
+  const [codeFor, setCodeFor] = useState<string | null>(null);
 
   async function sendVerificationLink() {
     if (!unverified) return;
@@ -61,9 +63,10 @@ function SignInForm() {
     const form = e.currentTarget;
     const email = (form.elements.namedItem('email') as HTMLInputElement).value;
     const password = (form.elements.namedItem('password') as HTMLInputElement).value;
+    const code = form.elements.namedItem('totp-code') as HTMLInputElement | null;
 
     try {
-      await authApi.login({ email, password });
+      await authApi.login({ email, password, totpCode: code?.value.trim() || undefined });
       // Returns to whatever the user was trying to open, when they arrived from a link that
       // required signing in first. `routeAfterSignIn` drops anything that is not a path on this
       // site, so `?next=` cannot bounce them off-origin.
@@ -74,6 +77,10 @@ function SignInForm() {
       // having to find an administrator.
       if (err instanceof ApiClientError && err.code === 'PASSWORD_EXPIRED') {
         setExpired({ email, password });
+      } else if (err instanceof ApiClientError && err.code === 'TWO_FACTOR_REQUIRED') {
+        // Asked for only now, since asking up front would tell anyone which
+        // accounts have it.
+        setCodeFor(email);
       } else if (err instanceof ApiClientError && err.code === 'EMAIL_NOT_VERIFIED') {
         // Like an expiry, the password was right; following a link fixes it.
         setUnverified(email);
@@ -116,6 +123,7 @@ function SignInForm() {
               id="email"
               name="email"
               type="email"
+              onChange={() => setCodeFor(null)}
               autoComplete="email"
               required
               className={styles.input}
@@ -139,7 +147,25 @@ function SignInForm() {
               placeholder="••••••••"
             />
           </div>
-          {error && <p className={styles.error}>{error}</p>}
+          {codeFor && (
+            <div className={styles.field}>
+              <label htmlFor="totp-code" className={styles.label}>
+                Code from your authenticator app
+              </label>
+              <input
+                id="totp-code"
+                name="totp-code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                className={styles.input}
+                placeholder="123456"
+              />
+            </div>
+          )}
+          {error && <p className={styles.error} role="alert">{error}</p>}
           {unverified &&
             (linkSent ? (
               <p className={styles.sub} role="status">

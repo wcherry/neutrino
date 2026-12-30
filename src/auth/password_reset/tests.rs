@@ -11,7 +11,6 @@ use chrono::{Duration, Utc};
 use diesel::prelude::*;
 use diesel::r2d2::{ConnectionManager, Pool};
 use diesel_migrations::MigrationHarness;
-use totp_rs::{Algorithm, Secret, TOTP};
 
 use super::email::{compose_changed, compose_reset, CHANGED_SUBJECT, RESET_SUBJECT};
 use super::repository::PasswordResetRepository;
@@ -109,6 +108,7 @@ fn sign_in(fx: &Fx, password: &str) -> Result<(), ApiError> {
             None,
             None,
             None,
+            None,
         )
         .map(|_| ())
 }
@@ -137,11 +137,7 @@ fn read_outbox(path: &PathBuf) -> Vec<serde_json::Value> {
 
 /// The current code for a base32 secret, as an authenticator would show it.
 fn totp_now(secret: &str) -> String {
-    let bytes = Secret::Encoded(secret.to_string()).to_bytes().unwrap();
-    TOTP::new(Algorithm::SHA1, 6, 1, 30, bytes, None, "user".into())
-        .unwrap()
-        .generate_current()
-        .unwrap()
+    crate::auth::totp::current_code(secret)
 }
 
 // ── asking for a link ─────────────────────────────────────────────────────────
@@ -235,7 +231,7 @@ fn an_expired_link_is_refused() {
         .unwrap();
     assert_eq!(code(fx.svc.check(&token).unwrap_err()), "RESET_EXPIRED");
     assert_eq!(
-        code(fx.svc.reset(&token, NEW, None).unwrap_err()),
+        code(fx.svc.reset(&token, NEW, None, None).unwrap_err()),
         "RESET_EXPIRED"
     );
 }
@@ -245,7 +241,7 @@ fn a_link_for_an_account_disabled_since_is_refused() {
     let fx = fx();
     let token = link(&fx);
     fx.users.set_user_disabled(&ada_id(&fx), true).unwrap();
-    assert_eq!(code(fx.svc.reset(&token, NEW, None).unwrap_err()), "ACCOUNT_DISABLED");
+    assert_eq!(code(fx.svc.reset(&token, NEW, None, None).unwrap_err()), "ACCOUNT_DISABLED");
 }
 
 #[test]
@@ -261,7 +257,7 @@ fn a_link_for_an_account_deleted_since_is_not_found() {
 #[test]
 fn the_new_password_works_and_the_old_one_does_not() {
     let fx = fx();
-    fx.svc.reset(&link(&fx), NEW, None).unwrap();
+    fx.svc.reset(&link(&fx), NEW, None, None).unwrap();
     assert!(sign_in(&fx, NEW).is_ok());
     assert_eq!(sign_in(&fx, OLD).unwrap_err().status, 401);
 }
@@ -270,9 +266,9 @@ fn the_new_password_works_and_the_old_one_does_not() {
 fn a_link_works_once() {
     let fx = fx();
     let token = link(&fx);
-    fx.svc.reset(&token, NEW, None).unwrap();
+    fx.svc.reset(&token, NEW, None, None).unwrap();
     assert_eq!(
-        code(fx.svc.reset(&token, "third-password-3", None).unwrap_err()),
+        code(fx.svc.reset(&token, "third-password-3", None, None).unwrap_err()),
         "RESET_USED"
     );
 }
@@ -285,7 +281,7 @@ fn a_reset_signs_every_device_out() {
     let id = ada_id(&fx);
     assert_eq!(fx.auth.list_sessions(&id).unwrap().sessions.len(), 2);
 
-    fx.svc.reset(&link(&fx), NEW, None).unwrap();
+    fx.svc.reset(&link(&fx), NEW, None, None).unwrap();
     assert!(fx.auth.list_sessions(&id).unwrap().sessions.is_empty());
 }
 
@@ -295,7 +291,7 @@ fn a_reset_ends_a_lockout() {
     fx.users.lock_out_user(&ada_id(&fx)).unwrap();
     assert_eq!(code(sign_in(&fx, OLD).unwrap_err()), "ACCOUNT_LOCKED");
 
-    fx.svc.reset(&link(&fx), NEW, None).unwrap();
+    fx.svc.reset(&link(&fx), NEW, None, None).unwrap();
     assert!(sign_in(&fx, NEW).is_ok());
 }
 
@@ -303,7 +299,7 @@ fn a_reset_ends_a_lockout() {
 fn a_reset_clears_a_forced_expiry() {
     let fx = fx();
     fx.users.set_password_expired(&ada_id(&fx), true).unwrap();
-    fx.svc.reset(&link(&fx), NEW, None).unwrap();
+    fx.svc.reset(&link(&fx), NEW, None, None).unwrap();
     assert!(sign_in(&fx, NEW).is_ok());
 }
 
@@ -311,15 +307,15 @@ fn a_reset_clears_a_forced_expiry() {
 fn a_refused_password_leaves_the_link_working() {
     let fx = fx();
     let token = link(&fx);
-    assert_eq!(fx.svc.reset(&token, "short", None).unwrap_err().status, 400);
-    fx.svc.reset(&token, NEW, None).unwrap();
+    assert_eq!(fx.svc.reset(&token, "short", None, None).unwrap_err().status, 400);
+    fx.svc.reset(&token, NEW, None, None).unwrap();
 }
 
 #[test]
 fn the_current_password_cannot_be_chosen_again() {
     let fx = fx();
     let token = link(&fx);
-    assert_eq!(fx.svc.reset(&token, OLD, None).unwrap_err().status, 400);
+    assert_eq!(fx.svc.reset(&token, OLD, None, None).unwrap_err().status, 400);
     assert!(fx.svc.check(&token).is_ok());
 }
 
@@ -333,12 +329,12 @@ fn two_factor_is_asked_for_when_the_account_has_it() {
     let token = link(&fx);
 
     assert!(fx.svc.check(&token).unwrap().requires_two_factor);
-    assert_eq!(fx.svc.reset(&token, NEW, None).unwrap_err().status, 401);
+    assert_eq!(fx.svc.reset(&token, NEW, None, None).unwrap_err().status, 401);
     assert_eq!(
-        fx.svc.reset(&token, NEW, Some("000000")).unwrap_err().status,
+        fx.svc.reset(&token, NEW, Some("000000"), None).unwrap_err().status,
         401
     );
-    fx.svc.reset(&token, NEW, Some(&totp_now(&secret))).unwrap();
+    fx.svc.reset(&token, NEW, Some(&totp_now(&secret)), None).unwrap();
 }
 
 // ── mail ──────────────────────────────────────────────────────────────────────
@@ -361,7 +357,7 @@ async fn the_mailed_link_resets_the_password_and_the_owner_is_told() {
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
 
-    let user = fx.svc.reset(&token, NEW, None).unwrap();
+    let user = fx.svc.reset(&token, NEW, None, None).unwrap();
     fx.svc.send_changed_notice(&user).await;
     let sent = read_outbox(&fx.outbox);
     assert_eq!(sent.len(), 2);

@@ -24,7 +24,7 @@ pub struct AuthApiState {
     pub filesystem_service: Arc<crate::drive::filesystem::service::FilesystemService>,
     /// The sign-up gate (closed sign-up, invite tokens) and the welcome email.
     pub signup: Arc<crate::auth::signup::SignupService>,
-    /// Where a sign-up's client address is read from (`CLIENT_IP_HEADER`).
+    /// Where the client address is read from (`CLIENT_IP_HEADER`).
     pub client_ip: crate::auth::signup_guard::client_ip::ClientIpSource,
 }
 
@@ -147,6 +147,7 @@ async fn create_default_folders(state: &AuthApiState, user: &RegisterResponse) {
         (status = 204, description = "Password changed; sign in again"),
         (status = 400, description = "The new password breaks the workspace policy, or matches the current one"),
         (status = 401, description = "Wrong password, or a missing or invalid two-factor code"),
+        (status = 429, description = "TOO_MANY_ATTEMPTS: too many wrong passwords or codes; the message says how long to wait"),
         (status = 403, description = "The account is disabled"),
     ),
     tag = "auth"
@@ -154,9 +155,13 @@ async fn create_default_folders(state: &AuthApiState, user: &RegisterResponse) {
 #[post("/password")]
 pub async fn change_password(
     state: web::Data<AuthApiState>,
+    req: actix_web::HttpRequest,
     body: web::Json<ChangePasswordRequest>,
 ) -> Result<actix_web::HttpResponse, ApiError> {
-    state.auth_service.change_password(body.into_inner())?;
+    let from = state.client_ip.for_sign_in(&req);
+    state
+        .auth_service
+        .change_password(body.into_inner(), from.as_deref())?;
     Ok(actix_web::HttpResponse::NoContent().finish())
 }
 
@@ -174,6 +179,7 @@ pub async fn change_password(
     responses(
         (status = 200, description = "Login successful", body = LoginResponse),
         (status = 401, description = "Invalid credentials"),
+        (status = 429, description = "TOO_MANY_ATTEMPTS: too many wrong passwords or codes; the message says how long to wait"),
     ),
     tag = "auth"
 )]
@@ -193,15 +199,20 @@ pub async fn login(
         .get("User-Agent")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let ip_address = req
-        .connection_info()
-        .realip_remote_addr()
-        .map(|s| s.to_string());
+    let from = state.client_ip.for_sign_in(&req);
+    let ip_address = from.clone().or_else(|| {
+        req.connection_info()
+            .realip_remote_addr()
+            .map(|s| s.to_string())
+    });
 
-    let response =
-        state
-            .auth_service
-            .login(body.into_inner(), device_name, user_agent, ip_address)?;
+    let response = state.auth_service.login(
+        body.into_inner(),
+        device_name,
+        user_agent,
+        ip_address,
+        from.as_deref(),
+    )?;
     Ok(web::Json(response))
 }
 
@@ -483,6 +494,7 @@ pub async fn two_factor_enroll(
     responses(
         (status = 200, description = "2FA confirmed and enabled", body = TwoFactorStatusResponse),
         (status = 400, description = "Invalid TOTP code"),
+        (status = 429, description = "TOO_MANY_ATTEMPTS: too many wrong passwords or codes; the message says how long to wait"),
     ),
     security(("bearer_auth" = [])),
     tag = "auth"
@@ -491,11 +503,13 @@ pub async fn two_factor_enroll(
 pub async fn two_factor_confirm(
     state: web::Data<AuthApiState>,
     user: AuthenticatedUser,
+    req: actix_web::HttpRequest,
     body: web::Json<TwoFactorConfirmRequest>,
 ) -> Result<web::Json<TwoFactorStatusResponse>, ApiError> {
+    let from = state.client_ip.for_sign_in(&req);
     state
         .auth_service
-        .confirm_two_factor(&user.user_id, &body.code)?;
+        .confirm_two_factor(&user.user_id, &body.code, from.as_deref())?;
     Ok(web::Json(TwoFactorStatusResponse { enabled: true }))
 }
 
@@ -510,6 +524,7 @@ pub async fn two_factor_confirm(
     responses(
         (status = 200, description = "2FA disabled", body = TwoFactorStatusResponse),
         (status = 400, description = "Invalid password or TOTP code"),
+        (status = 429, description = "TOO_MANY_ATTEMPTS: too many wrong passwords or codes; the message says how long to wait"),
     ),
     security(("bearer_auth" = [])),
     tag = "auth"
@@ -518,11 +533,13 @@ pub async fn two_factor_confirm(
 pub async fn two_factor_disable(
     state: web::Data<AuthApiState>,
     user: AuthenticatedUser,
+    req: actix_web::HttpRequest,
     body: web::Json<TwoFactorDisableRequest>,
 ) -> Result<web::Json<TwoFactorStatusResponse>, ApiError> {
+    let from = state.client_ip.for_sign_in(&req);
     state
         .auth_service
-        .disable_two_factor(&user.user_id, body.into_inner())?;
+        .disable_two_factor(&user.user_id, body.into_inner(), from.as_deref())?;
     Ok(web::Json(TwoFactorStatusResponse { enabled: false }))
 }
 
