@@ -15,6 +15,7 @@ import { readVarint } from '@neutrino/collab-core';
 import { useSheetPresence, type CellSyncItem } from '@/hooks/useSheetPresence';
 import { useSlidePresence } from '@/hooks/useSlidePresence';
 import { usePresence } from '@/hooks/usePresence';
+import { useContentVersionGuard, type ContentVersionGuard } from '@/hooks/useContentVersionGuard';
 import { useDiagramCollab } from '@/app/(apps)/diagrams/editor/hooks/useDiagramCollab';
 
 const TOKEN = 'test-token';
@@ -498,4 +499,71 @@ it('vouches for the stored file as soon as it is put in an empty room', async ()
   const ws = FakeWebSocket.instances[0];
   act(() => { ydoc.getText('content').insert(0, 'stored'); });
   expect(trail(ws)).toEqual(['edit', 5]);
+});
+
+// ---------------------------------------------------------------------------
+// Saves (issue #413)
+// ---------------------------------------------------------------------------
+
+/** What the server relays when somebody in the session saved. */
+const peerSave = (from: number, to: number) => new Uint8Array([4, from, to]);
+const saves = (ws: FakeWebSocket) => ws.sent.filter((m) => m[0] === 4).map((m) => [...m]);
+
+const EDITORS = {
+  useSheets: (versionGuard: ContentVersionGuard) =>
+    useSheetPresence({ sheetId: 'f', userName: 'Me', authToken: TOKEN, enabled: true, versionGuard }),
+  useSlides: (versionGuard: ContentVersionGuard) =>
+    useSlidePresence({ slideId: 'f', userName: 'Me', authToken: TOKEN, enabled: true, versionGuard }),
+  useDocs: (versionGuard: ContentVersionGuard) =>
+    usePresence({
+      docId: 'f', userName: 'Me', authToken: TOKEN, editor: null, enabled: true, ydoc: YDOC,
+      fileVersion: HELD, versionGuard,
+    }),
+  useDiagrams: (versionGuard: ContentVersionGuard) =>
+    useDiagramCollab({
+      diagramId: 'f', userName: 'Me', authToken: TOKEN, enabled: true, fileVersion: HELD, versionGuard,
+    }),
+};
+const YDOC = new Y.Doc();
+const HELD = { current: 5 as number | undefined };
+
+describe.each(Object.keys(EDITORS) as (keyof typeof EDITORS)[])('%s — each other\'s saves', (app) => {
+  const shared = app === 'useDocs' || app === 'useDiagrams';
+
+  async function connect() {
+    const hook = renderHook(() => {
+      const guard = useContentVersionGuard(5);
+      EDITORS[app](guard);
+      return guard;
+    });
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const ws = FakeWebSocket.instances[0];
+    await act(async () => { ws.onopen?.(); });
+    return { guard: () => hook.result.current, ws };
+  }
+
+  it('are announced to company, and only to company', async () => {
+    const { guard, ws } = await connect();
+    await act(async () => { await guard().write(async () => ({ contentVersion: 6 })); });
+    expect(saves(ws)).toEqual([]);
+
+    await act(async () => { ws.receive(peerAwareness('peer-1')); });
+    // Someone new hears which version the room holds, where the room is the document.
+    expect(saves(ws)).toEqual(shared ? [[4, 5, 5]] : []);
+    ws.sent = [];
+    await act(async () => { await guard().write(async () => ({ contentVersion: 7 })); });
+    expect(saves(ws)).toEqual([[4, 6, 7]]);
+  });
+
+  it('are not taken for a change from somewhere else', async () => {
+    const { guard, ws } = await connect();
+    await act(async () => { ws.receive(peerSave(5, 6)); });
+    expect(guard().check()).toEqual({ expectedContentVersion: 6 });
+  });
+
+  it(`${shared ? 'count whatever' : 'do not count if'} the sender's copy held before`, async () => {
+    const { guard, ws } = await connect();
+    await act(async () => { ws.receive(peerSave(6, 7)); });
+    expect(guard().check()).toEqual({ expectedContentVersion: shared ? 7 : 5 });
+  });
 });

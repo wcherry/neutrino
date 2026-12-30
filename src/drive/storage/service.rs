@@ -409,7 +409,9 @@ impl StorageService {
             .repo
             .find_current_version(file_id, &file.storage_path)?
         {
-            Some(current) if current.is_named => {
+            // Someone chose to keep their copy over a newer one (issue #413). The newer one stays
+            // in the history, so the choice can be undone.
+            Some(current) if current.is_named || check.force => {
                 self.commit_new_version(owner_id, file_id, temp_path, size_bytes, false, None)?
                     .storage_path
             }
@@ -1591,6 +1593,46 @@ mod tests {
             .expect("autosave");
         temp.commit();
         assert_eq!(list_versions(&service, &user.user_id, &file.id).len(), versions.len());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Issue #413: keeping your copy over a newer one used to rewrite the live version in place, so
+    /// the other person's work was gone from the history as well.
+    #[tokio::test]
+    async fn a_forced_autosave_keeps_the_version_it_replaces() {
+        let (service, repo, _perms, _pool, base) = test_service_with_permissions();
+        let user = test_user_named("user-1");
+        let file = upload(&service, &user, "report.docx", b"opened").await;
+        service.store().ensure_user_dir(&user.user_id).expect("mkdir");
+        let save = |name: &str, content: &[u8], check| {
+            let temp = service.store().temp_upload(&user.user_id, name);
+            std::fs::write(temp.path(), content).expect("stage");
+            let saved = service.autosave(&file.id, temp.path(), content.len() as i64, check);
+            temp.commit();
+            saved
+        };
+        let holding = |v| ContentVersionCheck { expected: Some(v), force: false };
+
+        let theirs = save("theirs", b"theirs", holding(file.content_version)).expect("theirs");
+        let refused = save("mine", b"mine", holding(file.content_version));
+        assert_eq!(refused.expect_err("stale").status, 409);
+        let mine = save("mine-2", b"mine", ContentVersionCheck { expected: None, force: true })
+            .expect("forced");
+        assert_eq!(mine.content_version, theirs.content_version + 1);
+
+        let read = |key: &str| std::fs::read(base.join(key)).expect("read");
+        assert_eq!(read(&current_key(&repo, &file.id)), b"mine");
+        let kept: Vec<_> = repo
+            .list_versions(&file.id)
+            .expect("versions")
+            .iter()
+            .map(|v| read(&v.storage_path))
+            .collect();
+        assert!(kept.contains(&b"theirs".to_vec()), "the replaced copy is still there");
+
+        // The next ordinary autosave goes back to rewriting in place.
+        save("mine-3", b"mine too", holding(mine.content_version)).expect("autosave");
+        assert_eq!(repo.list_versions(&file.id).expect("versions").len(), kept.len());
         let _ = std::fs::remove_dir_all(base);
     }
 

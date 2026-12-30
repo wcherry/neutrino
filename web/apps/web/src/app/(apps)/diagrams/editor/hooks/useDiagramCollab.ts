@@ -14,7 +14,11 @@ import {
   MESSAGE_READ_ONLY,
   MESSAGE_FILE_VERSION,
   CLOSE_REPLACED,
+  MESSAGE_SAVED,
+  readSaved,
 } from '@neutrino/collab-core';
+import type { ContentVersionGuard } from '@/hooks/useContentVersionGuard';
+import { useLiveSaves } from '@/hooks/useLiveSaves';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -58,6 +62,8 @@ interface UseDiagramCollabOptions {
   fileVersion?: { readonly current: number | undefined };
   /** The file was changed outside the room, so the room has closed and this copy is behind. */
   onReplaced?: () => void;
+  /** Learns which newer versions of the file are the others' saves. */
+  versionGuard?: ContentVersionGuard;
 }
 
 export interface DiagramCollabState {
@@ -76,6 +82,7 @@ export function useDiagramCollab({
   onRemoteDocument,
   fileVersion,
   onReplaced,
+  versionGuard,
 }: UseDiagramCollabOptions): DiagramCollabState {
   const [remoteUsers, setRemoteUsers] = useState<RemoteUser[]>([]);
   const [isConnected, setIsConnected] = useState(false);
@@ -119,6 +126,8 @@ export function useDiagramCollab({
   // flushPendingDocument. Cursor awareness keeps running: it is how we learn a
   // peer arrived.
   const hasPeersRef = useRef(false);
+  const announceSave = useLiveSaves(versionGuard, wsRef, hasPeersRef);
+  const knownPeersRef = useRef<Set<string>>(new Set());
   const pendingDocRef = useRef<DiagramDocument | null>(null);
 
   // The server says this person may follow the diagram but not change it. Their edits stay out of
@@ -246,6 +255,9 @@ export function useDiagramCollab({
         readOnlyRef.current = true;
       } else if (msgType === MESSAGE_FILE_VERSION) {
         reportFileVersion();
+      } else if (msgType === MESSAGE_SAVED) {
+        // Everybody's copy is the room's, so what the sender's held before makes no difference.
+        versionGuard?.peerSaved(readSaved(data, offset).to);
       } else if (msgType === 1) {
         // Awareness / presence message
         const payload = data.slice(offset);
@@ -300,7 +312,12 @@ export function useDiagramCollab({
     const hadPeers = hasPeersRef.current;
     hasPeersRef.current = remoteUsers.length > 0;
     if (!hadPeers && hasPeersRef.current) flushPendingDocument();
-  }, [remoteUsers, flushPendingDocument]);
+    // Someone new may have looked the file up before our last save and got this copy after it.
+    const known = knownPeersRef.current;
+    knownPeersRef.current = new Set(remoteUsers.map((u) => u.clientId));
+    const held = fileVersionRef.current?.current;
+    if (held !== undefined && remoteUsers.some((u) => !known.has(u.clientId))) announceSave(held, held);
+  }, [remoteUsers, flushPendingDocument, announceSave]);
 
   // A session that is killed rather than closed still leaves the server's copy
   // of the room current. `pagehide` covers what `beforeunload` misses.

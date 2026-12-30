@@ -205,7 +205,8 @@ function autosaveMeta(overrides: Record<string, unknown> = {}) {
 
 function makeQueryClient() {
   return new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    // The app's own `staleTime` (`lib/queryClient.ts`), which decides what a focus fetches again.
+    defaultOptions: { queries: { retry: false, staleTime: 60_000 }, mutations: { retry: false } },
   });
 }
 
@@ -326,6 +327,49 @@ describe('NoteEditorPage — live updates from other users/devices', () => {
     await waitFor(() => expect(driveReadContentMock).toHaveBeenCalledTimes(2));
 
     // The in-progress edit survives.
+    expect(latestProps().blocks).toEqual(LOCAL_EDIT);
+  });
+
+  it('does not save over a newer note the user has not seen', async () => {
+    vi.useFakeTimers();
+    await renderEditorPage();
+    await settle();
+    driveAutosaveEncryptedContentMock.mockClear();
+
+    // Someone else saves version 5 while the user is typing.
+    act(() => latestProps().onChange(LOCAL_EDIT));
+    getFileInfoMock.mockResolvedValue(
+      noteInfo({ updatedAt: '2026-01-01T00:10:00Z', contentVersion: 5 })
+    );
+    driveReadContentMock.mockResolvedValue(CONTENT_V2);
+    await deliverRemoteSignal();
+    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    await settle();
+
+    // Saved as an edit of the version they started from, so the server can refuse it.
+    expect(driveAutosaveEncryptedContentMock.mock.calls.map((c) => c[4]))
+      .toEqual([{ expectedContentVersion: 2 }]);
+  });
+
+  it('keeps what was just saved on screen when the window gets focus again', async () => {
+    vi.useFakeTimers();
+    await renderEditorPage();
+    await settle();
+    act(() => latestProps().onChange(LOCAL_EDIT));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    await settle();
+
+    getFileInfoMock.mockResolvedValue(
+      noteInfo({ updatedAt: '2026-01-01T00:05:00Z', contentVersion: 2 })
+    );
+    driveReadContentMock.mockResolvedValue(JSON.stringify(LOCAL_EDIT));
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+    await settle();
+    expect(getFileInfoMock.mock.calls.length).toBeGreaterThan(1);
     expect(latestProps().blocks).toEqual(LOCAL_EDIT);
   });
 

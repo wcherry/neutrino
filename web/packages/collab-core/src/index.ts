@@ -104,6 +104,23 @@ export function encodeFileVersion(version: number): Uint8Array {
   return encodeMessage(MESSAGE_FILE_VERSION, new Uint8Array(writeVarint(version)));
 }
 
+/**
+ * To the others editing a file: I saved it. Carries the `contentVersion` my copy held and the one
+ * the save made, so they don't take it for a change from somewhere else. The server passes it on
+ * only for people who can write (`src/shared/collab_protocol.rs`).
+ */
+export const MESSAGE_SAVED = 4;
+
+export function encodeSaved(from: number, to: number): Uint8Array {
+  return encodeMessage(MESSAGE_SAVED, new Uint8Array([...writeVarint(from), ...writeVarint(to)]));
+}
+
+/** What follows the type in a `MESSAGE_SAVED`. */
+export function readSaved(data: Uint8Array, offset: number): { from: number; to: number } {
+  const [from, next] = readVarint(data, offset);
+  return { from, to: readVarint(data, next)[0] };
+}
+
 /** The close code when a newer saved file has replaced the room. */
 export const CLOSE_REPLACED = 4409;
 

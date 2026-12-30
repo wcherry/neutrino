@@ -81,6 +81,7 @@ import {
 } from '@/lib/api';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
+import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
 import { decryptFile } from '@neutrino/e2e-crypto';
 import { measurePhase } from '@neutrino/utils';
@@ -923,13 +924,14 @@ export function DocEditor() {
       if (!bodyReadyRef.current) return SKIPPED_SAVE;
       const dek = await awaitDek();
       if (!dek) throw new Error('no-dek');
-      const body = JSON.stringify(ed.getJSON());
-      const bytes = await buildDocxPackage();
-      const filename = officeFileMeta?.name
-        ?? withOoxmlExtension(titleRef.current || 'document', 'docs', { template: isTemplateRef.current });
-      const saved = await driveAutosaveEncryptedBytes(
-        docId, bytes, filename, dek, versionGuard.check(),
-      );
+      let body = '';
+      const saved = await versionGuard.write(async (check) => {
+        body = JSON.stringify(ed.getJSON());
+        const bytes = await buildDocxPackage();
+        const filename = officeFileMeta?.name
+          ?? withOoxmlExtension(titleRef.current || 'document', 'docs', { template: isTemplateRef.current });
+        return driveAutosaveEncryptedBytes(docId, bytes, filename, dek, check);
+      });
       // Search runs against a client-side index, so a document the editor never
       // announces is one the user cannot find. The JSON save path has always
       // done this; this is the path every new document takes now.
@@ -946,8 +948,6 @@ export function DocEditor() {
     onSuccess: (saved) => {
       setSaveStatus('saved');
       if (saved === SKIPPED_SAVE) return;
-      // Chain the guard: the next save asserts the revision this one produced.
-      versionGuard.observe(saved?.contentVersion);
       heldVersionRef.current = saved?.contentVersion ?? heldVersionRef.current;
       queryClient.invalidateQueries({ queryKey: ['folder-contents'] });
       const signature = pageSignatureRef.current();
@@ -959,12 +959,7 @@ export function DocEditor() {
         toast.warning(ENCRYPTION_WARNING_MESSAGE);
         return;
       }
-      if (versionGuard.handleError(err)) {
-        toast.warning(
-          'This document changed elsewhere since you opened it. Reload to get the ' +
-            'latest version, or save again to keep your copy.',
-        );
-      }
+      versionGuard.handleError(err);
     },
   });
 
@@ -985,7 +980,7 @@ export function DocEditor() {
     onSuccess: (saved) => {
       setSaveStatus('saved');
       if (saved !== SKIPPED_SAVE) {
-        versionGuard.observe(saved?.contentVersion);
+        versionGuard.saved(saved?.contentVersion);
         heldVersionRef.current = saved?.contentVersion ?? heldVersionRef.current;
       }
       queryClient.invalidateQueries({ queryKey: ['versions', docId] });
@@ -1222,6 +1217,7 @@ export function DocEditor() {
     enabled: !!docId,
     ydoc,
     fileVersion: heldVersionRef,
+    versionGuard,
     onReplaced: () => toast.warning('This document was changed somewhere else, so live editing has stopped. Reload to get the latest version.'),
   });
 
@@ -2578,9 +2574,8 @@ export function DocEditor() {
       content: (
         <VersionHistoryPanel
           fileId={docId}
-          onRestore={() => {
-            queryClient.invalidateQueries({ queryKey: ['doc-content', docId] });
-          }}
+          // The restored body is a new version of the file, which this editor has to read.
+          onRestore={() => window.location.reload()}
           compareEnabled
           onCompare={(v) => {
             setCompareVersion(v);
@@ -3164,6 +3159,12 @@ export function DocEditor() {
           onClose={() => setInsertImageSource(null)}
         />
       )}
+
+      <VersionConflictDialog
+        guard={versionGuard}
+        noun="document"
+        onSave={() => officeAutosaveRef.current()}
+      />
     </div>
   );
 }

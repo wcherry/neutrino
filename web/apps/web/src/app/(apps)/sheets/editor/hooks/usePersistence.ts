@@ -9,6 +9,7 @@ import {
     extractSheetModelText, storageApi, filesystemApi, type FileItem,
 } from '@/lib/api';
 import { decryptFile } from '@neutrino/e2e-crypto';
+import { isContentVersionConflict } from '@neutrino/api-core';
 import { useUser } from '@neutrino/auth';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
@@ -343,30 +344,30 @@ export function usePersistence({
         const meta = fileRef.current;
         if (meta) {
             // Once per save: the workbook and the search index are both made from it.
-            const model = serializeModel();
-            const bytes = await buildXlsxBytes(model);
+            let model!: SheetFile;
             let saved;
             try {
-                saved = await driveAutosaveEncryptedBytes(
-                    sheetId, bytes, meta.name, dek, versionGuard.check(), transport,
-                );
-            } catch (err) {
-                // A 409 is a decision for the user, not a transport fault —
-                // retrying only fails again against the same stale revision.
-                if (versionGuard.handleError(err)) {
-                    toast.warning(
-                        'This spreadsheet changed elsewhere since you opened it. Reload to get ' +
-                        'the latest version, or save again to keep your copy.',
+                saved = await versionGuard.write(async (check) => {
+                    model = serializeModel();
+                    const bytes = await buildXlsxBytes(model);
+                    const send = () => driveAutosaveEncryptedBytes(
+                        sheetId, bytes, meta.name, dek, check, transport,
                     );
-                    return;
-                }
-                if (keepalive) throw new Error('save-failed-on-unload');
-                await delay(SAVE_RETRY_DELAY_MS);
-                saved = await driveAutosaveEncryptedBytes(
-                    sheetId, bytes, meta.name, dek, versionGuard.check(), transport,
-                );
+                    try {
+                        return await send();
+                    } catch (err) {
+                        // A 409 is not a transport fault: sending the same bytes
+                        // again only fails against the same stale revision.
+                        if (isContentVersionConflict(err)) throw err;
+                        if (keepalive) throw new Error('save-failed-on-unload');
+                        await delay(SAVE_RETRY_DELAY_MS);
+                        return send();
+                    }
+                });
+            } catch (err) {
+                versionGuard.handleError(err);
+                throw err;
             }
-            versionGuard.observe(saved?.contentVersion);
             previewSheetRef.current = model.sheets[0];
             preview.saved(sheetFirstPageSignature(model.sheets[0]), !!saved?.coverThumbnailUrl);
             // Search runs against a client-side index, so a spreadsheet the
@@ -398,7 +399,8 @@ export function usePersistence({
         const meta = fileRef.current;
         if (meta) {
             const bytes = await buildXlsxBytes();
-            await driveCreateEncryptedVersionBytes(sheetId, bytes, meta.name, dek);
+            const saved = await driveCreateEncryptedVersionBytes(sheetId, bytes, meta.name, dek);
+            versionGuard.saved(saved?.contentVersion);
             return;
         }
     };
@@ -709,6 +711,7 @@ export function usePersistence({
     };
 
     return {
+        versionGuard,
         /** The Drive file this spreadsheet is, once loaded. */
         fileRef,
         title,

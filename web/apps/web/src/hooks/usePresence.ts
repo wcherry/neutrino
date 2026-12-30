@@ -13,11 +13,15 @@ import {
   MESSAGE_READ_ONLY,
   MESSAGE_FILE_VERSION,
   CLOSE_REPLACED,
+  MESSAGE_SAVED,
+  readSaved,
   colorFromName,
   HEARTBEAT_INTERVAL_MS,
   STALE_TIMEOUT_MS,
   STALE_CHECK_INTERVAL_MS,
 } from '@neutrino/collab-core';
+import type { ContentVersionGuard } from './useContentVersionGuard';
+import { useLiveSaves } from './useLiveSaves';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -74,6 +78,8 @@ interface UsePresenceOptions {
   fileVersion?: { readonly current: number | undefined };
   /** The file was changed outside the room, so the room has closed and this copy is behind. */
   onReplaced?: () => void;
+  /** Learns which newer versions of the file are the others' saves. */
+  versionGuard?: ContentVersionGuard;
 }
 
 export function usePresence({
@@ -85,6 +91,7 @@ export function usePresence({
   ydoc,
   fileVersion,
   onReplaced,
+  versionGuard,
 }: UsePresenceOptions): PresenceState {
   const [remoteUsers, setRemoteUsers] = useState<RemoteUser[]>([]);
   const [isConnected, setIsConnected] = useState(false);
@@ -113,6 +120,8 @@ export function usePresence({
   // flushPendingUpdates. Presence (awareness) keeps running regardless; it is
   // what tells us a peer has arrived.
   const hasPeersRef = useRef(false);
+  const announceSave = useLiveSaves(versionGuard, wsRef, hasPeersRef);
+  const knownPeersRef = useRef<Set<string>>(new Set());
   const pendingUpdatesRef = useRef(false);
   const seedSentRef = useRef(false);
 
@@ -322,6 +331,9 @@ export function usePresence({
         sendAwarenessRef.current(null);
       } else if (msgType === MESSAGE_FILE_VERSION) {
         reportFileVersion();
+      } else if (msgType === MESSAGE_SAVED) {
+        // Everybody's copy is the room's, so what the sender's held before makes no difference.
+        versionGuard?.peerSaved(readSaved(data, offset).to);
       } else {
         console.warn('[collab] unknown message type:', msgType);
       }
@@ -416,7 +428,12 @@ export function usePresence({
     const hadPeers = hasPeersRef.current;
     hasPeersRef.current = remoteUsers.length > 0;
     if (!hadPeers && hasPeersRef.current) flushPendingUpdates();
-  }, [remoteUsers, flushPendingUpdates]);
+    // Someone new may have looked the file up before our last save and got this copy after it.
+    const known = knownPeersRef.current;
+    knownPeersRef.current = new Set(remoteUsers.map(u => u.clientId));
+    const held = fileVersionRef.current?.current;
+    if (held !== undefined && remoteUsers.some(u => !known.has(u.clientId))) announceSave(held, held);
+  }, [remoteUsers, flushPendingUpdates, announceSave]);
 
   // Announce departure on tab close, flushing held-back edits first. `pagehide`
   // covers what `beforeunload` misses (mobile Safari, bfcache); a tab merely

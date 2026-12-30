@@ -186,6 +186,23 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+describe('SlideEditor — the version a save is made against', () => {
+  it('stays the one that was read when newer file details arrive', async () => {
+    // Fetched again on focus. The deck itself is not, so saving over that version would erase
+    // somebody's work unseen (issue #413).
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(React.createElement(QueryClientProvider, { client: qc }, React.createElement(SlideEditor)));
+    await screen.findByText('Slides (2)');
+    const details = qc.getQueryData(['slide-file', 'deck-id']) as object;
+    act(() => { qc.setQueryData(['slide-file', 'deck-id'], { ...details, contentVersion: 7 }); });
+
+    fireEvent.click(screen.getByTitle('Add slide'));
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    await waitFor(() => expect(mockAutosaveEncrypted).toHaveBeenCalledTimes(1));
+    expect((mockAutosaveEncrypted.mock.calls[0] as unknown[])[4]).toEqual({ expectedContentVersion: 2 });
+  });
+});
+
 describe('SlideEditor — flushing pending edits on the way out', () => {
   it('writes the pending deck when the editor unmounts', async () => {
     const { unmount } = await renderAndEdit();

@@ -8,7 +8,11 @@ import {
   HEARTBEAT_INTERVAL_MS,
   STALE_TIMEOUT_MS,
   STALE_CHECK_INTERVAL_MS,
+  MESSAGE_SAVED,
+  readSaved,
 } from '@neutrino/collab-core';
+import type { ContentVersionGuard } from './useContentVersionGuard';
+import { useLiveSaves } from './useLiveSaves';
 
 export interface SheetRemoteUser {
   clientId: string;
@@ -47,6 +51,7 @@ export function useSheetPresence({
   enabled,
   selectedCellId,
   onRemoteCellsRef,
+  versionGuard,
 }: {
   sheetId: string;
   userName: string;
@@ -54,6 +59,8 @@ export function useSheetPresence({
   enabled: boolean;
   selectedCellId?: string | null;
   onRemoteCellsRef?: React.MutableRefObject<((sheetIndex: number, cells: CellSyncItem[]) => void) | null>;
+  /** Learns which newer versions of the file are the others' saves. */
+  versionGuard?: ContentVersionGuard;
 }): { remoteUsers: SheetRemoteUser[]; broadcastCells: (sheetIndex: number, cells: CellSyncItem[]) => void } {
   const [remoteUsers, setRemoteUsers] = useState<SheetRemoteUser[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
@@ -70,6 +77,7 @@ export function useSheetPresence({
   // alone are held here, keyed by sheet index then cell id. Awareness keeps
   // running — it is how we learn a peer arrived.
   const hasPeersRef = useRef(false);
+  useLiveSaves(versionGuard, wsRef, hasPeersRef);
   const pendingCellsRef = useRef<Map<number, Map<string, CellSyncItem>>>(new Map());
 
   const sendAwareness = useCallback(
@@ -129,6 +137,12 @@ export function useSheetPresence({
         } catch {
           // ignore malformed cell update messages
         }
+        return;
+      }
+
+      if (msgType === MESSAGE_SAVED) {
+        const { from, to } = readSaved(data, offset);
+        versionGuard?.peerSaved(to, from);
         return;
       }
 
