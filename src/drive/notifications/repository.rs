@@ -123,11 +123,10 @@ impl NotificationsRepository {
         Ok(())
     }
 
-    /// Where to email `user_id`, or `None` when they should not get one: the
-    /// account is gone or disabled, or they turned "General" email off in
-    /// Settings → Notifications. A user who never saved preferences has no
-    /// profile row and gets the default, which is on.
-    pub fn email_recipient(&self, user_id: &str) -> Result<Option<EmailRecipient>, ApiError> {
+    /// Who `user_id` is, or `None` when the account is gone or disabled. They get no email when
+    /// they turned "General" email off in Settings → Notifications. A user who never saved
+    /// preferences has no profile row and gets the default, which is on.
+    pub fn recipient(&self, user_id: &str) -> Result<Option<Recipient>, ApiError> {
         let mut conn = self.get_conn()?;
         let found: Option<(String, String, Option<i32>)> = users::table
             .left_join(user_profiles::table)
@@ -141,9 +140,7 @@ impl NotificationsRepository {
                 tracing::error!("DB email recipient lookup error: {:?}", e);
                 ApiError::internal("Database error")
             })?;
-        Ok(found.and_then(|(email, name, general)| {
-            (general.unwrap_or(1) != 0).then_some(EmailRecipient { email, name })
-        }))
+        Ok(found.map(|(email, name, general)| Recipient { email, name, wants_email: general.unwrap_or(1) != 0 }))
     }
 
     pub fn user_name(&self, user_id: &str) -> Result<Option<String>, ApiError> {
@@ -174,7 +171,8 @@ impl NotificationsRepository {
     }
 }
 
-pub struct EmailRecipient {
+pub struct Recipient {
     pub email: String,
     pub name: String,
+    pub wants_email: bool,
 }

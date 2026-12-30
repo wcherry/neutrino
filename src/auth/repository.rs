@@ -524,6 +524,8 @@ impl AuthRepository {
             ApiError::internal("Database connection error")
         })?;
 
+        // Signed out everywhere: no browser may go on showing the account's notifications.
+        crate::push::store::remove_all(&mut conn, user_id_val)?;
         diesel::delete(refresh_tokens::table.filter(refresh_tokens::user_id.eq(user_id_val)))
             .execute(&mut conn)
             .map_err(|e| {

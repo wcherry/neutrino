@@ -35,6 +35,7 @@ mod schema;
 mod search;
 mod shared;
 mod preferences;
+mod push;
 mod relay;
 mod branding;
 mod sheets;
@@ -605,10 +606,10 @@ async fn main() -> std::io::Result<()> {
     tokio::spawn(auth::access_tokens::audit::run_retention(access_tokens_service.clone()));
 
     // Reminder engine background worker
-    let engine_repo = cal_reminders_repo.clone();
-    tokio::spawn(async move {
-        calendar::reminder_engine::run(engine_repo, 60).await;
-    });
+    let push = Arc::new(push::sender::Push::new(pool.clone(), &config.public_url).expect("push notifications"));
+    let push_data = web::Data::new(push.clone());
+    tokio::spawn(push.clone().run());
+    tokio::spawn(calendar::reminder_engine::run(push.clone()));
 
     // Deleted events are kept for the changes feed, then purged once a day.
     tokio::spawn(async move {
@@ -751,7 +752,7 @@ async fn main() -> std::io::Result<()> {
         mailer.clone(),
         config.public_url.clone(),
         notification_hub.clone(),
-    ));
+    ).with_push(push.clone()));
     tokio::spawn(
         calendar::invitations::engine::Engine::new(
             pool.clone(),
@@ -1516,6 +1517,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(calendar::events::api::EventsApiDoc::openapi());
         doc.merge(calendar::invitations::api::InvitationsApiDoc::openapi());
         doc.merge(calendar::export::CalendarExportApiDoc::openapi());
+        doc.merge(push::api::PushApiDoc::openapi());
         doc.merge(calendar::task_places::api::TaskPlacesApiDoc::openapi());
         doc.merge(calendar::reminders::api::RemindersApiDoc::openapi());
         doc.merge(calendar::attachments::api::AttachmentsApiDoc::openapi());
@@ -1621,6 +1623,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .app_data(cal_events_state.clone())
             .app_data(cal_invitations_state.clone())
             .app_data(cal_export_state.clone())
+            .app_data(push_data.clone())
             .app_data(cal_task_places_state.clone())
             .app_data(cal_reminders_state.clone())
             .app_data(cal_attachments_state.clone())
@@ -1744,6 +1747,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     .configure(branding::api::configure_public)
                     .configure(search::api::configure)
                     .configure(calendar::configure)
+                    .configure(push::api::configure)
                     .configure(docs::configure)
                     .configure(relay::api::configure)
                     .configure(drive::configure)

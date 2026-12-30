@@ -171,6 +171,12 @@ export default function PrivacyPage() {
           receives the recipient&apos;s address and the message.
         </li>
         <li>
+          <strong>Notifications.</strong> If you turn on notifications for a device, we store the
+          address its browser&apos;s maker (such as Google, Apple or Mozilla) gave it. We send a
+          signal to that address with nothing in it, and your device fetches the notification from
+          us. Signing out or turning notifications off deletes the address.
+        </li>
+        <li>
           <strong>Calendar providers.</strong> When you connect Google, Microsoft or Apple, we
           exchange calendar data with them on your behalf.
         </li>

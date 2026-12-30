@@ -1,7 +1,6 @@
 use crate::calendar::reminders::model::{NewReminderRecord, ReminderRecord, UpdateReminderRecord};
 use crate::schema::reminders;
 use crate::shared::ApiError;
-use chrono::NaiveDateTime;
 use diesel::prelude::*;
 use diesel::r2d2::{ConnectionManager, Pool};
 
@@ -167,41 +166,6 @@ impl RemindersRepository {
         if affected == 0 {
             return Err(ApiError::not_found("Reminder not found"));
         }
-        Ok(())
-    }
-
-    /// Returns all pending (non-completed, non-notified) reminders due on or before `cutoff`.
-    /// Used by the reminder engine.
-    pub fn find_due(&self, cutoff: NaiveDateTime) -> Result<Vec<ReminderRecord>, ApiError> {
-        let mut conn = self.get_conn()?;
-        reminders::table
-            .filter(
-                reminders::due_time
-                    .le(cutoff)
-                    .and(reminders::completed.eq(false))
-                    .and(reminders::notified_at.is_null()),
-            )
-            .select(ReminderRecord::as_select())
-            .load(&mut conn)
-            .map_err(|e| {
-                tracing::error!("DB find due reminders error: {:?}", e);
-                ApiError::internal("Database error")
-            })
-    }
-
-    /// Mark a reminder as notified (set notified_at).
-    pub fn mark_notified(&self, id: &str, at: NaiveDateTime) -> Result<(), ApiError> {
-        let mut conn = self.get_conn()?;
-        diesel::update(reminders::table.filter(reminders::id.eq(id)))
-            .set((
-                reminders::notified_at.eq(Some(at)),
-                reminders::updated_at.eq(at),
-            ))
-            .execute(&mut conn)
-            .map_err(|e| {
-                tracing::error!("DB mark reminder notified error: {:?}", e);
-                ApiError::internal("Database error")
-            })?;
         Ok(())
     }
 }

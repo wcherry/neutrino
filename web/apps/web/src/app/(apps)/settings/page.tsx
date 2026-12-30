@@ -16,6 +16,8 @@ import { KeyManagementPanel } from './KeyManagementPanel';
 import { CalendarAppsSection } from './CalendarAppsSection';
 import { HolidaysSection } from './HolidaysSection';
 import { ExportSection } from './ExportSection';
+import { PushSection } from './PushSection';
+import { stopPush } from '@/lib/push';
 import { SavedPlacesSection } from './SavedPlacesSection';
 import { PROVIDER_LABELS, connectFailureMessage } from './connectErrors';
 import { AppleConnectModal } from './AppleConnectModal';
@@ -539,6 +541,7 @@ const qc = useQueryClient();
       void import('@/lib/livePhotos/clipLoader').then((m) => m.resetLiveClipCache());
       await clearSearchIndex().catch(() => {});
       await import('@/lib/offlineFiles').then((m) => m.forgetOfflineFiles());
+      await stopPush(false);
       // The React Query cache is deliberately left alone, as sign-out leaves
       // it: clearing it makes every mounted query on the shell refetch, and
       // with the tokens already gone each one 401s into the client's own
@@ -738,6 +741,8 @@ const qc = useQueryClient();
       {/* ── Notifications tab ───────────────────────────────────────────── */}
       {activeTab === 'notifications' && (
         <div className={styles.content}>
+          <PushSection />
+
           <section className={styles.section}>
             <h2 className={styles.sectionTitle}>Email notifications</h2>
             <div className={styles.checkList}>
