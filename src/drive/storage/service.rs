@@ -972,6 +972,11 @@ impl StorageService {
         Ok(cover_thumbnail_url(file_id, changed))
     }
 
+    /// Up to 50 of `user_id`'s encrypted files whose thumbnail is still a picture anyone can open.
+    pub fn readable_thumbnails(&self, user_id: &str) -> Result<Vec<String>, ApiError> {
+        self.repo.files_with_readable_thumbnail(user_id, 50)
+    }
+
     /// Change what a file says it is, after its content was rewritten as
     /// something else — a Live Photo's HEIC still replaced by a JPEG frame
     /// (issue #317) must not go on claiming `image/heic` over JPEG bytes.

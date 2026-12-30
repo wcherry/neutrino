@@ -861,6 +861,29 @@ impl StorageRepository {
         Ok(())
     }
 
+    /// `user_id`'s files that have a key of their own but a thumbnail without one, newest first.
+    pub fn files_with_readable_thumbnail(&self, user_id: &str, limit: i64) -> Result<Vec<String>, ApiError> {
+        let mut conn = self.get_conn()?;
+        files::table
+            .filter(files::user_id.eq(user_id))
+            .filter(files::deleted_at.is_null())
+            .filter(files::cover_thumbnail_mime_type.is_not_null())
+            .filter(files::cover_thumbnail_mime_type.ne(super::api::SEALED_THUMBNAIL))
+            .filter(diesel::dsl::exists(
+                file_key_refs::table
+                    .filter(file_key_refs::file_id.eq(files::id))
+                    .filter(file_key_refs::user_id.eq(user_id)),
+            ))
+            .order(files::created_at.desc())
+            .limit(limit)
+            .select(files::id)
+            .load(&mut conn)
+            .map_err(|e| {
+                tracing::error!("DB readable thumbnails error: {:?}", e);
+                ApiError::internal("Database error")
+            })
+    }
+
     /// Record a new MIME type for a file, scoped to its owner.
     pub fn update_file_mime_type(
         &self,
