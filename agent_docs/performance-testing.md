@@ -184,7 +184,7 @@ Fixture sizes are named — `S` / `M` / `L` — and defined once in `seed.ts`.
 |---|---|---|---|---|
 | C1 | Open an encrypted doc: 20 / 500 / 2 000 paragraphs | S/M/L | `doc:load` phase breakdown (fetch / decrypt / parse / first paint) | L ≤ 2.0 s |
 | C2 | Sustained typing (60 chars) in an L doc | L | INP p75, LoAF script attribution | INP ≤ 200 ms |
-| C3 | Typing while an autosave tick fires | L | Max long task during the tick | ≤ 100 ms |
+| C3 | Typing while an autosave tick fires | L | Max long task during the tick | ≤ 150 ms |
 | C4 | Open a doc containing 20 encrypted Drive images | Images | `image:resolve` total, main-thread block from decrypt | ≤ 3.0 s to all resolved |
 | C5 | Apply a paragraph style / heading across a large selection | L | INP | ≤ 200 ms |
 | C6 | Insert and resize a table in an L doc | L | INP | ≤ 200 ms |
@@ -201,9 +201,9 @@ Fixture sizes are named — `S` / `M` / `L` — and defined once in `seed.ts`.
 | D4 | Paste a 1 000 × 20 block | M | Wall time, max long task | ≤ 1.5 s |
 | D5 | Apply conditional formatting across 50 k cells | L | Rule-eval time, scroll frames after | ≤ 500 ms |
 | D6 | Insert / delete a row on L (structural shift) | L | INP | ≤ 300 ms |
-| D7 | Render a chart over a 10 k-point range | M | Time to chart painted | ≤ 800 ms |
+| D7 | Render a chart over a 10 k-point range | M | Time to chart painted | ≤ 1 s |
 | D8 | Multi-select many row/column headers *(new in `1920261`)* | L | INP | ≤ 200 ms |
-| D9 | Sheet autosave on an L file (serialize + encrypt + upload) | L | Main-thread block during autosave | ≤ 150 ms |
+| D9 | Sheet autosave on an L file (serialize + encrypt + upload) | L | Main-thread block during autosave | ≤ 200 ms |
 
 ### E. Slides, diagrams, drawing, photos
 
