@@ -40,12 +40,9 @@ vi.mock('@/lib/officeTemplates', () => ({
   TemplateEncryptionUnavailableError: class TemplateEncryptionUnavailableError extends Error {},
 }));
 
-const DECK = new Uint8Array([1, 1]);
 const PACKAGE = new Uint8Array([2, 2]);
-const exportAsPptxBytes = vi.hoisted(() => vi.fn());
-vi.mock('../../app/(apps)/slides/editor/pptxExport', () => ({ exportAsPptxBytes }));
-const packNeutrinoModel = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/ooxmlContainer', () => ({ packNeutrinoModel }));
+const packDeck = vi.hoisted(() => vi.fn());
+vi.mock('../../app/(apps)/slides/editor/live/deckFile', () => ({ packDeck }));
 
 // The thumbnail draws a whole slide; what it shows is not what this is about.
 vi.mock('../../app/(apps)/slides/editor/SlideThumbnail', () => ({ default: () => <div data-testid="thumb" /> }));
@@ -66,8 +63,7 @@ beforeEach(() => {
   api.canEncryptFor.mockResolvedValue(true);
   api.mintFileKey.mockResolvedValue(KEY);
   api.driveAutosaveEncryptedBytes.mockResolvedValue({});
-  exportAsPptxBytes.mockResolvedValue(DECK);
-  packNeutrinoModel.mockResolvedValue(PACKAGE);
+  packDeck.mockResolvedValue(PACKAGE);
   createFromTemplate.mockResolvedValue('copied-deck');
 });
 
@@ -100,11 +96,7 @@ describe('createDeckFromStarter', () => {
     expect(id).toBe('new-deck');
     expect(api.slidesApi.createSlide).toHaveBeenCalledWith({ title: 'Seed round', folderId: 'folder-1' });
     expect(api.mintFileKey).toHaveBeenCalledWith('user-1', 'new-deck');
-    // The model rides in the package beside the PowerPoint deck.
-    const [deck, app, model] = packNeutrinoModel.mock.calls[0];
-    expect(deck).toBe(DECK);
-    expect(app).toBe('slides');
-    expect(JSON.parse(model).slides).toHaveLength(starter.build().slides.length);
+    expect(packDeck.mock.calls[0][0].slides).toHaveLength(starter.build().slides.length);
     expect(api.driveAutosaveEncryptedBytes).toHaveBeenCalledWith('new-deck', PACKAGE, 'Seed round.pptx', KEY);
   });
 

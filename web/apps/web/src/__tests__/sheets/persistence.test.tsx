@@ -15,122 +15,23 @@ import { render, renderHook, act, waitFor, cleanup } from '@testing-library/reac
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 
-/** Another file for every test: a window that is left saves on its way out. */
-let ID = 'file-0';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const XLTX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.template';
-const DEK = new Uint8Array(32).fill(6);
 
-/** "Encrypted" is the same bytes behind a marker, so that it can't be taken for a package. */
-const MARKER = [0xc1, 0xc2, 0xc3, 0xc4];
-const seal = (bytes: Uint8Array) => new Uint8Array([...MARKER, ...bytes]);
-const unseal = vi.hoisted(() => (bytes: Uint8Array) => {
-  if (bytes[0] !== 0xc1) throw new Error('not ciphertext');
-  return bytes.slice(4);
-});
-
-const server = vi.hoisted(() => ({
-  id: '',
-  bytes: new Uint8Array(0) as Uint8Array, version: 1, name: 'Budget.xlsx', mime: '', role: 'owner',
-  missing: false, hold: null as Promise<void> | null,
-  /** Every body written: what, and with which key and check. */
-  writes: [] as { bytes: Uint8Array; name: string; dek: Uint8Array; kind: 'autosave' | 'version' }[],
-  reads: 0,
+vi.mock('@/lib/api', async () => (await import('../support/liveServer')).api({
+  extractSheetModelText: () => '',
+  filesystemApi: { updateFile: vi.fn(() => Promise.resolve()) },
 }));
-
-vi.mock('@/lib/api', async () => {
-  const { ApiClientError } = await import('@neutrino/api-core');
-  const write = (kind: 'autosave' | 'version') => async (
-    id: string, bytes: Uint8Array, name: string, dek: Uint8Array, check?: { expectedContentVersion?: number; force?: boolean },
-  ) => {
-    if (id !== server.id) return { id, contentVersion: 99 };
-    if (check?.expectedContentVersion !== undefined && check.expectedContentVersion !== server.version) {
-      throw new ApiClientError(409, 'CONTENT_VERSION_CONFLICT', 'changed on the server');
-    }
-    server.writes.push({ bytes, name, dek, kind });
-    server.bytes = new Uint8Array([0xc1, 0xc2, 0xc3, 0xc4, ...bytes]);
-    server.version += 1;
-    return { id, contentVersion: server.version };
-  };
-  const autosave = write('autosave');
-  const version = write('version');
-  return {
-    storageApi: {
-      getFileInfo: async () => {
-        if (server.missing) throw new ApiClientError(404, 'NOT_FOUND', 'File not found');
-        return { id: server.id, name: server.name, mimeType: server.mime, contentVersion: server.version, yourRole: server.role, coverThumbnailUrl: 'x' };
-      },
-    },
-    driveReadBytes: async () => {
-      server.reads += 1;
-      const { bytes } = server;
-      await server.hold;
-      return bytes;
-    },
-    driveAutosaveEncryptedBytes: (...a: Parameters<typeof autosave>) => autosave(...a),
-    driveCreateEncryptedVersionBytes: (id: string, bytes: Uint8Array, name: string, dek: Uint8Array, _label: undefined, check: object) =>
-      version(id, bytes, name, dek, check),
-    extractSheetModelText: () => '',
-    filesystemApi: { updateFile: vi.fn(() => Promise.resolve()) },
-  };
-});
-vi.mock('@neutrino/e2e-crypto', () => ({ decryptFile: unseal }));
+vi.mock('@neutrino/e2e-crypto', async () => ({ decryptFile: (await import('../support/liveServer')).unseal }));
+vi.mock('@/hooks/useEncryptedDocumentContent', async () => (await import('../support/liveServer')).fileKeys);
+vi.mock('@/lib/relayClient', async () => (await import('../support/liveServer')).relayClient);
 vi.mock('@neutrino/auth', () => ({ useUser: () => ({ id: 'user-1', name: 'Me' }) }));
 vi.mock('@/lib/searchIndexUpdate', () => ({ indexOnSave: vi.fn() }));
 vi.mock('@/hooks/useDocumentPreview', () => ({ useDocumentPreview: () => ({ saved: vi.fn(), loaded: vi.fn() }) }));
 const toast = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock('@neutrino/ui', () => ({ useToast: () => toast }));
 
-/** The key this session holds. `resolved` goes off and on while it is looked for. */
-const session = vi.hoisted(() => ({ dek: null as Uint8Array | null, resolved: true }));
-const dekRef = vi.hoisted(() => ({ get current() { return session.dek; } }));
-vi.mock('@/hooks/useEncryptedDocumentContent', () => ({
-  useEncryptedDocumentContent: () => ({ dekRef, dekResolved: session.resolved, awaitDek: async () => session.dek }),
-}));
-
-/** The relay: passes each window's updates on, and keeps those of the live state it is at. */
-const relay = vi.hoisted(() => ({ epoch: -1, log: [] as Uint8Array[], windows: new Set<any>() }));
-vi.mock('@/lib/relayClient', () => ({
-  relayUrl: () => 'ws://test',
-  RelayClient: class {
-    seq: number;
-    closed = false;
-    constructor(private o: any) {
-      this.seq = o.since;
-      setTimeout(() => {
-        if (this.closed) return;
-        if (o.epoch < relay.epoch) { o.onSuperseded(); return; }
-        if (o.epoch > relay.epoch) {
-          relay.epoch = o.epoch;
-          relay.log = [];
-          for (const w of [...relay.windows]) { relay.windows.delete(w); w.o.onSuperseded(); }
-        }
-        relay.windows.add(this);
-        for (const update of relay.log.slice(this.seq)) o.onUpdate(update, 'other');
-        this.seq = relay.log.length;
-        o.onStatus('live');
-      });
-    }
-    send(update: Uint8Array) {
-      if (this.o.epoch !== relay.epoch) return true;
-      relay.log.push(update);
-      const seq = relay.log.length;
-      // Later, as over a network: never in the middle of something this window is doing.
-      setTimeout(() => {
-        for (const w of relay.windows) {
-          if (w.o.epoch !== this.o.epoch || w.seq >= seq) continue;
-          if (w !== this) w.o.onUpdate(update, 'other');
-          w.seq = seq;
-        }
-      });
-      return true;
-    }
-    sendAwareness() {}
-    compact() {}
-    close() { this.closed = true; relay.windows.delete(this); }
-  },
-}));
-
+import { DEK, lastWrite, relay, seal, server, session, settle, startOver, unseal, writeElsewhere as rewrite } from '../support/liveServer';
 import type { CellProps, SheetFile } from '../../app/(apps)/sheets/editor/types';
 import { useCharts } from '../../app/(apps)/sheets/editor/charts/useCharts';
 import { useConditionalFormatting } from '../../app/(apps)/sheets/editor/hooks/useConditionalFormatting';
@@ -178,7 +79,7 @@ function useEditor() {
     resetHistoryAndSelection: () => undoRef.current?.forget(),
   });
   const persist = usePersistence({
-    sheetId: ID, sheets, parts, undoRef, onHistory: setHistory, flushTyping: () => {},
+    sheetId: server.id, sheets, parts, undoRef, onHistory: setHistory, flushTyping: () => {},
     onRemoteChange: (change) => { changes.push(change); }, presence: () => null,
   });
   return { parts, sheets, persist, undoRef, history, changes };
@@ -187,7 +88,6 @@ function useEditor() {
 const mount = () => renderHook(() => useEditor());
 type Editor = ReturnType<typeof mount>;
 
-const settle = (ms = 0) => act(async () => { await new Promise((r) => { setTimeout(r, ms); }); });
 const opened = (e: Editor) => waitFor(() => expect(e.result.current.persist.contentLoaded).toBe(true));
 async function open(): Promise<Editor> {
   const editor = mount();
@@ -221,15 +121,13 @@ function type(e: Editor, id: string, text: string) {
 }
 
 const save = (e: Editor) => act(() => e.result.current.persist.save());
-const lastWrite = () => server.writes.at(-1)!;
 
 /** Something that knows nothing of live editing writes the file: a phone. */
 async function writeElsewhere(cells: Record<string, string>) {
   const bytes = await writeXlsx({
     sheets: [{ name: 'Q1', cells: Object.fromEntries(Object.entries(cells).map(([id, text]) => [id, { id, raw: text, value: text }])) }],
   } as unknown as SheetFile);
-  server.bytes = seal(bytes);
-  server.version += 1;
+  rewrite(bytes);
 }
 
 const MODEL = {
@@ -256,11 +154,7 @@ function foreignWorkbook(): Uint8Array {
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  localStorage.setItem('access_token', 'token');
-  Object.assign(session, { dek: DEK, resolved: true });
-  Object.assign(relay, { epoch: -1, log: [], windows: new Set() });
-  ID = `file-${Math.random()}`;
-  Object.assign(server, { id: ID, bytes: seal(await writeXlsx(MODEL)), version: 1, name: 'Budget.xlsx', mime: XLSX_MIME, role: 'owner', missing: false, hold: null, writes: [], reads: 0 });
+  startOver({ bytes: seal(await writeXlsx(MODEL)), name: 'Budget.xlsx', mime: XLSX_MIME });
 });
 
 afterEach(async () => {
@@ -456,7 +350,7 @@ describe('saving a spreadsheet', () => {
       const el = document.createElement('div');
       el.innerHTML = 'Plan';
       await act(() => e.result.current.persist.updateTitle({ currentTarget: el } as unknown as React.FocusEvent<HTMLElement>));
-      expect(filesystemApi.updateFile).toHaveBeenCalledWith(ID, { name: renamed });
+      expect(filesystemApi.updateFile).toHaveBeenCalledWith(server.id, { name: renamed });
       expect(toast.warning).not.toHaveBeenCalled();
     });
 });
@@ -558,8 +452,8 @@ describe('two windows', () => {
 describe('edits this device kept before spreadsheets were edited live', () => {
   it('open as a copy of their own, that is never merged by itself', async () => {
     const kept = await writeXlsx({ sheets: [{ name: 'Q1', cells: { A1: { id: 'A1', raw: 'kept here', value: 'kept here' } } }] } as unknown as SheetFile);
-    const info = { id: ID, name: server.name, mimeType: XLSX_MIME, contentVersion: 4, yourRole: 'owner' };
-    const file = await readSheetFile(ID, DEK, {
+    const info = { id: server.id, name: server.name, mimeType: XLSX_MIME, contentVersion: 4, yourRole: 'owner' };
+    const file = await readSheetFile(server.id, DEK, {
       info: async () => info, bytes: async () => server.bytes, unsent: { bytes: seal(kept) },
     } as never);
     expect(file).toMatchObject({ detached: true, epoch: 5, seq: 0 });

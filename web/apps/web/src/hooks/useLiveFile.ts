@@ -2,8 +2,8 @@
 
 /**
  * One open file edited live with others: loading it, sending and receiving edits through the
- * encrypted relay, and saving it back encrypted. Diagrams, Docs and Sheets sit on this;
- * `agent_docs/diagrams-live-editing.md` ("Saving") has the rules.
+ * encrypted relay, and saving it back encrypted. Diagrams, Docs, Sheets and Slides sit on
+ * this; `agent_docs/diagrams-live-editing.md` ("Saving") has the rules.
  *
  * The caller says what the file is made of (`LiveFileKind`): how its bytes become a live state and
  * back. This hook only knows Yjs updates.
@@ -116,7 +116,6 @@ interface Session<M> {
 
 const COLORS = ['#1a73e8', '#e53935', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#6d4c41', '#546e7a'];
 
-/** The access token the other live channels use (see `useSlidePresence`). */
 function accessToken(): string | null {
   try {
     return localStorage.getItem('access_token');
@@ -141,8 +140,9 @@ export interface LiveFileHandle<Meta, M> {
   /** Save another way (`onSaved` is not called), whether or not anything changed. Rejects on failure. */
   saveAs: (take: LiveFileTake<M>) => Promise<void>;
   isSaving: boolean;
-  /** Something is waiting to be saved. `hasUnsaved` is the same for code that runs between renders. */
+  /** Something is waiting to be saved. */
   isDirty: boolean;
+  /** Leaving now would lose something: it is neither in the file nor kept on this device. */
   hasUnsaved: () => boolean;
   /** What waits to be saved is safe on this device, and goes to the server once it can be reached. */
   isOnDevice: boolean;
@@ -190,6 +190,8 @@ export function useLiveFile<
   /** Something to save, which can also be a body that only has to be written back encrypted. */
   const dirtyRef = useRef(false);
   const dirtySinceRef = useRef<number | null>(null);
+  /** All that waits to be saved is kept on this device. */
+  const keptRef = useRef(false);
   /** The server holds the file in the clear, and there was no key yet to seal it with. */
   const unsealedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -231,6 +233,7 @@ export function useLiveFile<
 
   const markDirty = useCallback(() => {
     dirtyRef.current = true;
+    keptRef.current = false;
     // A transition: showing it must not hold up the keystroke that made it so.
     startTransition(() => setIsDirty(true));
     scheduleSave();
@@ -399,6 +402,7 @@ export function useLiveFile<
         return;
       } catch (err) {
         // Not saved, so still to do.
+        keptRef.current = err instanceof SavedOnDevice && !dirtyRef.current;
         s.base = before.base;
         s.since = [...before.since, ...s.since];
         unsavedRef.current ||= before.unsaved;
@@ -478,10 +482,19 @@ export function useLiveFile<
   // A window that is closed rather than left has no time to save. The relay keeps what it is sent
   // until somebody does, so the edits are there for whoever opens the file next.
   useEffect(() => {
+    const onLeaving = (e: BeforeUnloadEvent) => {
+      if (!(dirtyRef.current || savingRef.current) || keptRef.current) return;
+      // Here already, not only at `pagehide`: what is sent that late does not always get out.
+      flushOutgoing();
+      // Nobody has these edits yet, so the browser asks whether to leave.
+      if (!relayRef.current?.isLive) e.preventDefault();
+    };
     const onHidden = () => { if (window.document.visibilityState === 'hidden') { flushOutgoing(); void saveRef.current(); } };
+    window.addEventListener('beforeunload', onLeaving);
     window.addEventListener('pagehide', flushOutgoing);
     window.document.addEventListener('visibilitychange', onHidden);
     return () => {
+      window.removeEventListener('beforeunload', onLeaving);
       window.removeEventListener('pagehide', flushOutgoing);
       window.document.removeEventListener('visibilitychange', onHidden);
     };
@@ -627,7 +640,7 @@ export function useLiveFile<
   }, [session, connection, fileId]);
 
   const mayEdit = useCallback(() => canEditRef.current, []);
-  const hasUnsaved = useCallback(() => dirtyRef.current, []);
+  const hasUnsaved = useCallback(() => dirtyRef.current && !keptRef.current, []);
   const touch = useCallback(() => {
     if (sessionRef.current && canEditRef.current) markDirty();
   }, [markDirty]);
