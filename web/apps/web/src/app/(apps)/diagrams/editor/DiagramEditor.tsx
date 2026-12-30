@@ -293,6 +293,8 @@ export function DiagramEditor() {
   // Rejects a save that would overwrite a revision written elsewhere since this
   // diagram was loaded. See `useContentVersionGuard`.
   const versionGuard = useContentVersionGuard();
+  /** The newest version of the file this canvas holds (`useDiagramCollab`'s `fileVersion`). */
+  const heldVersionRef = useRef<number | undefined>(undefined);
 
   // Load auth token for collab WebSocket
   useEffect(() => {
@@ -326,6 +328,8 @@ export function DiagramEditor() {
     onRemoteDocument: useCallback((doc: DiagramDocument) => {
       editor.setDocument(doc);
     }, [editor]),
+    fileVersion: heldVersionRef,
+    onReplaced: () => toast.warning('This diagram was changed somewhere else, so live editing has stopped. Reload to get the latest version.'),
   });
 
   // ── Load diagram from server ───────────────────────────────────────────────
@@ -357,6 +361,7 @@ export function DiagramEditor() {
       setTitle(diagram.title);
       setFormat(diagram.format);
       versionGuard.observe(diagram.contentVersion);
+      heldVersionRef.current = undefined;
       if (diagram.contentUrl) {
         try {
           let raw: string;
@@ -419,6 +424,7 @@ export function DiagramEditor() {
           setForeignSvg(null);
           const doc = parseDocument(raw!);
           editor.setDocument(doc);
+          heldVersionRef.current = diagram.contentVersion;
           preview.loaded(firstDiagramPageSignature(doc), !!diagram.coverThumbnailUrl);
           // An SVG shows one page, and that is the page to reopen on — the
           // file's picture and the editor's canvas then agree.
@@ -474,6 +480,7 @@ export function DiagramEditor() {
       if (!saved) return;
       const { content } = saved;
       versionGuard.observe(saved.contentVersion);
+      heldVersionRef.current = saved.contentVersion ?? heldVersionRef.current;
       preview.saved(saved.signature, !!saved.coverThumbnailUrl);
       indexOnSave(currentUser?.id, {
         id: diagramId,

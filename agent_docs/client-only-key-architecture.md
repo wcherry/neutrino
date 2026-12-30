@@ -68,7 +68,7 @@ separately, because they leak content regardless of how well keys are protected:
   file. Fixed by the key-pinning work, which is scheduled ahead of this document's plan.
 - **Docs and Diagrams persist plaintext server-side.** The collab room holds a server-side
   Y.Doc and writes it to `doc_yjs_state` when the last session leaves
-  (`src/docs/collab/api.rs:113`, `:231`).
+  (`src/shared/live_room.rs`). Moving both to the encrypted relay is #382.
 - **The cover thumbnail is an unencrypted preview** of files whose bytes are ciphertext. Since
   issue #175 it is a blob in the file store (`<user>/<file>/.thumb`) served from
   `GET /api/v1/drive/files/{id}/thumbnail` rather than base64 in the `files` row, which moved

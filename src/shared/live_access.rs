@@ -157,6 +157,24 @@ impl LiveAccess {
         })
     }
 
+    /// The file's version now. `Err` is the refusal to answer the handshake with.
+    pub async fn file_version(&self) -> Result<i32, HttpResponse> {
+        let (checker, file_id) = (self.checker.clone(), self.file_id.clone());
+        match web::block(move || checker.storage.find_file_any_user(&file_id)).await {
+            Ok(Ok(Some(file))) => Ok(file.content_version),
+            Ok(Ok(None)) => Err(refuse(
+                HttpResponse::NotFound(),
+                "NOT_FOUND",
+                "File not found",
+            )),
+            Ok(Err(_)) | Err(_) => Err(refuse(
+                HttpResponse::ServiceUnavailable(),
+                "UNAVAILABLE",
+                "Try again shortly",
+            )),
+        }
+    }
+
     /// Resolves when access is due another look; follow it with `recheck`.
     pub async fn due(&mut self) {
         self.ticks.tick().await;

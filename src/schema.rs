@@ -293,6 +293,7 @@ diesel::table! {
         file_id -> Text,
         state -> Binary,
         updated_at -> Timestamp,
+        content_version -> Nullable<Integer>,
     }
 }
 
@@ -495,6 +496,7 @@ diesel::table! {
         file_id -> Text,
         state -> Binary,
         updated_at -> Timestamp,
+        content_version -> Nullable<Integer>,
     }
 }
 
