@@ -7,10 +7,6 @@
  * inserts the cells listed in the patch.
  *
  * This reduces per-keystroke allocation from O(totalCells) to O(changedCells).
- *
- * Undo entries are also stored as reverse patches (prior values only for the
- * cells that actually changed) rather than full Map snapshots, cutting both
- * memory use and the cost of pushToUndo calls.
  */
 
 import type { CellProps } from './types';
@@ -38,30 +34,3 @@ export function applyPatch(
     }
     return next;
 }
-
-/**
- * Build the reverse patch (undo record) for a set of cell IDs about to change.
- * Captures the current values so that applying the reverse patch restores them.
- */
-export function buildReversePatch(
-    base: Map<string, CellProps>,
-    ids: Iterable<string>,
-): CellPatch {
-    const reverse: CellPatch = {};
-    for (const id of ids) {
-        // undefined means the cell did not exist before — restoring means deleting.
-        reverse[id] = base.get(id);
-    }
-    return reverse;
-}
-
-/**
- * Represents a single undoable action as a forward + reverse patch pair.
- * Only the cells that actually changed are stored, so undo history is compact.
- */
-export type UndoPatch = {
-    /** The cell values BEFORE this action (for undo). */
-    before: CellPatch;
-    /** The cell values AFTER this action (for redo). */
-    after: CellPatch;
-};

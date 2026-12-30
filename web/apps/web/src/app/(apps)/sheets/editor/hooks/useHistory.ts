@@ -2,42 +2,43 @@
 
 import { useRef, useState, useCallback } from 'react';
 import type { CellProps } from '../types';
-import { MAX_HISTORY } from '../constants';
 import { alphaToNum, numToAlpha } from '../utils';
-import { applyPatch, buildReversePatch } from '../cellPatch';
-import type { UndoPatch } from '../cellPatch';
 import { useCommands } from '@neutrino/commands';
 
-// ── History entry types ───────────────────────────────────────────────────────
-// The undo/redo stacks store either a legacy full-snapshot entry (for callers
-// that haven't migrated yet) or a compact patch entry (for useCellEditing's
-// per-keystroke operations).  Both cases are handled transparently by undo/redo.
-
-// Work an edit did outside the active sheet's cells, which a snapshot cannot
-// restore: a structural edit rewrites references to this sheet on other tabs.
-export type HistorySideEffect = { undo: () => void; redo: () => void };
-
-type SnapshotEntry = { kind: 'snapshot'; map: Map<string, CellProps>; sideEffect?: HistorySideEffect };
-type PatchEntry    = { kind: 'patch'; patch: UndoPatch };
-type HistoryEntry  = SnapshotEntry | PatchEntry;
+/**
+ * What undo is made of, while a spreadsheet is open. It is kept in the live document
+ * (`live/liveWorkbook.ts`), which knows what this window changed and where that is now.
+ */
+export interface UndoSource {
+    /** The next change is a step of its own. */
+    mark: () => void;
+    undo: () => void;
+    redo: () => void;
+    forget: () => void;
+}
 
 export function useHistory({
     dataRef,
-    setData,
+    sourceRef,
     setCurrentCell,
     setSelectionAnchor,
     setSelectionActive,
 }: {
     dataRef: React.MutableRefObject<Map<string, CellProps>>;
-    setData: React.Dispatch<React.SetStateAction<Map<string, CellProps>>>;
+    sourceRef: React.MutableRefObject<UndoSource | null>;
     setCurrentCell: React.Dispatch<React.SetStateAction<CellProps | undefined>>;
     setSelectionAnchor: React.Dispatch<React.SetStateAction<string | undefined>>;
     setSelectionActive: React.Dispatch<React.SetStateAction<string | undefined>>;
 }) {
-    const undoStackRef = useRef<HistoryEntry[]>([]);
-    const redoStackRef = useRef<HistoryEntry[]>([]);
     const snapshotBeforeEditRef = useRef<Map<string, CellProps> | null>(null);
-    const [historyLen, setHistoryLen] = useState({ undo: 0, redo: 0 });
+    const [historyLen, setLength] = useState({ undo: 0, redo: 0 });
+    const historyLenRef = useRef(historyLen);
+    const setHistoryLen = useCallback((next: { undo: number; redo: number }) => {
+        const { undo, redo } = historyLenRef.current;
+        if (undo === next.undo && redo === next.redo) return;
+        historyLenRef.current = next;
+        setLength(next);
+    }, []);
     // The last edit Redo can perform again on the current selection once there is
     // nothing left to redo, as Excel's Redo (Repeat) does: insert a row above,
     // then select another cell and Redo inserts another. Set by the edits that
@@ -59,58 +60,21 @@ export function useHistory({
         snapshotBeforeEditRef.current = null;
     }, [setCurrentCell, setSelectionAnchor, setSelectionActive]);
 
-    // Legacy full-snapshot push — kept for callers (clipboard, context menu, etc.)
-    // that already hold a cloned Map and pass it here.
-    const pushToUndo = useCallback((snapshot: Map<string, CellProps>, sideEffect?: HistorySideEffect) => {
+    /** Call with an edit, just before or after `setData`: it can be undone. */
+    const markUndo = useCallback(() => {
         setRepeatable(null);
-        undoStackRef.current.push({ kind: 'snapshot', map: snapshot, sideEffect });
-        if (undoStackRef.current.length > MAX_HISTORY) undoStackRef.current.shift();
-        redoStackRef.current = [];
-        setHistoryLen({ undo: undoStackRef.current.length, redo: 0 });
-    }, [setRepeatable]);
-
-    // Patch-based push — O(changedCells) instead of O(allCells).
-    // The caller provides a UndoPatch with before/after values for only the
-    // cells that were modified; undo restores `before`, redo re-applies `after`.
-    const pushPatchToUndo = useCallback((patch: UndoPatch) => {
-        setRepeatable(null);
-        undoStackRef.current.push({ kind: 'patch', patch });
-        if (undoStackRef.current.length > MAX_HISTORY) undoStackRef.current.shift();
-        redoStackRef.current = [];
-        setHistoryLen({ undo: undoStackRef.current.length, redo: 0 });
-    }, [setRepeatable]);
-
-    // Helper: convert the current live data into a HistoryEntry for the redo stack.
-    // We record a reverse patch against the ids that were affected so redo is also
-    // patch-based (no full clone needed for redo pushes either).
-    const makeRedoEntry = useCallback((entry: HistoryEntry): HistoryEntry => {
-        if (entry.kind === 'patch') {
-            // The redo entry re-applies `entry.patch.after`.
-            // We need the current `before` values for those same ids.
-            const before = buildReversePatch(dataRef.current, Object.keys(entry.patch.after));
-            return { kind: 'patch', patch: { before, after: entry.patch.after } };
-        }
-        // For snapshot entries, still do a full clone (backward compat).
-        return { kind: 'snapshot', map: new Map(dataRef.current), sideEffect: entry.sideEffect };
-    }, [dataRef]);
+        sourceRef.current?.mark();
+    }, [setRepeatable, sourceRef]);
 
     const undo = useCallback(() => {
-        if (!undoStackRef.current.length) return;
-        const entry = undoStackRef.current.pop()!;
-        redoStackRef.current.push(makeRedoEntry(entry));
-        if (entry.kind === 'patch') {
-            setData(prev => applyPatch(prev, entry.patch.before));
-        } else {
-            entry.sideEffect?.undo();
-            setData(entry.map);
-        }
+        if (historyLenRef.current.undo === 0) return;
+        sourceRef.current?.undo();
         clearSelectionState();
-        setHistoryLen({ undo: undoStackRef.current.length, redo: redoStackRef.current.length });
-    }, [setData, clearSelectionState, makeRedoEntry]);
+    }, [sourceRef, clearSelectionState]);
 
     const redo = useCallback(() => {
-        if (!redoStackRef.current.length) {
-            // Repeating pushes its own undo entry, which clears the repeat; restore it
+        if (historyLenRef.current.redo === 0) {
+            // Repeating marks its own step, which clears the repeat; restore it
             // so Redo keeps repeating, as it does in Excel.
             const repeat = repeatRef.current;
             if (repeat) {
@@ -119,30 +83,17 @@ export function useHistory({
             }
             return;
         }
-        const entry = redoStackRef.current.pop()!;
-        // Build the undo entry from current data before applying redo.
-        if (entry.kind === 'patch') {
-            const before = buildReversePatch(dataRef.current, Object.keys(entry.patch.after));
-            undoStackRef.current.push({ kind: 'patch', patch: { before, after: entry.patch.after } });
-            setData(prev => applyPatch(prev, entry.patch.after));
-        } else {
-            undoStackRef.current.push({ kind: 'snapshot', map: new Map(dataRef.current), sideEffect: entry.sideEffect });
-            entry.sideEffect?.redo();
-            setData(entry.map);
-        }
+        sourceRef.current?.redo();
         clearSelectionState();
-        setHistoryLen({ undo: undoStackRef.current.length, redo: redoStackRef.current.length });
-    }, [dataRef, setData, clearSelectionState, setRepeatable]);
+    }, [sourceRef, clearSelectionState, setRepeatable]);
 
-    // Clears both history stacks AND selection — used when switching/deleting sheets
+    // Clears the history AND the selection — used when switching/deleting sheets
     // so undo history doesn't bleed across sheet boundaries.
     const resetHistoryAndSelection = useCallback(() => {
         clearSelectionState();
-        undoStackRef.current = [];
-        redoStackRef.current = [];
-        setHistoryLen({ undo: 0, redo: 0 });
+        sourceRef.current?.forget();
         setRepeatable(null);
-    }, [clearSelectionState, setRepeatable]);
+    }, [clearSelectionState, sourceRef, setRepeatable]);
 
     // Selects the full extent of populated cells (A1 through the bottom-right
     // occupied cell). Extracted so it can be called both from the Ctrl/Cmd+A
@@ -171,14 +122,12 @@ export function useHistory({
     });
 
     return {
-        undoStackRef,
-        redoStackRef,
         snapshotBeforeEditRef,
         historyLen,
+        setHistoryLen,
         canRepeat,
         setRepeatable,
-        pushToUndo,
-        pushPatchToUndo,
+        markUndo,
         undo,
         redo,
         selectAll,

@@ -126,9 +126,8 @@ that shows a selection follows it" rule if it gets a properties panel (alt text,
 
 ### Collaboration
 
-The sheets collab socket carries cell values (`Map<sheetIndex, Map<cellId, …>>`). Images need a
-message of their own, `image:upsert` / `image:remove` per sheet, buffered under the same "only sync
-with company" rule. Without it, a collaborator sees an image only after reopening the file.
+Images are another collection in the live document ([live-sheets.md](live-sheets.md)), beside charts:
+an entry per image, anchored by row and column id. The picture's bytes are not put in it.
 
 ### Paste
 

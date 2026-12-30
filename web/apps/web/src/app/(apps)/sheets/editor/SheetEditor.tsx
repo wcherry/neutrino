@@ -20,18 +20,17 @@ import { useToast } from '@neutrino/ui';
 import { measurePhase } from '@neutrino/utils';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 import { useUser } from '@neutrino/auth';
-import { useSheetPresence, type CellSyncItem } from '@/hooks/useSheetPresence';
-import type { CellProps, ClipboardCFRule, CFRule, CFVariable, SheetFile, TableRegion } from './types';
+import type { CellProps, ClipboardCFRule, CFRule, CFVariable, SheetFile } from './types';
 import { STARTER_TEMPLATE_KEY } from '../starterTemplateKey';
 import { sheetFileToSheetsData } from './hooks/sheetFileUtils';
 import { rangeAddress, numToAlpha, alphaToNum, navigateCell, parseCellId, getRangeCells, getCellBounds, type ArrowNavigationKey } from './utils';
-import { useHistory, type HistorySideEffect } from './hooks/useHistory';
+import { useHistory, type UndoSource } from './hooks/useHistory';
 import { useClipboard } from './hooks/useClipboard';
-import { useSheets } from './hooks/useSheets';
+import { useSheets, type SheetPart } from './hooks/useSheets';
 import { discardUnsent } from '@/lib/offlineFiles';
 import { useKeptOffline } from '@/hooks/useKeptOffline';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
-import { usePersistence } from './hooks/usePersistence';
+import { usePersistence, type ScreenChange } from './hooks/usePersistence';
 import { useExport } from './hooks/useExport';
 import { useCellEditing } from './hooks/useCellEditing';
 import { useConditionalFormatting } from './hooks/useConditionalFormatting';
@@ -67,7 +66,6 @@ import { SheetZoomProvider } from './zoom';
 import { PanelRail, ShareButton, ZoomSlider, type RailPanel, type RailSide, type RailSpec } from '@neutrino/ui';
 import { useRailState } from '@/lib/panelLayouts';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
-import type { FileItem } from '@/lib/api';
 import { useCharts } from './charts/useCharts';
 import { ChartLayer } from './charts/ChartLayer';
 import { ChartCreationDialog } from './charts/ChartCreationDialog';
@@ -184,20 +182,11 @@ export function SheetEditor() {
 
     const currentUser = useUser();
     const toast = useToast();
-    const [authToken, setAuthToken] = useState<string | null>(null);
-    useEffect(() => {
-        setAuthToken(localStorage.getItem('access_token'));
-    }, []);
-
     // ── Core state & refs ────────────────────────────────────────────────────
     const [currentCell, setCurrentCell] = useState<CellProps | undefined>();
     const [selectionAnchor, setSelectionAnchor] = useState<string | undefined>(undefined);
     const [selectionActive, setSelectionActive] = useState<string | undefined>(undefined);
 
-    const onRemoteCellsRef = useRef<((sheetIndex: number, cells: CellSyncItem[]) => void) | null>(null);
-    const isApplyingRemoteRef = useRef(false);
-    const prevDataForBroadcastRef = useRef<Map<string, CellProps> | null>(null);
-    const broadcastCellsRef = useRef<(sheetIndex: number, cells: CellSyncItem[]) => void>(() => {});
     const editLockedRef = useRef(true);
     const [keyboardMode, setKeyboardMode] = useState<SheetKeyboardMode>('movement');
     const [data, setData] = useState<Map<string, CellProps>>(new Map());
@@ -215,9 +204,6 @@ export function SheetEditor() {
     // Stable refs so clipboard/keyboard handlers always see current selection.
     const selectionAnchorRef = useRef<string | undefined>(undefined);
     const selectionActiveRef = useRef<string | undefined>(undefined);
-
-    // Marks unsaved changes; read by the timed-save interval and size-change effect.
-    const dirtyRef = useRef(false);
 
     // Always holds the latest currentCell so flush-on-unmount / timer saves can
     // read it from outside the React render cycle (refs are not affected by stale
@@ -288,58 +274,52 @@ export function SheetEditor() {
     // without waiting for a subsequent effect flush.
     currentCellRef.current = currentCell;
 
-    // Sync state → refs so event handlers always see current values.
-    // useLayoutEffect for dataRef ensures it's updated synchronously after every
-    // commit (before paint), so activateCell's startTransition always reads a
-    // current map — preventing stale data from overwriting in-flight state like
-    // colSpan/rowSpan set by a preceding mergeCells call.
-    useLayoutEffect(() => {
-        dataRef.current = data;
-        // dataRef is now current; any pending eager data is superseded.
-        eagerDataRef.current = null;
-    }, [data]);
-    useEffect(() => { colWidthsRef.current = colWidths; }, [colWidths]);
-    useEffect(() => { rowHeightsRef.current = rowHeights; }, [rowHeights]);
+    // The data on screen is up to date; any pending eager data is superseded. (`dataRef` and the
+    // other parts' refs follow in `useSheets`.)
+    useLayoutEffect(() => { eagerDataRef.current = null; }, [data]);
     useLayoutEffect(() => { selectionAnchorRef.current = selectionAnchor; }, [selectionAnchor]);
     useLayoutEffect(() => { selectionActiveRef.current = selectionActive; }, [selectionActive]);
     useLayoutEffect(() => { formatPainterSourceRef.current = formatPainterSource; }, [formatPainterSource]);
 
 
     // ── Hooks ────────────────────────────────────────────────────────────────
+    const undoRef = useRef<UndoSource | null>(null);
     const history = useHistory({
-        dataRef, setData,
+        dataRef, sourceRef: undoRef,
         setCurrentCell,
         setSelectionAnchor, setSelectionActive,
     });
 
+    const charts = useCharts();
+    const cf = useConditionalFormatting();
+    const tableRegions = useTableRegions();
+
+    // What every tab has its own of.
+    const activeSheetIndexRef = useRef(0);
+    const allDataRef = useRef<Map<string, CellProps>[]>([data]);
+    const allColWidthsRef = useRef<Map<number, number>[]>([colWidths]);
+    const allRowHeightsRef = useRef<Map<number, number>[]>([rowHeights]);
+    const parts = {
+        cells: { all: allDataRef, current: dataRef, value: data, set: setData, blank: () => new Map() } as SheetPart<Map<string, CellProps>>,
+        colWidths: { all: allColWidthsRef, current: colWidthsRef, value: colWidths, set: setColWidths, blank: () => new Map() } as SheetPart<Map<number, number>>,
+        rowHeights: { all: allRowHeightsRef, current: rowHeightsRef, value: rowHeights, set: setRowHeights, blank: () => new Map() } as SheetPart<Map<number, number>>,
+        charts: charts.part,
+        formats: cf.part,
+        tables: tableRegions.part,
+    };
     const sheets = useSheets({
-        dataRef, colWidthsRef, rowHeightsRef,
-        setData, setColWidths, setRowHeights,
-        dirtyRef,
+        cells: parts.cells,
+        parts: [parts.colWidths, parts.rowHeights, parts.charts, parts.formats, parts.tables],
+        activeSheetIndexRef,
         resetHistoryAndSelection: history.resetHistoryAndSelection,
     });
+    useEffect(() => { setSelectedChartId(null); }, [sheets.activeSheetIndex]);
 
-    const charts = useCharts({
-        dataRef,
-        dirtyRef,
-        activeSheetIndexRef: sheets.activeSheetIndexRef,
-    });
-
-    const cf = useConditionalFormatting({
-        dirtyRef,
-        activeSheetIndexRef: sheets.activeSheetIndexRef,
-    });
-
-    const tableRegions = useTableRegions({
-        dirtyRef,
-        activeSheetIndexRef: sheets.activeSheetIndexRef,
-    });
-
-    // Wrapped flushActiveSheet for usePersistence: ensures in-flight edits are
-    // captured before serialization, whether they reached the eager-commit stage
-    // (activateCell ran) or are still only in the formula bar DOM (user typed but
-    // hasn't pressed Enter yet, so startTransition hasn't committed to dataRef).
-    const flushActiveSheetForPersist = useCallback(() => {
+    // Ensures in-flight edits are captured before they are saved, whether they
+    // reached the eager-commit stage (activateCell ran) or are still only in the
+    // formula bar DOM (user typed but hasn't pressed Enter yet, so
+    // startTransition hasn't committed to dataRef).
+    const flushTyping = useCallback(() => {
         if (eagerDataRef.current !== null) {
             // activateCell already eagerly committed the cell — use that snapshot.
             dataRef.current = eagerDataRef.current;
@@ -353,56 +333,32 @@ export function SheetEditor() {
                 const raw = formulaInput.value;
                 const eagerMap = new Map(dataRef.current);
                 const prevCell = eagerMap.get(cc.id) ?? { id: cc.id, value: '', raw: '', edit: false };
-                eagerMap.set(cc.id, { ...prevCell, raw, edit: false });
+                eagerMap.set(cc.id, { ...prevCell, raw, edit: true });
                 dataRef.current = eagerMap;
             }
         }
-        sheets.flushActiveSheet();
     // dataRef, eagerDataRef, formulaInputRef, and currentCellRef are all stable
     // ref objects — safe to use without listing as deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [sheets]);
+    }, []);
 
+    const onRemoteChangeRef = useRef<(change: ScreenChange) => void>(() => {});
     const persist = usePersistence({
-        sheetId, dirtyRef,
-        sheetsDataRef: sheets.sheetsDataRef,
-        sheetsColWidthsRef: sheets.sheetsColWidthsRef,
-        sheetsRowHeightsRef: sheets.sheetsRowHeightsRef,
-        activeSheetIndexRef: sheets.activeSheetIndexRef,
-        sheetNamesRef: sheets.sheetNamesRef,
-        sheetColorsRef: sheets.sheetColorsRef,
-        flushActiveSheet: flushActiveSheetForPersist,
-        setData, setColWidths, setRowHeights,
-        setSheetNames: sheets.setSheetNames,
-        setSheetColors: sheets.setSheetColors,
-        sheetsChartsRef: charts.sheetsChartsRef,
-        flushActiveCharts: charts.flushActiveCharts,
-        setCharts: charts.setCharts,
-        sheetsConditionalFormatsRef: cf.sheetsConditionalFormatsRef,
-        flushActiveConditionalFormats: cf.flushActiveConditionalFormats,
-        setConditionalFormats: cf.setConditionalFormats,
-        sheetsTableRegionsRef: tableRegions.sheetsTableRegionsRef,
-        flushActiveTableRegions: tableRegions.flushActiveTableRegions,
-        setTableRegions: tableRegions.setTableRegions,
+        sheetId, sheets, parts, undoRef,
+        onHistory: history.setHistoryLen,
+        flushTyping,
+        onRemoteChange: useCallback((change: ScreenChange) => onRemoteChangeRef.current(change), []),
+        presence: useCallback(() => selectionAnchorRef.current ?? null, []),
     });
 
-    // Presence is keyed on the Drive file id and carries the editor's own cell
-    // model, so it does not care which format the file is stored in. It used to
-    // be skipped for `.xlsx` files back when those were only ever uploads
-    // (issue #43); leaving it that way now would mean no spreadsheet created
-    // from this point on could be co-edited.
-    const { remoteUsers, broadcastCells } = useSheetPresence({
-        sheetId,
-        userName: currentUser?.name ?? 'Anonymous',
-        authToken,
-        enabled: !!sheetId,
-        selectedCellId: selectionAnchor ?? null,
-        onRemoteCellsRef,
-        versionGuard: persist.versionGuard,
-    });
-    useEffect(() => { broadcastCellsRef.current = broadcastCells; }, [broadcastCells]);
+    // ── Who else is here ─────────────────────────────────────────────────────
+    const { peers, presenceChanged } = persist;
+    useEffect(() => { presenceChanged(); }, [presenceChanged, selectionAnchor, sheets.activeSheetIndex]);
+    const activeSheetId = sheets.sheetIdsRef.current[sheets.activeSheetIndex];
+    const remotePresence = useMemo(() => peers.flatMap(({ clientId, name, color, state }) =>
+        (state.sheet === activeSheetId && typeof state.cell === 'string' ? [{ clientId, name, color, cellId: state.cell }] : [])), [peers, activeSheetId]);
 
-    const isViewer = !['owner', 'editor'].includes(persist.yourRole);
+    const isViewer = !persist.canEdit;
     // No edits until the stored workbook is in (issue #265): a cell typed into the
     // empty grid the editor mounts with is replaced by the load a moment later, so
     // the grid is locked as it is for a viewer until then. The menu keeps the role
@@ -423,85 +379,12 @@ export function SheetEditor() {
         }));
     }, [sheets]);
 
-    // Populate after getAllSheets is available — called by useSheetPresence when a
-    // type-2 (cell update) message arrives from a remote peer.
-    onRemoteCellsRef.current = (sheetIndex: number, cells: CellSyncItem[]) => {
-        if (sheetIndex !== sheets.activeSheetIndexRef.current) return;
-        isApplyingRemoteRef.current = true;
-        const allSheets = getAllSheets();
-        setData(prev => {
-            const next = new Map(prev);
-            for (const item of cells) {
-                // An emptied cell stays while formulas read it, or they would not hear of its next value.
-                writeCell(item.id, item.raw ?? '', next, allSheets, {
-                    cellStyle: item.cellStyle as CellStyle | undefined,
-                    colSpan: item.colSpan,
-                    rowSpan: item.rowSpan,
-                    mergeAnchor: item.mergeAnchor,
-                });
-                if (!item.raw && !next.get(item.id)?.dependents?.length) next.delete(item.id);
-            }
-            recalculate(cells.map(item => item.id).filter(id => next.has(id)), next, allSheets);
-            return next;
-        });
-    };
-
-    // Broadcast local data changes to remote peers. Runs after every commit that
-    // changes `data`. Remote-applied updates set isApplyingRemoteRef to prevent
-    // echoing changes back.
-    useLayoutEffect(() => {
-        console.log('[sheets-sync] data changed, isRemote=', isApplyingRemoteRef.current, 'prevIsNull=', prevDataForBroadcastRef.current === null, 'dataSize=', data.size);
-        if (isApplyingRemoteRef.current) {
-            isApplyingRemoteRef.current = false;
-            prevDataForBroadcastRef.current = data;
-            return;
-        }
-        const prev = prevDataForBroadcastRef.current;
-        prevDataForBroadcastRef.current = data;
-        if (prev === null) return; // initial mount — capture baseline, don't broadcast
-
-        const changed: CellSyncItem[] = [];
-        for (const [id, cell] of data) {
-            if (cell.edit) continue;
-            const prevCell = prev.get(id);
-            if (prevCell === cell) continue;
-            // prevCell.edit means the cell just committed (typing set edit: true on every
-            // keystroke so prev captured the typed raw — raw equality alone won't catch it)
-            if (!prevCell
-                || prevCell.raw !== cell.raw
-                || prevCell.edit
-                || prevCell.colSpan !== cell.colSpan
-                || prevCell.rowSpan !== cell.rowSpan
-                || prevCell.mergeAnchor !== cell.mergeAnchor
-                || (prevCell.cellStyle !== cell.cellStyle
-                    && JSON.stringify(prevCell.cellStyle) !== JSON.stringify(cell.cellStyle))) {
-                changed.push({
-                    id,
-                    raw: cell.raw ?? '',
-                    cellStyle: cell.cellStyle as Record<string, unknown> | undefined,
-                    colSpan: cell.colSpan,
-                    rowSpan: cell.rowSpan,
-                    mergeAnchor: cell.mergeAnchor,
-                });
-            }
-        }
-        for (const id of prev.keys()) {
-            if (!data.has(id)) changed.push({ id, raw: '' });
-        }
-        if (changed.length > 0) {
-            broadcastCellsRef.current(sheets.activeSheetIndexRef.current, changed);
-        }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data]);
-
     const editing = useCellEditing({
         data, setData, dataRef,
         currentCell, setCurrentCell,
         selectionAnchor, selectionActive,
         setSelectionAnchor, setSelectionActive,
-        dirtyRef,
-        pushToUndo: history.pushToUndo,
-        pushPatchToUndo: history.pushPatchToUndo,
+        markUndo: history.markUndo,
         snapshotBeforeEditRef: history.snapshotBeforeEditRef,
         getAllSheets,
         eagerDataRef,
@@ -702,23 +585,9 @@ export function SheetEditor() {
 
     // A move (a cut pasted) changes other tabs too: the tab it was cut from, and
     // any tab whose formulas pointed at the moved cells. Their maps are replaced
-    // by identity, as structural edits do, so undo can swap them back.
-    const replaceSheets = useCallback((changes: Map<number, Map<string, CellProps>>): HistorySideEffect | undefined => {
-        const swaps: { before: Map<string, CellProps>; after: Map<string, CellProps> }[] = [];
-        for (const [index, after] of changes) {
-            const before = sheets.sheetsDataRef.current[index];
-            if (before && before !== after) swaps.push({ before, after });
-        }
-        if (swaps.length === 0) return undefined;
-        const swap = (from: Map<string, CellProps>, to: Map<string, CellProps>) => {
-            const i = sheets.sheetsDataRef.current.indexOf(from);
-            if (i !== -1) sheets.sheetsDataRef.current[i] = to;
-        };
-        for (const { before, after } of swaps) swap(before, after);
-        return {
-            undo: () => { for (const { before, after } of swaps) swap(after, before); },
-            redo: () => { for (const { before, after } of swaps) swap(before, after); },
-        };
+    // here; undo puts them back with the rest of the edit.
+    const replaceSheets = useCallback((changes: Map<number, Map<string, CellProps>>) => {
+        for (const [index, after] of changes) sheets.sheetsDataRef.current[index] = after;
     }, [sheets.sheetsDataRef]);
 
     const clipboard = useClipboard({
@@ -726,8 +595,7 @@ export function SheetEditor() {
         selectionAnchorRef,
         selectionActiveRef,
         formulaInputRef: editing.formulaInputRef,
-        pushToUndo: history.pushToUndo,
-        dirtyRef,
+        markUndo: history.markUndo,
         setData,
         spreadsheetId: sheetId,
         activeSheetIndexRef: sheets.activeSheetIndexRef,
@@ -742,8 +610,8 @@ export function SheetEditor() {
     const exports = useExport({
         title: persist.title,
         sheetsDataRef: sheets.sheetsDataRef,
-        sheetsColWidthsRef: sheets.sheetsColWidthsRef,
-        sheetsRowHeightsRef: sheets.sheetsRowHeightsRef,
+        sheetsColWidthsRef: allColWidthsRef,
+        sheetsRowHeightsRef: allRowHeightsRef,
         activeSheetIndexRef: sheets.activeSheetIndexRef,
         sheetNamesRef: sheets.sheetNamesRef,
         selectionAnchorRef,
@@ -824,7 +692,7 @@ export function SheetEditor() {
         const { cellId } = contextMenu;
         const allSheets = getAllSheets();
         setData(prev => {
-            history.pushToUndo(new Map(prev));
+            history.markUndo();
             const next = new Map(prev);
             const existing = next.get(cellId) ?? { id: cellId, value: '', raw: '', edit: false };
             // Replace only the misspelled word within the cell, preserving surrounding text.
@@ -833,14 +701,34 @@ export function SheetEditor() {
             recalculate([cellId], next, allSheets);
             return next;
         });
-        dirtyRef.current = true;
-    }, [contextMenu, spellWord, setData, history, dirtyRef, getAllSheets]);
+    }, [contextMenu, spellWord, setData, history, getAllSheets]);
 
     const closeContextMenu = useCallback(() => {
         setContextMenu(null);
         setSpellWord(undefined);
         setSpellSuggestions(undefined);
     }, []);
+
+    // Somebody else's edit moved or changed what is selected here.
+    onRemoteChangeRef.current = ({ moved, raw }) => {
+        if (moved) {
+            const follow = (id: string | undefined) => id && (moved(id) ?? id);
+            setSelectionAnchor(follow);
+            setSelectionActive(follow);
+            setCurrentCell(prev => {
+                const id = prev && moved(prev.id);
+                return prev && id ? { ...prev, id } : undefined;
+            });
+            // They name a row or column that is another one now.
+            closeContextMenu();
+            setHeaderContextMenu(null);
+            clipboard.forgetCut();
+        }
+        setCurrentCell(prev => {
+            const text = prev && raw.get(prev.id);
+            return text && (prev.raw ?? '') === text.before ? { ...prev, raw: text.now } : prev;
+        });
+    };
 
     // ── Sort ─────────────────────────────────────────────────────────────────
     // Sorting is sortRange.ts: whole rows of a block move, a header row stays,
@@ -858,11 +746,10 @@ export function SheetEditor() {
                 ? 'Unmerge the cells in this range before sorting it.'
                 : 'There is nothing to sort below the header row.';
         }
-        history.pushToUndo(new Map(prev));
+        history.markUndo();
         setData(result.cells);
-        dirtyRef.current = true;
         return null;
-    }, [dataRef, getAllSheets, history, setData, dirtyRef]);
+    }, [dataRef, getAllSheets, history, setData]);
 
     // The block a sort acts on: the selection when it covers more than one cell,
     // otherwise everything in use.
@@ -907,7 +794,7 @@ export function SheetEditor() {
 
     const handleSortByRow = useCallback((rowIndex: number, asc: boolean) => {
         setData(prev => {
-            history.pushToUndo(new Map(prev));
+            history.markUndo();
             let maxCol = 0;
             for (const id of prev.keys()) {
                 const m = id.match(/^([A-Z]+)\d+$/);
@@ -942,10 +829,9 @@ export function SheetEditor() {
                     next.set(newId, { ...cell, id: newId });
                 }
             });
-            dirtyRef.current = true;
             return next;
         });
-    }, [history, setData, dirtyRef]);
+    }, [history, setData]);
 
     // ── Filter handlers ──────────────────────────────────────────────────────
     const handleApplyFilter = useCallback((colIndex: number, values: Set<string> | null) => {
@@ -989,6 +875,7 @@ export function SheetEditor() {
     // chain: descending for delete, so removing one doesn't renumber the rest.
     const runStructuralShifts = useCallback((axis: 'row' | 'col', op: 'insert' | 'delete', indices: number[]) => {
         if (indices.length === 0) return;
+        persist.sync();
         const prev = dataRef.current;
         const activeIndex = sheets.activeSheetIndexRef.current;
         const sheetName = sheets.sheetNamesRef.current[activeIndex];
@@ -1007,7 +894,7 @@ export function SheetEditor() {
         // by identity on undo, since a tab can be reordered without clearing history.
         const sheetData = [...sheets.sheetsDataRef.current];
         sheetData[activeIndex] = result.cells;
-        const rewritten: { before: Map<string, CellProps>; after: Map<string, CellProps> }[] = [];
+        const rewritten = new Map<number, Map<string, CellProps>>();
         sheetData.forEach((before, i) => {
             if (i === activeIndex) return;
             let after = before;
@@ -1016,30 +903,28 @@ export function SheetEditor() {
             }
             if (after === before) return;
             sheetData[i] = after;
-            rewritten.push({ before, after });
+            rewritten.set(i, after);
         });
         const allSheets = sheets.sheetNamesRef.current.map((name, i) => ({ name, data: sheetData[i] ?? new Map() }));
         rebuildFormulaGraph(result.cells, allSheets);
-        for (const { after } of rewritten) rebuildFormulaGraph(after, allSheets);
+        for (const after of rewritten.values()) rebuildFormulaGraph(after, allSheets);
 
-        const swapSheet = (from: Map<string, CellProps>, to: Map<string, CellProps>) => {
-            const i = sheets.sheetsDataRef.current.indexOf(from);
-            if (i !== -1) sheets.sheetsDataRef.current[i] = to;
-        };
-        for (const { before, after } of rewritten) swapSheet(before, after);
-        // Not a copy: the shift built new maps, and `prev` is never changed in place.
-        history.pushToUndo(prev, rewritten.length === 0 ? undefined : {
-            undo: () => { for (const { before, after } of rewritten) swapSheet(after, before); },
-            redo: () => { for (const { before, after } of rewritten) swapSheet(before, after); },
+        replaceSheets(rewritten);
+
+        history.markUndo();
+        // The shared document moves the rows; what is written into it after this says what else changed.
+        const movedCharts = persist.structure(axis === 'row' ? 'rows' : 'cols',
+            op === 'insert' ? { insertAt: indices[0], count: indices.length } : { remove: indices });
+        // At once: nobody else's edit may come between the two.
+        flushSync(() => {
+            setData(result.cells);
+            setColWidths(result.colWidths);
+            setRowHeights(result.rowHeights);
+            charts.setCharts(movedCharts);
+            cf.updateConditionalFormats(result.conditionalFormats);
+            tableRegions.updateTableRegions(result.tableRegions);
         });
-
-        setData(result.cells);
-        setColWidths(result.colWidths);
-        setRowHeights(result.rowHeights);
-        cf.updateConditionalFormats(result.conditionalFormats);
-        tableRegions.updateTableRegions(result.tableRegions);
-        dirtyRef.current = true;
-    }, [dataRef, setData, history, cf, tableRegions, setColWidths, setRowHeights, dirtyRef, sheets]);
+    }, [dataRef, setData, history, charts, cf, tableRegions, setColWidths, setRowHeights, sheets, persist, replaceSheets]);
 
     // The rows or columns the cell menu's insert and delete act on, 1-based and
     // ascending: every one the selection spans when the right-clicked cell is in
@@ -1112,7 +997,7 @@ export function SheetEditor() {
         if (cells.size === 0) return;
         const allSheets = getAllSheets();
         setData(prev => {
-            history.pushToUndo(new Map(prev));
+            history.markUndo();
             const next = new Map(prev);
             for (const cellId of cells) {
                 if (next.has(cellId)) writeCell(cellId, '', next, allSheets);
@@ -1120,8 +1005,7 @@ export function SheetEditor() {
             recalculate([...cells].filter(id => next.has(id)), next, allSheets);
             return next;
         });
-        dirtyRef.current = true;
-    }, [getSelectedCells, setData, history, dirtyRef, getAllSheets]);
+    }, [getSelectedCells, setData, history, getAllSheets]);
 
     // Keep the delete-key ref up-to-date with the latest version of handleClearCells.
     handleClearCellsNavRef.current = handleClearCells;
@@ -1156,7 +1040,7 @@ export function SheetEditor() {
         const destMinCol = Math.min(...destCoordsArr.map(c => c.col));
 
         setData(prev => {
-            history.pushToUndo(new Map(prev));
+            history.markUndo();
             const next = new Map(prev);
 
             for (const destId of destCells) {
@@ -1177,7 +1061,6 @@ export function SheetEditor() {
 
             return next;
         });
-        dirtyRef.current = true;
 
         // Copy CF rules from source range to dest range
         if (cf.conditionalFormatsRef.current.length > 0) {
@@ -1234,7 +1117,7 @@ export function SheetEditor() {
         }
 
         setFormatPainterSource(null);
-    }, [cf, history, dirtyRef, setData]);
+    }, [cf, history, setData]);
 
     // Keep the applyFormatPaintRef up-to-date so the onMouseUp handler always
     // calls the latest version without a stale closure.
@@ -1333,7 +1216,7 @@ export function SheetEditor() {
         const cleared = new Set(target.indices.map(i => i + 1));
         const allSheets = getAllSheets();
         setData(prev => {
-            history.pushToUndo(new Map(prev));
+            history.markUndo();
             const next = new Map(prev);
             const toClear: string[] = [];
             for (const id of prev.keys()) {
@@ -1346,8 +1229,7 @@ export function SheetEditor() {
             recalculate(toClear, next, allSheets);
             return next;
         });
-        dirtyRef.current = true;
-    }, [headerContextTarget, setData, history, dirtyRef, getAllSheets]);
+    }, [headerContextTarget, setData, history, getAllSheets]);
 
     const handleHeaderHide = useCallback(() => {
         const target = headerContextTarget();
@@ -1358,27 +1240,25 @@ export function SheetEditor() {
             for (const i of target.indices) next.set(i, 0);
             return next;
         });
-        dirtyRef.current = true;
-    }, [headerContextTarget, setColWidths, setRowHeights, dirtyRef]);
+    }, [headerContextTarget, setColWidths, setRowHeights]);
 
     // ── Find & Replace handlers ──────────────────────────────────────────────
     const handleFindReplaceOne = useCallback((cellId: string, newRaw: string) => {
         const allSheets = getAllSheets();
         setData(prev => {
-            history.pushToUndo(new Map(prev));
+            history.markUndo();
             const next = new Map(prev);
             writeCell(cellId, newRaw, next, allSheets);
             recalculate([cellId], next, allSheets);
             return next;
         });
-        dirtyRef.current = true;
-    }, [getAllSheets, setData, history, dirtyRef]);
+    }, [getAllSheets, setData, history]);
 
     const handleFindReplaceAll = useCallback((replacements: Map<string, string>) => {
         if (replacements.size === 0) return;
         const allSheets = getAllSheets();
         setData(prev => {
-            history.pushToUndo(new Map(prev));
+            history.markUndo();
             const next = new Map(prev);
             for (const [cellId, newRaw] of replacements) {
                 writeCell(cellId, newRaw, next, allSheets);
@@ -1386,8 +1266,7 @@ export function SheetEditor() {
             recalculate(replacements.keys(), next, allSheets);
             return next;
         });
-        dirtyRef.current = true;
-    }, [getAllSheets, setData, history, dirtyRef]);
+    }, [getAllSheets, setData, history]);
 
     // ── Clipboard wrappers for context menu ──────────────────────────────────
     // The native clipboard handlers in useClipboard fire on document copy/cut/paste
@@ -1405,7 +1284,7 @@ export function SheetEditor() {
     }, []);
 
     // ── Manual save / version creation ──────────────────────────────────────
-    const keptOffline = useKeptOffline(sheetId, persist.awaitDek);
+    const keptOffline = useKeptOffline(sheetId, persist.fileKey);
 
     const handleManualSave = useCallback(async () => {
         await persist.manualSave();
@@ -1435,7 +1314,7 @@ export function SheetEditor() {
      */
     useEffect(() => {
         function onClickCapture(event: MouseEvent) {
-            if (!dirtyRef.current || event.defaultPrevented) return;
+            if (!persist.hasUnsaved() || event.defaultPrevented) return;
             // Anything but a plain left click is the browser's to handle —
             // modified clicks open tabs and windows rather than navigating here.
             if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -1460,7 +1339,7 @@ export function SheetEditor() {
         }
         document.addEventListener('click', onClickCapture, true);
         return () => document.removeEventListener('click', onClickCapture, true);
-    }, [persist, router, dirtyRef]);
+    }, [persist, router]);
 
     // ── New / Duplicate / Delete ─────────────────────────────────────────────
     const handleNew = useCallback(async (newTitle: string) => {
@@ -1539,33 +1418,20 @@ export function SheetEditor() {
         }
     }, [persist.title]);
 
-    // Wait for the E2EE DEK to be resolved before loading content so that
-    // dekRef.current is populated before we attempt to decrypt the file.
+    // A spreadsheet just made from a template is filled in once it is open.
     useEffect(() => {
-        if (!persist.dekResolved) return;
-        (async () => {
-            await persist.load();
-            if (!sheetId) return;
-            const key = STARTER_TEMPLATE_KEY(sheetId);
-            let raw: string | null = null;
-            try { raw = sessionStorage.getItem(key); } catch { /* ignore */ }
+        if (!persist.contentLoaded || !sheetId) return;
+        const key = STARTER_TEMPLATE_KEY(sheetId);
+        try {
+            const raw = sessionStorage.getItem(key);
             if (!raw) return;
-            try { sessionStorage.removeItem(key); } catch { /* ignore */ }
-            try {
-                const file = JSON.parse(raw) as SheetFile;
-                const parsed = sheetFileToSheetsData(file);
-                if (parsed.length > 0) {
-                    sheets.replaceAllSheets(parsed);
-                    persist.save();
-                }
-            } catch {
-                // malformed payload — leave the sheet as loaded (blank)
-            }
-        })();
-    // persist.load is stable (defined inside usePersistence, not recreated on
-    // render), and persist.dekResolved is the only reactive value we need here.
+            sessionStorage.removeItem(key);
+            sheets.replaceAllSheets(sheetFileToSheetsData(JSON.parse(raw) as SheetFile));
+        } catch {
+            // no storage, or a malformed payload — leave the sheet as loaded (blank)
+        }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [persist.dekResolved]);
+    }, [persist.contentLoaded]);
 
     // ── Header click handlers ────────────────────────────────────────────────
     const clearHeaderSelection = useCallback(() => {
@@ -1714,17 +1580,31 @@ export function SheetEditor() {
     }, []);
 
     // ── Resize handlers ──────────────────────────────────────────────────────
-    const handleColResize = (colIndex: number, width: number) => {
+    const handleColResize = useCallback((colIndex: number, width: number) => {
         if (editLocked) return;
         setColWidths(prev => { const next = new Map(prev); next.set(colIndex, width); return next; });
-        dirtyRef.current = true;
-    };
+    }, [editLocked]);
 
-    const handleRowResize = (rowIndex: number, height: number) => {
+    const handleRowResize = useCallback((rowIndex: number, height: number) => {
         if (editLocked) return;
         setRowHeights(prev => { const next = new Map(prev); next.set(rowIndex, height); return next; });
-        dirtyRef.current = true;
-    };
+    }, [editLocked]);
+
+    // `SheetGrid` draws again when any of its props is a new one, and this component renders each time
+    // the save state changes. So everything handed to it has to be the same until it really changes.
+    const { charts: sheetCharts, updateChart, removeChart } = charts;
+    const deleteChart = useCallback((id: string) => { removeChart(id); setSelectedChartId(null); }, [removeChart]);
+    const chartOverlay = useMemo(() => (
+        <ChartLayer
+            charts={sheetCharts}
+            data={data}
+            selectedChartId={selectedChartId}
+            onSelectChart={setSelectedChartId}
+            onUpdateChart={updateChart}
+            onDeleteChart={deleteChart}
+            containerRef={scrollBodyRef}
+        />
+    ), [sheetCharts, data, selectedChartId, updateChart, deleteChart]);
 
     // ── Derived display ──────────────────────────────────────────────────────
     const addressDisplay = (headerSelection ? headerSelectionLabel(headerSelection) : null)
@@ -1745,8 +1625,8 @@ export function SheetEditor() {
                 <VersionHistoryPanel
                     fileId={sheetId}
                     onRestore={() => {
-                        persist.load();
-                        panels.close('history');
+                        // The version is a file of its own, which this window has none of the edits to.
+                        window.location.reload();
                     }}
                 />
             ),
@@ -1760,8 +1640,8 @@ export function SheetEditor() {
                 <ChartEditorPanel
                     def={selectedChart}
                     data={data}
-                    onUpdate={(patch) => { charts.updateChart(selectedChartId, patch); dirtyRef.current = true; }}
-                    onDelete={() => { charts.removeChart(selectedChartId); setSelectedChartId(null); dirtyRef.current = true; }}
+                    onUpdate={(patch) => { charts.updateChart(selectedChartId, patch); }}
+                    onDelete={() => { charts.removeChart(selectedChartId); setSelectedChartId(null); }}
                 />
             ) : (
                 <p className={styles.panelEmpty}>Select a chart on the sheet to edit it here.</p>
@@ -1820,7 +1700,7 @@ export function SheetEditor() {
                 </div>
                 {persist.isTemplate && <TemplateBadge app="sheets" />}
                 <div className={styles.actions} style={{ marginLeft: 'auto' }}>
-                    <EditorSaveState store={persist.saveState} />
+                    <EditorSaveState state={persist.saveState} />
                     {persist.isTemplate && sheetId && (
                         <UseTemplateButton
                             app="sheets"
@@ -1830,7 +1710,7 @@ export function SheetEditor() {
                             flush={isViewer ? undefined : () => persist.save()}
                         />
                     )}
-                    <ShareButton users={remoteUsers} onShare={() => setShowShareDialog(true)} data-tour="share" />
+                    <ShareButton users={peers} onShare={() => setShowShareDialog(true)} data-tour="share" />
                     <EditorShellActions />
                 </div>
             </div>
@@ -1976,18 +1856,8 @@ export function SheetEditor() {
                                 scrollBodyRef={scrollBodyRef}
                                 conditionalFormats={cf.conditionalFormats}
                                 cfVariables={cfVariables}
-                                remotePresence={remoteUsers.filter(u => u.cellId != null).map(u => ({ clientId: u.clientId, cellId: u.cellId!, color: u.color, name: u.name }))}
-                                overlay={(
-                                    <ChartLayer
-                                        charts={charts.charts}
-                                        data={data}
-                                        selectedChartId={selectedChartId}
-                                        onSelectChart={setSelectedChartId}
-                                        onUpdateChart={(id, patch) => { charts.updateChart(id, patch); dirtyRef.current = true; }}
-                                        onDeleteChart={(id) => { charts.removeChart(id); setSelectedChartId(null); dirtyRef.current = true; }}
-                                        containerRef={scrollBodyRef}
-                                    />
-                                )}
+                                remotePresence={remotePresence}
+                                overlay={chartOverlay}
                             />
                         </SheetZoomProvider>
                     </div>
@@ -2000,30 +1870,9 @@ export function SheetEditor() {
                     sheetColors={sheets.sheetColors}
                     setSheetColors={sheets.setSheetColors}
                     activeSheetIndex={sheets.activeSheetIndex}
-                    dirtyRef={dirtyRef}
                     readOnly={editLocked}
-                    onSwitchSheet={(idx) => {
-                        // Flush before switchSheet updates activeSheetIndexRef, so
-                        // the current sheet's charts land in the correct slot.
-                        charts.flushActiveCharts();
-                        cf.flushActiveConditionalFormats();
-                        tableRegions.flushActiveTableRegions();
-                        sheets.switchSheet(idx);
-                        charts.switchSheetCharts(idx);
-                        setSelectedChartId(null);
-                        cf.switchSheetConditionalFormats(idx);
-                        tableRegions.switchSheetTableRegions(idx);
-                    }}
-                    onAddSheet={() => {
-                        charts.flushActiveCharts();
-                        cf.flushActiveConditionalFormats();
-                        tableRegions.flushActiveTableRegions();
-                        sheets.addSheet();
-                        charts.switchSheetCharts(sheets.activeSheetIndexRef.current);
-                        setSelectedChartId(null);
-                        cf.switchSheetConditionalFormats(sheets.activeSheetIndexRef.current);
-                        tableRegions.switchSheetTableRegions(sheets.activeSheetIndexRef.current);
-                    }}
+                    onSwitchSheet={sheets.switchSheet}
+                    onAddSheet={sheets.addSheet}
                     onDeleteSheet={sheets.deleteSheet}
                     onDuplicateSheet={sheets.duplicateSheet}
                     onMoveSheet={sheets.moveSheet}
@@ -2045,7 +1894,6 @@ export function SheetEditor() {
                     data={data}
                     onConfirm={(def) => {
                         charts.addChart(def);
-                        dirtyRef.current = true;
                         setShowChartDialog(false);
                     }}
                     onClose={() => setShowChartDialog(false)}

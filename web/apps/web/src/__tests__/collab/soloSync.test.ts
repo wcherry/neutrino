@@ -12,7 +12,6 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import * as Y from 'yjs';
 import { readVarint } from '@neutrino/collab-core';
 
-import { useSheetPresence, type CellSyncItem } from '@/hooks/useSheetPresence';
 import { useSlidePresence } from '@/hooks/useSlidePresence';
 import { useContentVersionGuard, type ContentVersionGuard } from '@/hooks/useContentVersionGuard';
 
@@ -102,59 +101,6 @@ afterEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-// Sheets
-// ---------------------------------------------------------------------------
-
-describe('useSheetPresence — cell sync', () => {
-  async function connect() {
-    const hook = renderHook(() =>
-      useSheetPresence({ sheetId: 's1', userName: 'Me', authToken: TOKEN, enabled: true })
-    );
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-    const ws = FakeWebSocket.instances[0];
-    await act(async () => { ws.onopen?.(); });
-    ws.sent = []; // drop the opening awareness announce
-    return { hook, ws };
-  }
-
-  const cell = (id: string, raw: string): CellSyncItem => ({ id, raw });
-
-  it('sends nothing while alone in the room', async () => {
-    const { hook, ws } = await connect();
-
-    act(() => hook.result.current.broadcastCells(0, [cell('A1', 'hello')]));
-
-    expect(jsonMessages(ws, 2)).toHaveLength(0);
-  });
-
-  it('hands over the cells edited while alone when a peer joins', async () => {
-    const { hook, ws } = await connect();
-
-    act(() => hook.result.current.broadcastCells(0, [cell('A1', 'first')]));
-    act(() => hook.result.current.broadcastCells(0, [cell('A1', 'second'), cell('B2', 'other')]));
-    await act(async () => { ws.receive(peerAwareness('peer-1')); });
-
-    await waitFor(() => expect(jsonMessages(ws, 2)).toHaveLength(1));
-    const [update] = jsonMessages(ws, 2);
-    expect(update.sheetIndex).toBe(0);
-    // Latest value per cell, not one message per edit.
-    expect(update.cells).toEqual([cell('A1', 'second'), cell('B2', 'other')]);
-  });
-
-  it('sends immediately once a peer is present', async () => {
-    const { hook, ws } = await connect();
-    await act(async () => { ws.receive(peerAwareness('peer-1')); });
-    await waitFor(() => expect(hook.result.current.remoteUsers).toHaveLength(1));
-
-    act(() => hook.result.current.broadcastCells(1, [cell('C3', 'live')]));
-
-    const updates = jsonMessages(ws, 2);
-    expect(updates).toHaveLength(1);
-    expect(updates[0].cells).toEqual([cell('C3', 'live')]);
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Slides
 // ---------------------------------------------------------------------------
 
@@ -209,8 +155,6 @@ const peerSave = (from: number, to: number) => new Uint8Array([4, from, to]);
 const saves = (ws: FakeWebSocket) => ws.sent.filter((m) => m[0] === 4).map((m) => [...m]);
 
 const EDITORS = {
-  useSheets: (versionGuard: ContentVersionGuard) =>
-    useSheetPresence({ sheetId: 'f', userName: 'Me', authToken: TOKEN, enabled: true, versionGuard }),
   useSlides: (versionGuard: ContentVersionGuard) =>
     useSlidePresence({ slideId: 'f', userName: 'Me', authToken: TOKEN, enabled: true, versionGuard }),
 };

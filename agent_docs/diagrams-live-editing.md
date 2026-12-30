@@ -8,7 +8,7 @@ Diagrams and Docs add.
 Both sit on `web/apps/web/src/hooks/useLiveFile.ts`, which does the loading, sending, merging, saving
 and presence for any file that has a Yjs form. An editor tells it how its bytes become a live state
 and back. "The stored body" and "Saving" below hold for both; the rest of the first part is about
-Diagrams, and [Documents](#documents) is about Docs.
+Diagrams, and [Documents](#documents) is about Docs. Sheets has [a page of its own](live-sheets.md).
 
 | File (under `web/apps/web/src/app/(apps)/diagrams/editor/`) | What it does |
 |---|---|

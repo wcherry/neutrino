@@ -162,7 +162,10 @@ test.describe('D — sheets', () => {
         budgets: { applyRule: 500 },
       },
       async (s) => {
-        await openSheet(page, sheets.L.id);
+        // Its own sheet each time: an edit is kept even when the page is left before it was saved, so
+        // the repeats would add up.
+        const { id } = await seedSheet(session, 'L', { formulaRows: FORMULA_ROWS });
+        await openSheet(page, id);
         await waitForSheetContent(page);
         await waitForIdle(page);
 
@@ -201,7 +204,8 @@ test.describe('D — sheets', () => {
         budgets: { inp: 300 },
       },
       async (s) => {
-        await openSheet(page, sheets.L.id);
+        const { id } = await seedSheet(session, 'L', { formulaRows: FORMULA_ROWS });
+        await openSheet(page, id);
         await waitForSheetContent(page);
         await waitForIdle(page);
         await s.resetMetrics();

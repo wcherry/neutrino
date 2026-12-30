@@ -1,43 +1,24 @@
 'use client';
 
-import { useRef, useState, useEffect, useCallback } from 'react';
+import { useRef, useState, useCallback } from 'react';
 import type { TableRegion } from '../types';
+import type { SheetPart } from './useSheets';
 
 // Standard 2D rectangle-overlap test (bounds are 1-based, inclusive).
 function regionsOverlap(a: TableRegion, b: TableRegion): boolean {
     return !(a.maxC < b.minC || b.maxC < a.minC || a.maxR < b.minR || b.maxR < a.minR);
 }
 
-export function useTableRegions({
-    dirtyRef,
-    activeSheetIndexRef,
-}: {
-    dirtyRef: React.MutableRefObject<boolean>;
-    activeSheetIndexRef: React.MutableRefObject<number>;
-}) {
+export function useTableRegions() {
     const sheetsTableRegionsRef = useRef<TableRegion[][]>([[]]);
 
     const [tableRegions, setTableRegions] = useState<TableRegion[]>([]);
     const tableRegionsRef = useRef<TableRegion[]>([]);
 
-    useEffect(() => { tableRegionsRef.current = tableRegions; }, [tableRegions]);
-
-    const flushActiveTableRegions = useCallback(() => {
-        sheetsTableRegionsRef.current[activeSheetIndexRef.current] = tableRegionsRef.current;
-    }, [activeSheetIndexRef]);
-
-    const switchSheetTableRegions = useCallback((newIndex: number) => {
-        while (sheetsTableRegionsRef.current.length <= newIndex) {
-            sheetsTableRegionsRef.current.push([]);
-        }
-        setTableRegions(sheetsTableRegionsRef.current[newIndex] ?? []);
-    }, []);
-
     const updateTableRegions = useCallback((regions: TableRegion[]) => {
         tableRegionsRef.current = regions;
         setTableRegions(regions);
-        dirtyRef.current = true;
-    }, [dirtyRef]);
+    }, []);
 
     // Drops any existing region whose bounds overlap the new one, then appends
     // it. Intentionally simple replace-on-overlap — not real region-merge
@@ -57,14 +38,14 @@ export function useTableRegions({
         updateTableRegions(next);
     }, [updateTableRegions]);
 
+    const part: SheetPart<TableRegion[]> = {
+        all: sheetsTableRegionsRef, current: tableRegionsRef, value: tableRegions, set: setTableRegions, blank: () => [],
+    };
     return {
+        part,
         tableRegions,
         tableRegionsRef,
-        sheetsTableRegionsRef,
-        setTableRegions,
         updateTableRegions,
-        flushActiveTableRegions,
-        switchSheetTableRegions,
         registerRegion,
         removeOverlapping,
     };
