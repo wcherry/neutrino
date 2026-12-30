@@ -35,6 +35,8 @@ struct Server {
     tokens: Arc<TokenService>,
     access: Arc<FileAccess>,
     handle: actix_web::dev::ServerHandle,
+    docs: Arc<docs::state::CollabState>,
+    diagrams: Arc<diagrams::state::DiagramCollabState>,
 }
 
 impl Server {
@@ -103,14 +105,18 @@ impl Server {
         ));
         let access = Arc::new(FileAccess::new(permissions, storage).rechecking_every(EVERY));
 
+        let docs_rooms =
+            Arc::new(docs::state::CollabState::new().waiting(Duration::from_millis(300)));
+        let diagram_rooms =
+            Arc::new(diagrams::state::DiagramCollabState::new().waiting(Duration::from_millis(300)));
         let data = (
             web::Data::new(tokens.clone()),
             web::Data::new(access.clone()),
-            web::Data::new(Arc::new(docs::state::CollabState::new())),
+            web::Data::new(docs_rooms.clone()),
             web::Data::new(Arc::new(docs::repository::CollabRepository::new(
                 pool.clone(),
             ))),
-            web::Data::new(Arc::new(diagrams::state::DiagramCollabState::new())),
+            web::Data::new(diagram_rooms.clone()),
             web::Data::new(Arc::new(
                 diagrams::repository::DiagramCollabRepository::new(pool.clone()),
             )),
@@ -147,6 +153,8 @@ impl Server {
             tokens,
             access,
             handle,
+            docs: docs_rooms,
+            diagrams: diagram_rooms,
         }
     }
 
@@ -178,6 +186,13 @@ impl Server {
         let (status, socket) = self.dial(app, "file", &query).await;
         assert_eq!(status, 101, "{user} on {app}");
         socket
+    }
+
+    fn set_version(&self, version: i32) {
+        diesel::update(files::table.find("file"))
+            .set(files::content_version.eq(version))
+            .execute(&mut self.pool.get().unwrap())
+            .unwrap();
     }
 
     /// Change `user`'s role on the file, or take their access away.
@@ -234,6 +249,18 @@ impl Socket {
         })
         .await
         .expect("a frame in time")
+    }
+
+    /// Close as a browser does: say so, and wait for the server to agree.
+    async fn close(mut self) {
+        let frame = [0x88, 0x82, 0, 0, 0, 0, 0x03, 0xe8]; // masked, code 1000
+        self.0.write_all(&frame).await.expect("close");
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut rest = [0; 256];
+            while self.0.read(&mut rest).await.is_ok_and(|n| n > 0) {}
+        })
+        .await
+        .expect("the server closes too");
     }
 
     async fn message(&mut self) -> Vec<u8> {
@@ -324,6 +351,7 @@ async fn a_viewer_follows_a_document_but_cannot_change_it() {
         assert_eq!(editor.message().await, awareness("v"), "{app}: no edit before it");
 
         editor.send(&edit("hello")).await;
+        editor.send(&holds(1)).await;
         let mut seen = viewer.message().await;
         if seen == awareness("v") {
             seen = viewer.message().await; // Docs echoes a client's own messages to it
@@ -390,6 +418,166 @@ async fn an_editor_made_a_viewer_is_told_and_stops_writing() {
         editor.send(&awareness("e")).await;
         assert_eq!(owner.message().await, awareness("e"), "{app}: no edit before it");
     }
+    s.handle.stop(false).await;
+}
+
+/// "My copy holds this version of the file."
+fn holds(version: u8) -> Vec<u8> {
+    vec![3, version]
+}
+
+/// Put `text` in the room as an editor whose copy holds `version` of the file.
+async fn show(socket: &mut Socket, app: &str, text: &str, version: u8) {
+    socket.send(&edit(text)).await;
+    socket.send(&holds(version)).await;
+    if app == "docs" {
+        assert_eq!(text_in(&socket.message().await), text); // Docs echoes a client's own edits
+    }
+}
+
+impl Server {
+    /// Something that isn't a room writes the file: a phone, a synced folder, a restored version.
+    fn write_file(&self) {
+        diesel::update(files::table.find("file"))
+            .set(files::content_version.eq(files::content_version + 1))
+            .execute(&mut self.pool.get().unwrap())
+            .unwrap();
+    }
+
+    async fn everyone_left(&self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.docs.open_rooms() + self.diagrams.open_rooms() > 0 {
+            assert!(Instant::now() < deadline, "a room outlived its sockets");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// Someone opens the file, shows it to an empty room, and leaves again.
+    async fn one_session(&self, app: &str, text: &str) {
+        let mut editor = self.join(app, "editor").await;
+        assert_eq!(text_in(&editor.message().await), "", "{app}");
+        show(&mut editor, app, text, 1).await;
+        editor.close().await;
+        self.everyone_left().await;
+    }
+}
+
+#[actix_web::test]
+async fn a_live_copy_is_kept_between_sessions_only_while_the_file_is_unchanged() {
+    let s = Server::start().await;
+    for app in ["docs", "diagrams"] {
+        s.set_version(1);
+        s.one_session(app, "unsaved").await;
+        let mut again = s.join(app, "editor").await;
+        assert_eq!(text_in(&again.message().await), "unsaved", "{app}");
+        again.close().await;
+        s.everyone_left().await;
+
+        s.write_file();
+        let mut after = s.join(app, "editor").await;
+        assert_eq!(text_in(&after.message().await), "", "{app}: the file wins");
+        after.close().await;
+        s.everyone_left().await;
+    }
+    s.handle.stop(false).await;
+}
+
+#[actix_web::test]
+async fn a_live_copy_nobody_vouched_for_is_not_kept() {
+    let s = Server::start().await;
+    for app in ["docs", "diagrams"] {
+        let mut editor = s.join(app, "editor").await;
+        editor.message().await;
+        editor.send(&edit("from an older web app")).await;
+        editor.close().await;
+        s.everyone_left().await;
+        let mut after = s.join(app, "editor").await;
+        assert_eq!(text_in(&after.message().await), "", "{app}");
+        after.close().await;
+        s.everyone_left().await;
+    }
+    s.handle.stop(false).await;
+}
+
+#[actix_web::test]
+async fn a_file_changed_elsewhere_replaces_the_room_that_is_open_on_it() {
+    let s = Server::start().await;
+    for app in ["docs", "diagrams"] {
+        s.set_version(1);
+        let mut old = s.join(app, "editor").await;
+        old.message().await;
+        show(&mut old, app, "old", 1).await;
+        s.write_file();
+
+        let mut new = s.join(app, "owner").await;
+        assert_eq!(text_in(&new.message().await), "", "{app}: starts from the file");
+        assert_eq!(old.message().await, [3], "{app}: asked first");
+        assert_eq!(old.next().await, Frame::Closed(4409), "{app}");
+
+        // The one that left last must not store the old copy over the new room's.
+        show(&mut new, app, "new", 2).await;
+        new.close().await;
+        s.everyone_left().await;
+        let mut again = s.join(app, "owner").await;
+        assert_eq!(text_in(&again.message().await), "new", "{app}");
+        again.close().await;
+        s.everyone_left().await;
+    }
+    s.handle.stop(false).await;
+}
+
+#[actix_web::test]
+async fn an_editors_own_save_keeps_the_room() {
+    let s = Server::start().await;
+    for app in ["docs", "diagrams"] {
+        s.set_version(1);
+        let mut writer = s.join(app, "editor").await;
+        writer.message().await;
+        show(&mut writer, app, "mine", 1).await;
+        s.write_file(); // the writer's autosave
+
+        let joining = s.join(app, "owner");
+        let answering = async {
+            assert_eq!(writer.message().await, [3], "{app}: asked");
+            writer.send(&holds(2)).await;
+        };
+        let (mut joined, ()) = tokio::join!(joining, answering);
+        assert_eq!(text_in(&joined.message().await), "mine", "{app}");
+        drop((joined, writer));
+        s.everyone_left().await;
+    }
+    s.handle.stop(false).await;
+}
+
+#[actix_web::test]
+async fn a_viewer_cannot_vouch_for_a_room() {
+    let s = Server::start().await;
+    for app in ["docs", "diagrams"] {
+        s.set_version(1);
+        let mut editor = s.join(app, "editor").await;
+        editor.message().await;
+        show(&mut editor, app, "old", 1).await;
+        let mut viewer = s.join(app, "viewer").await;
+        s.write_file();
+        viewer.send(&holds(2)).await;
+        let mut new = s.join(app, "owner").await;
+        assert_eq!(text_in(&new.message().await), "", "{app}");
+        drop((editor, viewer, new));
+        s.everyone_left().await;
+    }
+    s.handle.stop(false).await;
+}
+
+#[actix_web::test]
+async fn giving_up_while_joining_leaves_no_one_behind() {
+    let s = Server::start().await;
+    let rooms = s.docs.clone();
+    let store = Arc::new(docs::repository::CollabRepository::new(s.pool.clone()));
+    let joining = rooms.join("file", &store, vec![3], || async {
+        std::future::pending::<Result<i32, ()>>().await
+    });
+    assert!(tokio::time::timeout(Duration::from_millis(20), joining).await.is_err());
+    s.everyone_left().await;
     s.handle.stop(false).await;
 }
 

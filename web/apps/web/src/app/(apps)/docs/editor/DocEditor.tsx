@@ -803,6 +803,10 @@ export function DocEditor() {
   // Rejects a save that would overwrite a revision written elsewhere since this
   // document was loaded. See `useContentVersionGuard`.
   const versionGuard = useContentVersionGuard();
+  /** The version of the stored file `officeContent` was read from. */
+  const loadedVersionRef = useRef<number | undefined>(undefined);
+  /** The newest version of the file the editor's own copy holds (`usePresence`'s `fileVersion`). */
+  const heldVersionRef = useRef<number | undefined>(undefined);
 
   // A document is a `.docx`, so the Drive file's own metadata is what
   // identifies it. This used to ask `docsApi.getDoc` first and read its 404 as
@@ -944,6 +948,7 @@ export function DocEditor() {
       if (saved === SKIPPED_SAVE) return;
       // Chain the guard: the next save asserts the revision this one produced.
       versionGuard.observe(saved?.contentVersion);
+      heldVersionRef.current = saved?.contentVersion ?? heldVersionRef.current;
       queryClient.invalidateQueries({ queryKey: ['folder-contents'] });
       const signature = pageSignatureRef.current();
       if (signature !== null) preview.saved(signature, !!saved?.coverThumbnailUrl);
@@ -977,8 +982,12 @@ export function DocEditor() {
       return driveCreateEncryptedVersionBytes(docId, bytes, filename, dek, label);
     },
     onMutate: () => setSaveStatus('saving'),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       setSaveStatus('saved');
+      if (saved !== SKIPPED_SAVE) {
+        versionGuard.observe(saved?.contentVersion);
+        heldVersionRef.current = saved?.contentVersion ?? heldVersionRef.current;
+      }
       queryClient.invalidateQueries({ queryKey: ['versions', docId] });
       queryClient.invalidateQueries({ queryKey: ['folder-contents'] });
     },
@@ -1212,6 +1221,8 @@ export function DocEditor() {
     // mean no document created from this point on could be co-edited.
     enabled: !!docId,
     ydoc,
+    fileVersion: heldVersionRef,
+    onReplaced: () => toast.warning('This document was changed somewhere else, so live editing has stopped. Reload to get the latest version.'),
   });
 
   // Stable ref so save callbacks always read the latest writer status without
@@ -1378,6 +1389,8 @@ export function DocEditor() {
     const { started, hadKey } = officeReadRef.current;
     if (started && (hadKey || !haveKey)) return;
     officeReadRef.current = { started: true, hadKey: haveKey };
+    // Known before the read, so if the file changes in between, this names the older version.
+    loadedVersionRef.current = officeFileMeta.contentVersion;
     let cancelled = false;
     (async () => {
       try {
@@ -1469,6 +1482,7 @@ export function DocEditor() {
       // should look like; this save is what turns the empty record into a real
       // package, and it has to happen now rather than on the first keystroke —
       // otherwise a document opened and closed again stays a zero-byte file.
+      heldVersionRef.current = loadedVersionRef.current;
       officeAutosaveRef.current();
       return;
     }
@@ -1478,6 +1492,7 @@ export function DocEditor() {
       console.log('[collab] Y.Doc has content from server — skipping stored body load');
       return;
     }
+    heldVersionRef.current = loadedVersionRef.current;
     editor.commands.setContent(officeContent.doc, false);
   // applyLayoutMeta is stable; officeAutosaveRef and pendingContent are refs.
   // eslint-disable-next-line react-hooks/exhaustive-deps

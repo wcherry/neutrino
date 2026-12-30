@@ -127,6 +127,11 @@ pub struct FileVersionResponse {
     pub label: Option<String>,
     pub created_at: DateTime<Utc>,
     pub is_named: bool,
+    /// The file's `contentVersion` after this save. Only on the answer to saving a version: the
+    /// editor that saved it needs the number for its next save, or its own work reads as a change
+    /// made elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_version: Option<i32>,
 }
 
 impl From<FileVersionRecord> for FileVersionResponse {
@@ -139,6 +144,7 @@ impl From<FileVersionRecord> for FileVersionResponse {
             label: v.label,
             created_at: DateTime::from_naive_utc_and_offset(v.created_at, Utc),
             is_named: v.is_named,
+            content_version: None,
         }
     }
 }

@@ -9,7 +9,11 @@ import {
   encodeSyncStep1,
   encodeUpdate,
   encodeAwarenessMessage,
+  HEARTBEAT_INTERVAL_MS,
+  encodeFileVersion,
   MESSAGE_READ_ONLY,
+  MESSAGE_FILE_VERSION,
+  CLOSE_REPLACED,
 } from '@neutrino/collab-core';
 
 // ---------------------------------------------------------------------------
@@ -47,6 +51,13 @@ interface UseDiagramCollabOptions {
   enabled: boolean;
   /** Called when a remote client broadcasts a document update. */
   onRemoteDocument?: (doc: DiagramDocument) => void;
+  /**
+   * The newest `contentVersion` of the file that this editor's copy holds: set when the stored
+   * file is loaded into it and after each save. Unset while the content came from the room.
+   */
+  fileVersion?: { readonly current: number | undefined };
+  /** The file was changed outside the room, so the room has closed and this copy is behind. */
+  onReplaced?: () => void;
 }
 
 export interface DiagramCollabState {
@@ -63,10 +74,16 @@ export function useDiagramCollab({
   authToken,
   enabled,
   onRemoteDocument,
+  fileVersion,
+  onReplaced,
 }: UseDiagramCollabOptions): DiagramCollabState {
   const [remoteUsers, setRemoteUsers] = useState<RemoteUser[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
+  const fileVersionRef = useRef(fileVersion);
+  fileVersionRef.current = fileVersion;
+  const onReplacedRef = useRef(onReplaced);
+  onReplacedRef.current = onReplaced;
   const clientIdRef = useRef<string>(
     Math.random().toString(36).slice(2) + Date.now().toString(36),
   );
@@ -137,6 +154,21 @@ export function useDiagramCollab({
     writeToYDoc(pending);
   }, [writeToYDoc]);
 
+  /**
+   * Tell the server which version of the file the room holds, having sent everything it needs to
+   * be true. Said when the file is put in an empty room, when asked, and before leaving. Saying
+   * too little is safe: the next person starts from the saved file.
+   */
+  const reportedVersionRef = useRef<number | undefined>(undefined);
+  const reportFileVersion = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN || readOnlyRef.current) return;
+    const version = fileVersionRef.current?.current;
+    if (version !== undefined) reportedVersionRef.current = version;
+    flushPendingDocument();
+    if (version !== undefined) ws.send(encodeFileVersion(version));
+  }, [flushPendingDocument]);
+
   const broadcastDocument = useCallback((doc: DiagramDocument) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN || readOnlyRef.current) return;
@@ -152,6 +184,7 @@ export function useDiagramCollab({
 
     const ydoc = ydocRef.current;
     readOnlyRef.current = false;
+    reportedVersionRef.current = undefined;
 
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const wsUrl = `${protocol}://${window.location.host}/api/v1/diagrams/${diagramId}/ws?token=${encodeURIComponent(authToken)}`;
@@ -167,9 +200,10 @@ export function useDiagramCollab({
       sendCursor(null);
     };
 
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       setIsConnected(false);
       setRemoteUsers([]);
+      if (e?.code === CLOSE_REPLACED) onReplacedRef.current?.();
     };
 
     ws.onerror = () => {
@@ -210,6 +244,8 @@ export function useDiagramCollab({
         }
       } else if (msgType === MESSAGE_READ_ONLY) {
         readOnlyRef.current = true;
+      } else if (msgType === MESSAGE_FILE_VERSION) {
+        reportFileVersion();
       } else if (msgType === 1) {
         // Awareness / presence message
         const payload = data.slice(offset);
@@ -243,11 +279,12 @@ export function useDiagramCollab({
       const currentWs = wsRef.current;
       if (!currentWs || currentWs.readyState !== WebSocket.OPEN) return;
       currentWs.send(encodeUpdate(update));
+      if (reportedVersionRef.current === undefined) reportFileVersion();
     };
     ydoc.on('update', onYDocUpdate);
 
     return () => {
-      flushPendingDocument();
+      reportFileVersion();
       ydoc.off('update', onYDocUpdate);
       ws.close();
       wsRef.current = null;
@@ -268,9 +305,9 @@ export function useDiagramCollab({
   // A session that is killed rather than closed still leaves the server's copy
   // of the room current. `pagehide` covers what `beforeunload` misses.
   useEffect(() => {
-    const handleHide = () => flushPendingDocument();
+    const handleHide = () => reportFileVersion();
     const handleVisibility = () => {
-      if (document.visibilityState === 'hidden') flushPendingDocument();
+      if (document.visibilityState === 'hidden') reportFileVersion();
     };
     window.addEventListener('beforeunload', handleHide);
     window.addEventListener('pagehide', handleHide);
@@ -280,7 +317,19 @@ export function useDiagramCollab({
       window.removeEventListener('pagehide', handleHide);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [flushPendingDocument]);
+  }, [reportFileVersion]);
+
+  // With company, keep the server up to date on saves too: whoever saved may be gone, without a
+  // goodbye, by the time somebody new needs to know.
+  useEffect(() => {
+    if (!enabled) return;
+    const id = setInterval(() => {
+      if (hasPeersRef.current && fileVersionRef.current?.current !== reportedVersionRef.current) {
+        reportFileVersion();
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, [enabled, reportFileVersion]);
 
   useEffect(() => {
     return () => {
