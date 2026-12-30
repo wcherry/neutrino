@@ -44,6 +44,14 @@ impl ContentVersionCheck {
         }
         self.expected
     }
+
+    /// Fail with the 409 when the stored version, `current`, is not the one this check wants.
+    pub fn verify(&self, file_id: &str, current: i32) -> Result<(), crate::shared::ApiError> {
+        match self.enforced() {
+            Some(expected) if expected != current => Err(conflict_error(file_id, expected, current)),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Query parameters carrying the check on any endpoint that writes content.

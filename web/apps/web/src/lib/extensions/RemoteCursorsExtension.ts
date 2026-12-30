@@ -2,8 +2,8 @@
  * RemoteCursorsExtension
  *
  * A Tiptap/ProseMirror extension that renders colored caret widgets for
- * remote collaborators' cursor positions. Cursor data comes from the
- * `usePresence` hook and is pushed into this plugin via a command.
+ * remote collaborators' cursor positions, pushed into this plugin via a
+ * command.
  *
  * Each remote cursor is drawn as an inline widget decoration at the `anchor`
  * position. A tiny colored label floats above showing the user's name.
@@ -11,8 +11,14 @@
 
 import { Extension } from '@tiptap/react';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
-import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import type { RemoteUser } from '@/hooks/usePresence';
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
+
+export interface RemoteUser {
+  clientId: string;
+  name: string;
+  color: string;
+  cursor: { anchor: number; head: number } | null;
+}
 
 // ── Plugin key ────────────────────────────────────────────────────────────────
 
@@ -39,11 +45,9 @@ function buildDecorations(doc: Parameters<typeof DecorationSet.create>[0], users
     widget.className = 'remote-cursor';
     widget.style.setProperty('--cursor-color', user.color);
 
-    const label = document.createElement('span');
-    label.className = 'remote-cursor-label';
-    label.style.setProperty('--cursor-color', user.color);
-    label.textContent = user.name;
-    widget.appendChild(label);
+    // The name is drawn by the stylesheet, not put in the page as text: with text in the marker,
+    // Chrome could put the next letter typed beside it at the start of the word.
+    widget.dataset.name = user.name;
 
     decorations.push(
       Decoration.widget(pos, widget, {
@@ -54,6 +58,23 @@ function buildDecorations(doc: Parameters<typeof DecorationSet.create>[0], users
   }
 
   return DecorationSet.create(doc, decorations);
+}
+
+/**
+ * Put the caret back into the text it follows.
+ *
+ * When a word is wrapped while it is being typed (the spelling underline), the browser is left with
+ * a caret behind the wrapper instead of in the word. That is the same place, except that Chrome,
+ * with a marker in front of the word, puts the next letter at the word's start.
+ */
+export function caretIntoText(view: EditorView): void {
+  if (!view.state.selection.empty || view.composing || !view.hasFocus()) return;
+  const selection = view.dom.ownerDocument.getSelection();
+  const at = selection?.anchorNode;
+  if (!selection?.isCollapsed || !(at instanceof Element) || !view.dom.contains(at)) return;
+  let last: Node | null = at.childNodes[selection.anchorOffset - 1] ?? null;
+  while (last instanceof HTMLElement && last.contentEditable !== 'false') last = last.lastChild;
+  if (last instanceof Text) selection.collapse(last, last.length);
 }
 
 // ── Command type augmentation ─────────────────────────────────────────────────
@@ -99,6 +120,12 @@ export const RemoteCursorsExtension = Extension.create({
             };
           },
         },
+
+        view: () => ({
+          update(view) {
+            if (remoteCursorsPluginKey.getState(view.state)?.users.some((u) => u.cursor)) caretIntoText(view);
+          },
+        }),
 
         props: {
           decorations(state) {

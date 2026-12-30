@@ -19,7 +19,7 @@ vi.mock('../../app/(apps)/docs/editor/PresenceBar.module.css', () => ({
 }));
 
 import { PresenceBar } from '../../app/(apps)/docs/editor/PresenceBar';
-import type { RemoteUser } from '@/hooks/usePresence';
+import type { RemoteUser } from '@/lib/extensions/RemoteCursorsExtension';
 
 describe('PresenceBar', () => {
   it('returns null when not connected and no users', () => {

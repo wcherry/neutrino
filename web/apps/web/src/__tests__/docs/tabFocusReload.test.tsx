@@ -124,10 +124,6 @@ vi.mock('@/hooks/useNspell', () => ({ useNspell: () => null }));
 vi.mock('@/hooks/useAiSettings', () => ({
   useAiSettings: () => ({ getProviderOptions: () => ({ provider: 'openai', apiKey: '' }) }),
 }));
-vi.mock('@/hooks/usePresence', () => ({
-  usePresence: () => ({ remoteUsers: [], isConnected: false, syncReady: false, isLocalWriter: true }),
-}));
-
 vi.mock('@neutrino/auth', () => ({
   authApi: { getProfile: vi.fn(() => Promise.resolve({ name: 'Test' })) },
   useAuth: () => ({ user: null, isLoading: false }),
@@ -150,6 +146,7 @@ vi.mock('@neutrino/sheet-embed', () => ({
 const mockReadNeutrinoModel = vi.fn<() => Promise<string | null>>(() => Promise.resolve(null));
 vi.mock('@/lib/ooxmlContainer', () => ({
   readNeutrinoModel: () => mockReadNeutrinoModel(),
+  readLiveState: () => Promise.resolve(null),
   looksLikeOoxml: () => true,
 }));
 
@@ -312,11 +309,13 @@ describe('DocEditor — returning to the browser tab (issue #141)', () => {
     renderDocEditor();
     await waitFor(() => expect(screen.getByTestId('editor-content')).toBeInTheDocument());
 
+    // The second is the load checking that the file is still the one it read.
+    await waitFor(() => expect(mockGetFileInfo).toHaveBeenCalledTimes(2));
     await switchAwayAndBack();
 
-    // Asked once, and not re-asked on a return to the tab: re-running it is
+    // Not asked again on a return to the tab: re-running it is
     // what reset the query to `pending` and took the editor down with it.
-    expect(mockGetFileInfo).toHaveBeenCalledTimes(1);
+    expect(mockGetFileInfo).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId('spinner')).not.toBeInTheDocument();
     expect(screen.getByTestId('editor-content')).toBeInTheDocument();
   });
@@ -326,12 +325,13 @@ describe('DocEditor — returning to the browser tab (issue #141)', () => {
 
     renderDocEditor();
     await waitFor(() => expect(screen.getByTestId('editor-content')).toBeInTheDocument());
-    const bodyReads = mockDownloadFile.mock.calls.length + mockReadContent.mock.calls.length;
+    await waitFor(() => expect(mockGetFileInfo).toHaveBeenCalledTimes(2));
+    const bodyReads = mockReadBytes.mock.calls.length + mockReadContent.mock.calls.length;
 
     await switchAwayAndBack();
 
-    expect(mockGetFileInfo).toHaveBeenCalledTimes(1);
-    expect(mockDownloadFile.mock.calls.length + mockReadContent.mock.calls.length).toBe(bodyReads);
+    expect(mockGetFileInfo).toHaveBeenCalledTimes(2);
+    expect(mockReadBytes.mock.calls.length + mockReadContent.mock.calls.length).toBe(bodyReads);
     expect(screen.queryByTestId('spinner')).not.toBeInTheDocument();
   });
 

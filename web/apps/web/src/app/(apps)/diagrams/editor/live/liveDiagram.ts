@@ -17,12 +17,11 @@
 
 import * as Y from 'yjs';
 import { positionsFor } from '@neutrino/api-lists/live';
+import { cleanState, SNAPSHOT } from '@/lib/liveFile';
 import type { DiagramDocument, DiagramPage } from '../../types';
 
 /** Origins for transactions, so the editor can tell its own changes from arrivals. */
 export const LOCAL = 'local';
-export const REMOTE = 'remote';
-export const SNAPSHOT = 'snapshot';
 
 /** What is shared of a diagram: everything but the viewport. */
 export type DiagramContent = Omit<DiagramDocument, 'viewport'>;
@@ -206,14 +205,9 @@ export class LiveDiagram {
     Y.applyUpdate(this.ydoc, state, origin);
   }
 
-  /**
-   * The state to save. Read back through a fresh document first, which drops the content of
-   * everything deleted: this one keeps it for undo, and a saved file must not.
-   */
+  /** The state to save, without the content of anything deleted. */
   state(): Uint8Array {
-    const clean = new Y.Doc();
-    Y.applyUpdate(clean, Y.encodeStateAsUpdate(this.ydoc));
-    return Y.encodeStateAsUpdate(clean);
+    return cleanState(this.ydoc);
   }
 
   private cached<T>(key: object, make: () => T): T {

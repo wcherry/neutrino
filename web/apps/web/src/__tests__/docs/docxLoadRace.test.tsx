@@ -2,20 +2,18 @@
  * Typing into a `.docx` before its stored content is in (issue #265).
  *
  * The editor mounts with an empty placeholder paragraph and the stored body is
- * written in once it has been downloaded and decrypted. Before the fix, keys
- * typed in that window went into the placeholder, the load then skipped the
- * stored body as "unsaved changes", and the next autosave wrote the typed text
- * over the file. These pin the gate: the editor is read-only and says it is
- * loading until the body is applied, an update in that window does not count as
- * an edit, and the stored body is applied regardless.
+ * put in once it has been downloaded and decrypted. Before the fix, keys typed
+ * in that window went into the placeholder and from there over the file. These
+ * pin the gate, and what DocEditor hands `useLiveFile`, which does the loading
+ * and saving and has tests of its own.
  *
  * The mocks are `officeMode.test.tsx`'s, with a stand-in editor in place of
  * `useEditor() === null` so the load path has something to apply to.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
-import { render, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // ---------------------------------------------------------------------------
@@ -42,24 +40,23 @@ vi.mock('@neutrino/ui', async (importOriginal) => ({
   ZoomSlider: () => null,
 }));
 
-vi.mock('@/hooks/useEncryptedDocumentContent', () => ({
-  useEncryptedDocumentContent: () => ({
-    dekRef: { current: null },
-    dekResolved: true,
-    // A key to save with, so a save that should not happen would reach the
-    // write. The stored bytes are read as they are, as for a first upload.
-    isNewEncryption: true,
-    // The office read waits on the resolution rather than sampling the ref —
-    // see `readOfficeBytes`. These documents are unencrypted, so it settles on
-    // no key, which is the "read the stored bytes as they are" branch.
-    awaitDek: async () => new Uint8Array(32),
-    autosave: vi.fn(),
-    createVersion: vi.fn(),
-    isAutosaving: false,
-    isCreatingVersion: false,
-    autosaveError: null,
-    createVersionError: null,
-  }),
+/** Live editing, stood in for: `kind` is what DocEditor gave it, for the test to open a file with. */
+const live = vi.hoisted(() => ({
+  kind: null as unknown as { open: (f: unknown) => LiveDocLike; onOpen: (d: LiveDocLike) => void; take: (d: LiveDocLike) => Pack },
+  canEdit: true,
+}));
+type LiveDocLike = { ydoc: unknown; layout: { toJSON: () => Record<string, unknown> }; writeLayout: (c: object, o?: unknown) => void };
+type Pack = (dek: Uint8Array, stamp: object, check: object) => Promise<unknown>;
+vi.mock('@/hooks/useLiveFile', () => ({
+  useLiveFile: (_id: string, _kind: unknown) => {
+    live.kind = _kind as typeof live.kind;
+    return {
+      status: { state: 'ready' }, canEdit: live.canEdit, mayEdit: () => live.canEdit, hasUnsaved: () => false,
+      save: vi.fn(async () => {}), saveAs: vi.fn(async () => {}), touch: vi.fn(), presenceChanged: vi.fn(),
+      isSaving: false, isDirty: false, peers: [],
+      guard: { inConflict: () => false, conflict: null },
+    };
+  },
 }));
 
 // ---------------------------------------------------------------------------
@@ -124,11 +121,6 @@ vi.mock('@/hooks/useNspell', () => ({ useNspell: () => null }));
 vi.mock('@/hooks/useAiSettings', () => ({
   useAiSettings: () => ({ getProviderOptions: () => ({ provider: 'openai', apiKey: '' }) }),
 }));
-vi.mock('@/hooks/usePresence', () => ({
-  // The room is synced and empty: the stored file is the body to load.
-  usePresence: () => ({ remoteUsers: [], isConnected: false, syncReady: true, isLocalWriter: true }),
-}));
-
 vi.mock('@neutrino/auth', () => ({
   authApi: { getProfile: vi.fn(() => Promise.resolve({ name: 'Test' })) },
   useAuth: () => ({ user: null, isLoading: false }),
@@ -151,6 +143,7 @@ vi.mock('@neutrino/sheet-embed', () => ({
 const mockReadNeutrinoModel = vi.fn((): Promise<string | null> => Promise.resolve(null));
 vi.mock('@/lib/ooxmlContainer', () => ({
   readNeutrinoModel: () => mockReadNeutrinoModel(),
+  readLiveState: () => Promise.resolve(null),
   looksLikeOoxml: () => true,
 }));
 
@@ -164,7 +157,12 @@ const mockReadDocx = vi.fn((): Promise<{ doc: object; meta: object }> => Promise
   meta: { pageSetup: { pageSize: 'letter' } },
 }));
 vi.mock('@/lib/ooxml/docx/read', () => ({ readDocx: () => mockReadDocx() }));
-vi.mock('@/lib/ooxml/docx/write', () => ({ writeDocx: () => Promise.resolve(new Uint8Array([1, 2, 3])) }));
+const mockWriteDocx = vi.fn((..._a: unknown[]) => Promise.resolve(new Uint8Array([1, 2, 3])));
+vi.mock('@/lib/ooxml/docx/write', () => ({ writeDocx: (...a: unknown[]) => mockWriteDocx(...a) }));
+const collaboration = vi.hoisted(() => ({ documents: [] as unknown[] }));
+vi.mock('@tiptap/extension-collaboration', () => ({
+  default: { configure: (o: { document: unknown }) => { collaboration.documents.push(o.document); return {}; } },
+}));
 vi.mock('@/lib/ooxml/docx/images', () => ({ collectImageBytes: () => Promise.resolve([]) }));
 
 // The editor pulls in custom extensions from @/lib/extensions, which build on
@@ -323,6 +321,9 @@ function makeFakeEditor(options: EditorOptions) {
     setEditable: (v: boolean) => { editorLog.setEditable.push(v); editorLog.editable = v; },
     getJSON: () => ({ type: 'doc', content: [] }),
     getText: () => '',
+    get extensionManager() {
+      return { extensions: [{ name: 'collaboration', options: { document: collaboration.documents.at(-1) } }] };
+    },
     getHTML: () => '',
     schema: { nodeFromJSON: (j: unknown) => ({ toJSON: () => j }) },
     on: () => undefined,
@@ -341,18 +342,13 @@ function makeFakeEditor(options: EditorOptions) {
   return editorLog.instance;
 }
 
-/** What DocEditor's `onUpdate` hears for a keystroke or a toolbar command. */
-function reportUpdate() {
-  act(() => { editorLog.options?.onUpdate?.({ editor: editorLog.instance }); });
-}
-
 // ---------------------------------------------------------------------------
 // Module imports — after all vi.mock() calls
 // ---------------------------------------------------------------------------
 
+import * as Y from 'yjs';
+import { LiveDoc } from '../../app/(apps)/docs/editor/live/liveDoc';
 import { DocEditor } from '../../app/(apps)/docs/editor/DocEditor';
-
-const STORED = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Stored text' }] }] };
 
 function renderDocEditor() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -364,80 +360,66 @@ function placeholderText(): string {
   return typeof p === 'function' ? p() : String(p);
 }
 
-/** The stored bytes, held back until the test lets the download finish. */
-let releaseBytes: () => void;
+function openFile() {
+  const seeded = new LiveDoc();
+  seeded.writeLayout({ watermarkText: 'DRAFT' });
+  const doc = live.kind.open({ state: Y.encodeStateAsUpdate(seeded.ydoc) });
+  act(() => live.kind.onOpen(doc));
+  return doc;
+}
 
 describe('DocEditor — no edits before the stored content is in (issue #265)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     editorLog.options = null;
-    editorLog.setContent = [];
     editorLog.setEditable = [];
-    mockReadNeutrinoModel.mockResolvedValue(null);
-    mockReadDocx.mockResolvedValue({ doc: STORED, meta: { pageSetup: { pageSize: 'letter' } } });
+    live.canEdit = true;
     mockGetFileInfo.mockResolvedValue({ id: 'test-doc-id', name: 'report.docx', mimeType: DOCX_MIME });
-    mockReadBytes.mockImplementation(() => new Promise((resolve) => {
-      releaseBytes = () => resolve(new TextEncoder().encode('fake docx bytes'));
-    }));
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('is read-only, and says it is loading, until the body is applied', async () => {
+  it('is read-only, and says it is loading, until the body is in', async () => {
     renderDocEditor();
-    await waitFor(() => expect(mockReadBytes).toHaveBeenCalled());
-
+    await waitFor(() => expect(mockGetFileInfo).toHaveBeenCalled());
     expect(editorLog.options?.editable).toBe(false);
     expect(editorLog.editable).toBe(false);
     expect(placeholder.options?.showOnlyWhenEditable).toBe(false);
     expect(placeholderText()).toBe('Loading document…');
 
-    await act(async () => { releaseBytes(); });
-    await waitFor(() => expect(editorLog.setContent).toEqual([STORED]));
+    openFile();
     await waitFor(() => expect(editorLog.editable).toBe(true));
     expect(editorLog.setEditable).toEqual([true]);
     expect(placeholderText()).toBe('Start typing…');
   });
 
-  it('applies the stored body even when the editor changed while it was loading', async () => {
+  it('stays read-only for somebody who may only view it', async () => {
+    live.canEdit = false;
     renderDocEditor();
-    await waitFor(() => expect(mockReadBytes).toHaveBeenCalled());
-
-    // What a keystroke or a toolbar command would report before the gate. It
-    // must not count as an unsaved edit, or the load skips the stored body.
-    reportUpdate();
-
-    await act(async () => { releaseBytes(); });
-    await waitFor(() => expect(editorLog.setContent).toEqual([STORED]));
+    openFile();
+    await act(async () => {});
+    expect(editorLog.editable).toBe(false);
   });
 
-  it('never saves what the editor held before the body was in', async () => {
+  it('opens the file in the document the editor shows, and a rewritten one in another', () => {
     renderDocEditor();
-    await waitFor(() => expect(mockReadBytes).toHaveBeenCalled());
-
-    vi.useFakeTimers();
-    reportUpdate();
-    // Past the autosave delay, and leaving the page, with the download still out.
-    act(() => { vi.advanceTimersByTime(5000); });
-    act(() => { window.dispatchEvent(new Event('pagehide')); });
-    vi.useRealTimers();
-
-    expect(mockAutosaveBytes).not.toHaveBeenCalled();
+    const first = openFile();
+    expect(collaboration.documents.at(-1)).toBe(first.ydoc);
+    const second = openFile();
+    expect(second.ydoc).not.toBe(first.ydoc);
+    expect(collaboration.documents.at(-1)).toBe(second.ydoc);
   });
 
-  it('saves an edit once the body is in', async () => {
+  it('shows and saves a setting somebody else changed', async () => {
     renderDocEditor();
-    await waitFor(() => expect(mockReadBytes).toHaveBeenCalled());
-    await act(async () => { releaseBytes(); });
-    await waitFor(() => expect(editorLog.editable).toBe(true));
-
-    // The same update as above, now after the load: this one is an edit, and is
-    // saved. (The stand-in reports an empty body, which differs from the stored
-    // one, so the "nothing changed" check lets it through.) It shows the
-    // harness can see a save, which the test above relies on.
-    reportUpdate();
-    await waitFor(() => expect(mockAutosaveBytes).toHaveBeenCalled(), { timeout: 4000 });
-  }, 10000);
+    await screen.findByTestId('editor-content');
+    const doc = openFile();
+    act(() => doc.writeLayout({ watermarkText: 'FINAL' }, 'somebody else'));
+    const stamp = { epoch: 1 };
+    await live.kind.take(doc)(new Uint8Array(32), stamp, { expectedContentVersion: 1 });
+    expect(mockWriteDocx).toHaveBeenCalledWith(
+      expect.objectContaining({ meta: expect.objectContaining({ watermarkText: 'FINAL' }) }),
+      expect.objectContaining({ live: stamp }),
+    );
+    expect(mockAutosaveBytes).toHaveBeenCalledWith('test-doc-id', expect.any(Uint8Array), 'report.docx', expect.any(Uint8Array), { expectedContentVersion: 1 });
+    expect(document.body.textContent).toContain('FINAL');
+  });
 });

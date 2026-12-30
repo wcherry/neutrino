@@ -4,8 +4,10 @@
  */
 
 import { diagramsApi, type DiagramFormat, type DiagramResponse } from '@neutrino/api-diagrams';
-import { base64ToBytes, bytesToBase64 } from '@neutrino/api-lists/live';
+import { bytesToBase64 } from '@neutrino/api-lists/live';
 import { driveReadBytes } from '@neutrino/api-drive';
+import { readLiveFile, UnreadableFile, type LiveFile } from '@/lib/liveFile';
+import { parseStamp, type LiveStamp } from '@/lib/liveStamp';
 import { readStoredBody, looksLikeJsonBody } from '@/lib/storedBody';
 import type { DiagramDocument } from '../../types';
 import {
@@ -18,31 +20,16 @@ import {
 import { resolveFillImages } from '../utils/fillImages';
 import { seedState } from './liveDiagram';
 
-/** The live state inside a saved body. */
-interface SavedLive {
-  /** The file version this live state was started from (agent_docs/lists-app.md, "Epochs"). */
-  epoch: number;
-  /** The version this save was going to be. Any other, and something else wrote the file since. */
-  savedAs: number;
-  /** The relay number whose updates, and all before it, `state` holds. */
-  seq: number;
-  /** Base64 of the Yjs state. */
-  state: string;
-}
+/** The live state inside a saved body, as `LiveStamp` with its bytes in base64. */
+type SavedLive = Omit<LiveStamp, 'state'> & { state: string };
 
-export interface DiagramFile {
-  meta: DiagramResponse;
+export interface DiagramFile extends LiveFile<DiagramResponse> {
   /** The diagram, without its live state. */
   doc: SvgBackedDocument;
-  epoch: number;
-  seq: number;
-  state: Uint8Array;
-  /** Stored in the clear, so it still has to be written back encrypted. */
-  wasPlaintext: boolean;
 }
 
 /** The body can't be shown as a diagram, and so must not be written over either. */
-export class UnreadableDiagram extends Error {
+export class UnreadableDiagram extends UnreadableFile {
   constructor(
     readonly reason: 'locked' | 'undecryptable' | 'not-a-diagram' | 'foreign-svg',
     readonly meta: DiagramResponse,
@@ -72,18 +59,6 @@ export function makeEmptyDocument(): DiagramDocument {
 }
 
 type StoredDocument = SvgBackedDocument & { live?: Partial<SavedLive> };
-
-function liveOf(doc: StoredDocument): (Omit<SavedLive, 'state'> & { state: Uint8Array }) | null {
-  const { epoch, savedAs, seq, state } = doc.live ?? {};
-  if (typeof epoch !== 'number' || typeof savedAs !== 'number' || typeof seq !== 'number' || typeof state !== 'string') {
-    return null;
-  }
-  try {
-    return { epoch, savedAs, seq, state: base64ToBytes(state) };
-  } catch {
-    return null;
-  }
-}
 
 /** The document in a body of either format, or null when there is none. */
 function parseStored(raw: string): StoredDocument | null {
@@ -115,42 +90,29 @@ async function readText(meta: DiagramResponse, dek: Uint8Array | null) {
   return { text, wasPlaintext: true };
 }
 
-const MAX_READS = 5;
-
 /**
- * Read a diagram and the live state to go on from.
- *
- * A body whose live state was saved as the version the file is at carries on with that state. Any
- * other was written by something that knows nothing of it (a restored version, a synced folder), so
- * the plain content is what counts, and a new live state starts from it at this version.
+ * Read a diagram and the live state to go on from (`readLiveFile`).
  *
  * Throws `UnreadableDiagram` rather than ever answering with a blank page the next save would put
  * over the real one.
  */
 export async function readDiagramFile(diagramId: string, dek: Uint8Array | null): Promise<DiagramFile> {
-  let meta = await diagramsApi.getDiagram(diagramId);
-  for (let reads = 1; ; reads += 1) {
-    const { text, wasPlaintext } = await readText(meta, dek);
-    const stored = parseStored(text);
-    if (!stored) {
-      if (looksLikeSvg(text)) throw new UnreadableDiagram('foreign-svg', meta, text);
-      throw new UnreadableDiagram('not-a-diagram', meta);
-    }
-    const live = liveOf(stored);
-    const { live: _live, ...doc } = stored;
-    if (doc.pages.length === 0) doc.pages = makeEmptyDocument().pages;
-    if (live && live.savedAs === meta.contentVersion) {
-      return { meta, doc, wasPlaintext, epoch: live.epoch, seq: live.seq, state: live.state };
-    }
-    // Before calling it somebody else's, make sure a save did not land between the two reads:
-    // starting over would turn everyone else out of a live session that is perfectly good.
-    const now = await diagramsApi.getDiagram(diagramId);
-    if (now.contentVersion === meta.contentVersion) {
-      return { meta, doc, wasPlaintext, epoch: meta.contentVersion, seq: 0, state: seedState(doc) };
-    }
-    if (reads >= MAX_READS) throw new Error('the diagram keeps changing');
-    meta = now;
-  }
+  const { file, body } = await readLiveFile({
+    meta: () => diagramsApi.getDiagram(diagramId),
+    body: async (meta) => {
+      const { text, wasPlaintext } = await readText(meta, dek);
+      const stored = parseStored(text);
+      if (!stored) {
+        if (looksLikeSvg(text)) throw new UnreadableDiagram('foreign-svg', meta, text);
+        throw new UnreadableDiagram('not-a-diagram', meta);
+      }
+      const { live, ...doc } = stored;
+      if (doc.pages.length === 0) doc.pages = makeEmptyDocument().pages;
+      return { doc, wasPlaintext, stamp: parseStamp(live) };
+    },
+    seed: ({ doc }) => seedState(doc),
+  });
+  return { ...file, doc: body.doc };
 }
 
 /**
@@ -170,7 +132,7 @@ export async function serializeDiagram(
   doc: DiagramDocument,
   format: DiagramFormat,
   activePageIndex: number,
-  live?: Omit<SavedLive, 'state'> & { state: Uint8Array },
+  live?: LiveStamp,
 ): Promise<string> {
   const body: StoredDocument = live
     ? { ...doc, live: { ...live, state: bytesToBase64(live.state) } }

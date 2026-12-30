@@ -393,15 +393,7 @@ impl StorageService {
         // back on a 409 would leave a window where the file on disk and the
         // version in the database disagree, which is what other readers use to
         // decide their copy is current.
-        if let Some(expected) = check.enforced() {
-            if file.content_version != expected {
-                return Err(crate::shared::content_version::conflict_error(
-                    file_id,
-                    expected,
-                    file.content_version,
-                ));
-            }
-        }
+        check.verify(file_id, file.content_version)?;
 
         let owner_id = &file.user_id;
 
@@ -454,6 +446,8 @@ impl StorageService {
     /// live until now needs no snapshotting first — it is already a version
     /// row of its own, which is what the one-directory layout buys.
     ///
+    /// `check` works as it does for `autosave`: a stale one fails with 409 and changes nothing.
+    ///
     /// Permission check (owner/editor) must be enforced by the caller before calling this.
     pub fn save_named_version(
         &self,
@@ -461,11 +455,13 @@ impl StorageService {
         temp_path: &Path,
         size_bytes: i64,
         label: Option<&str>,
+        check: ContentVersionCheck,
     ) -> Result<FileVersionResponse, ApiError> {
         let file = self
             .repo
             .find_file_by_id(file_id)?
             .ok_or_else(|| ApiError::not_found("File not found"))?;
+        check.verify(file_id, file.content_version)?;
 
         let owner_id = &file.user_id;
 
@@ -1542,7 +1538,7 @@ mod tests {
             .temp_upload(&owner, &uuid::Uuid::new_v4().to_string());
         std::fs::write(temp.path(), content).expect("stage");
         let version = service
-            .save_named_version(file_id, temp.path(), content.len() as i64, label)
+            .save_named_version(file_id, temp.path(), content.len() as i64, label, ContentVersionCheck::UNCHECKED)
             .expect("save named version");
         temp.commit();
         version

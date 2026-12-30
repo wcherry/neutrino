@@ -1,0 +1,79 @@
+/** A document's stored `.docx`: reading it, with the live state to go on from. */
+
+import type { Schema } from '@tiptap/pm/model';
+import { driveReadBytes, storageApi, type FileInfo } from '@/lib/api';
+import { measurePhase } from '@neutrino/utils';
+import { decryptFile } from '@neutrino/e2e-crypto';
+import type { LayoutMeta } from '@/lib/docBody';
+import { readLiveFile, UnreadableFile, type LiveFile } from '@/lib/liveFile';
+import { looksLikeOoxml, readLiveState, readNeutrinoModel } from '@/lib/ooxmlContainer';
+import { seedDocState } from './liveDoc';
+
+export type DocMeta = FileInfo & { canEdit: boolean };
+export type DocFile = LiveFile<DocMeta>;
+
+/** The stored package, decrypted if it needs it. Empty for a document that was never saved. */
+async function readPackage(docId: string, dek: Uint8Array | null): Promise<{ bytes: Uint8Array; wasPlaintext: boolean }> {
+  const stored = await measurePhase('doc:fetch', () => driveReadBytes(docId));
+  // Created here a moment ago: a `.docx` is a zip, which the server can't make.
+  if (stored.byteLength === 0) return { bytes: stored, wasPlaintext: true };
+  // Uploaded before there was encryption. Ciphertext never starts as a zip does.
+  if (looksLikeOoxml(stored)) return { bytes: stored, wasPlaintext: true };
+  if (!dek) throw new UnreadableFile('locked');
+  try {
+    return { bytes: await measurePhase('doc:decrypt', async () => decryptFile(stored, dek)), wasPlaintext: false };
+  } catch {
+    throw new UnreadableFile('undecryptable');
+  }
+}
+
+/** What is in the package, when its live state is not to be used. */
+async function readModel(bytes: Uint8Array): Promise<{ doc: object; meta: Partial<LayoutMeta> | null } | null> {
+  if (bytes.byteLength === 0) return null;
+  // Last saved before the Word writer was complete: the Word document beside this part was only a
+  // projection of it. Nothing writes one any more.
+  const legacy = await readNeutrinoModel(bytes, 'docs');
+  if (legacy) {
+    const parsed = JSON.parse(legacy) as { doc?: object; _meta?: Partial<LayoutMeta> };
+    return parsed?._meta ? { doc: parsed.doc as object, meta: parsed._meta } : { doc: parsed as object, meta: null };
+  }
+  const { readDocx } = await import('@/lib/ooxml/docx/read');
+  const model = await measurePhase('doc:parse', () => readDocx(bytes));
+  return { doc: model.doc, meta: model.meta };
+}
+
+const metaOf = (info: FileInfo): DocMeta => ({ ...info, canEdit: ['owner', 'editor'].includes(info.yourRole ?? 'owner') });
+
+/**
+ * Read a document and the live state to go on from (`readLiveFile`). `first` is its metadata when
+ * that has just been read. Throws `UnreadableFile` rather than answer with a blank document.
+ */
+export async function readDocFile(
+  docId: string,
+  dek: Uint8Array | null,
+  schema: () => Promise<Schema>,
+  first?: () => Promise<FileInfo>,
+): Promise<DocFile> {
+  let info = first;
+  const { file } = await readLiveFile({
+    meta: async () => {
+      const read = info ?? (() => storageApi.getFileInfo(docId));
+      info = undefined;
+      return metaOf(await read());
+    },
+    body: async () => {
+      const { bytes, wasPlaintext } = await readPackage(docId, dek);
+      return { bytes, wasPlaintext, stamp: await readLiveState(bytes) };
+    },
+    seed: async ({ bytes }) => {
+      try {
+        const [model, ready] = await Promise.all([readModel(bytes), schema()]);
+        return seedDocState(ready, model);
+      } catch (err) {
+        console.error('[docs] could not read the document', err);
+        throw new UnreadableFile('not-a-document');
+      }
+    },
+  });
+  return file;
+}
