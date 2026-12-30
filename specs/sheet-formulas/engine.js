@@ -2440,6 +2440,14 @@ var NeutrinoFormulas = (function () {
         return written;
     }
     var unsupported = new Map();
+    function isUnsupported(raw) {
+        if (!raw.startsWith("="))
+            return false;
+        var known = unsupported.get(raw);
+        if (known === void 0)
+            unsupported.set(raw, known = !!computeCell(raw, new Map()).unsupported);
+        return known;
+    }
     function uncalculated(_0) {
         var e_31, _1, e_32, _2, e_33, _3;
         var data = _0.data;
@@ -2448,12 +2456,7 @@ var NeutrinoFormulas = (function () {
         try {
             for (var data_2 = __values(data), data_2_1 = data_2.next(); !data_2_1.done; data_2_1 = data_2.next()) {
                 var _4 = __read(data_2_1.value, 2), id = _4[0], raw = _4[1].raw;
-                if (!(raw == null ? void 0 : raw.startsWith("=")))
-                    continue;
-                var isUnsupported = unsupported.get(raw);
-                if (isUnsupported === void 0)
-                    unsupported.set(raw, isUnsupported = !!computeCell(raw, new Map()).unsupported);
-                if (isUnsupported)
+                if (raw && isUnsupported(raw))
                     found.add(id);
             }
         }
@@ -2554,7 +2557,11 @@ var NeutrinoFormulas = (function () {
                 try {
                     for (var ids_1 = __values(ids), ids_1_1 = ids_1.next(); !ids_1_1.done; ids_1_1 = ids_1.next()) {
                         var id = ids_1_1.value;
-                        writeCell(id, cells[id], data, sheets);
+                        var change = cells[id];
+                        var _1 = __read(typeof change === "string" ? [change, ""] : change, 2), raw = _1[0], saved = _1[1];
+                        writeCell(id, raw, data, sheets);
+                        if (saved && isUnsupported(raw))
+                            data.set(id, __assign(__assign({}, data.get(id)), { value: saved }));
                     }
                 }
                 catch (e_36_1) { e_36 = { error: e_36_1 }; }

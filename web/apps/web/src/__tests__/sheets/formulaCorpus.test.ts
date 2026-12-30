@@ -18,7 +18,7 @@ interface State { expect: Values; uncalculated?: Record<string, string[]> }
 interface Case extends State {
     about: string;
     sheets: { name: string; cells: Record<string, [string, string]> }[];
-    edits?: ({ change: Values } & State)[];
+    edits?: ({ change: Record<string, Record<string, string | [string, string]>> } & State)[];
 }
 
 const spec = resolve(__dirname, '../../../../../../specs/sheet-formulas');
@@ -41,7 +41,7 @@ function run(engine: typeof source, { sheets, edits = [] }: Case): State[] {
     };
     return [state(engine.open(JSON.stringify({ sheets }))), ...edits.map(({ change }) => {
         const byPosition = sheets.map(({ name }) => change[name] ?? {});
-        byPosition.forEach((changed, i) => Object.entries(changed).forEach(([id, raw]) => { cells[i][id] = [raw, '']; }));
+        byPosition.forEach((changed, i) => Object.entries(changed).forEach(([id, now]) => { cells[i][id] = typeof now === 'string' ? [now, ''] : now; }));
         return state(engine.edit(JSON.stringify(byPosition)));
     })];
 }

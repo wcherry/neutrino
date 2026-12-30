@@ -14,8 +14,12 @@ import { evaluateSheets } from './hooks/sheetFileUtils';
 
 /** Per sheet: a cell's id with what was typed in it and the value saved with it. */
 interface OpenRequest { sheets: { name: string; cells: Record<string, [raw: string, value: string]> }[] }
-/** Per sheet, by position: what cells hold now. `""` empties one. */
-type EditRequest = Record<string, string>[];
+/**
+ * Per sheet, by position: what cells hold now. `""` empties one. With a saved
+ * value beside it, that is kept if this engine can't work the formula out: undoing
+ * a delete brings back the result as well as the formula.
+ */
+type EditRequest = Record<string, string | [raw: string, value: string]>[];
 
 interface Result {
     /** Per sheet: values the app doesn't have yet. */
@@ -42,13 +46,17 @@ function noting(change: () => void): Set<string>[] {
 /** Which formulas can't be worked out depends on their text alone, so each is tried once. */
 const unsupported = new Map<string, boolean>();
 
+function isUnsupported(raw: string): boolean {
+    if (!raw.startsWith('=')) return false;
+    let known = unsupported.get(raw);
+    if (known === undefined) unsupported.set(raw, known = !!computeCell(raw, new Map()).unsupported);
+    return known;
+}
+
 function uncalculated({ data }: SheetRef): string[] {
     const found = new Set<string>();
     for (const [id, { raw }] of data) {
-        if (!raw?.startsWith('=')) continue;
-        let isUnsupported = unsupported.get(raw);
-        if (isUnsupported === undefined) unsupported.set(raw, isUnsupported = !!computeCell(raw, new Map()).unsupported);
-        if (isUnsupported) found.add(id);
+        if (raw && isUnsupported(raw)) found.add(id);
     }
     // A set gives what is added to it while it is being read.
     for (const id of found) for (const reader of data.get(id)?.dependents ?? []) found.add(reader);
@@ -88,7 +96,12 @@ export function edit(request: string): string {
         edits.forEach((cells, i) => {
             if (!sheets[i]) return;
             const { data } = sheets[i], ids = Object.keys(cells);
-            for (const id of ids) writeCell(id, cells[id], data, sheets);
+            for (const id of ids) {
+                const change = cells[id];
+                const [raw, saved] = typeof change === 'string' ? [change, ''] : change;
+                writeCell(id, raw, data, sheets);
+                if (saved && isUnsupported(raw)) data.set(id, { ...data.get(id)!, value: saved });
+            }
             recalculate(ids, data, sheets);
         });
         if (sheets.length > 1) calculateWorkbook(sheets, true);

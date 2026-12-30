@@ -27,7 +27,8 @@ workbook at a time. Sheets are listed in tab order.
 - `open({"sheets": [{"name": "Sheet1", "cells": {"A1": ["=B1*2", "4"]}}]})` takes in a workbook, as
   what was typed in each cell and the value saved with it, and calculates all of it.
 - `edit([{"B1": "3"}, {}])` changes cells, all at once, and calculates what depends on them. `""`
-  empties a cell. For anything that moves cells or changes tabs, call `open` again.
+  empties a cell. Give a formula as `["=SUMPRODUCT(A1:A2)", "13"]` if it has a saved value, as when a
+  delete is undone. For anything that moves cells or changes tabs, call `open` again.
 
 Both answer `{"values": [{"A1": "6"}], "uncalculated": [["C4"]]}`:
 
