@@ -35,6 +35,11 @@ A user added after the migration gets their default calendar the first time anyt
 A provider's calendar is keyed by provider, not by connection id: reconnecting an account replaces
 its `calendar_connections` row with a new id, and its events should stay where they were.
 
+Apple and Yahoo share one CalDAV client (`src/calendar/connections/caldav.rs`). CalDAV never says an
+event was deleted, so after a sync that read everything, events it should have returned and didn't are
+removed. That leaves alone anything outside the synced window, and anything an earlier connection put
+there. If any calendar failed or any event couldn't be read, nothing is removed.
+
 ## API
 
 All under `/api/v1/calendar`. Every change to events is **additive**: `calendarId` is a new optional

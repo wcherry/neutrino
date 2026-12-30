@@ -183,10 +183,10 @@ test.describe('Welcome wizard', () => {
 
     // Step 5: a row for each provider, none connected.
     await expect(dialog.getByRole('heading', { name: 'See all your calendars in one place' })).toBeVisible();
-    for (const name of ['Google Calendar', 'Outlook / Microsoft 365', 'Apple Calendar (iCloud)']) {
+    for (const name of ['Google Calendar', 'Outlook / Microsoft 365', 'Apple Calendar (iCloud)', 'Yahoo Calendar']) {
       await expect(dialog.getByText(name, { exact: true })).toBeVisible();
     }
-    await expect(dialog.getByRole('button', { name: /^Connect / })).toHaveCount(3);
+    await expect(dialog.getByRole('button', { name: /^Connect / })).toHaveCount(4);
     await next(page);
     await expect(item(page, 'calendar')).toHaveAttribute('data-status', 'skipped');
 

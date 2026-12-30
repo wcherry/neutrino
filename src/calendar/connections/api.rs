@@ -1,6 +1,7 @@
 use crate::calendar::connections::dto::{
-    CompleteGoogleRequest, CompleteOutlookRequest, ConnectAppleRequest, ConnectionResponse,
-    ListConnectionsResponse, OAuthInitResponse, TriggerSyncRequest, TriggerSyncResponse,
+    CompleteGoogleRequest, CompleteOutlookRequest, ConnectAppleRequest, ConnectYahooRequest,
+    ConnectionResponse, ListConnectionsResponse, OAuthInitResponse, TriggerSyncRequest,
+    TriggerSyncResponse,
 };
 use crate::calendar::connections::service::ConnectionsService;
 use crate::shared::{ApiError, AuthenticatedUser};
@@ -43,7 +44,7 @@ fn request_origin(req: &HttpRequest) -> Option<String> {
 
 /// List the caller's connected external calendars.
 ///
-/// Returns one entry per linked Google, Outlook or Apple CalDAV account, including its last
+/// Returns one entry per linked Google, Outlook, Apple or Yahoo account, including its last
 /// sync time and status.
 #[utoipa::path(
     get,
@@ -319,6 +320,37 @@ pub async fn connect_apple(
     Ok(web::Json(conn))
 }
 
+// ── Yahoo ─────────────────────────────────────────────────────────────────────
+
+/// Connect a Yahoo Calendar over CalDAV.
+///
+/// Yahoo has no OAuth access to calendars, so this takes an app password. It is checked against
+/// Yahoo before anything is stored.
+#[utoipa::path(
+    post,
+    path = "/api/v1/connections/yahoo",
+    request_body = ConnectYahooRequest,
+    responses(
+        (status = 200, description = "Yahoo connection established", body = ConnectionResponse),
+        (status = 400, description = "Yahoo refused the password; it has to be an app password"),
+        (status = 502, description = "Yahoo could not be reached"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "connections"
+)]
+#[post("/connections/yahoo")]
+pub async fn connect_yahoo(
+    state: web::Data<ConnectionsApiState>,
+    user: AuthenticatedUser,
+    body: web::Json<ConnectYahooRequest>,
+) -> Result<web::Json<ConnectionResponse>, ApiError> {
+    let conn = state
+        .connections_service
+        .connect_yahoo(&user, body.into_inner())
+        .await?;
+    Ok(web::Json(conn))
+}
+
 // ── Disconnect ────────────────────────────────────────────────────────────────
 
 /// Remove a connected external calendar.
@@ -387,6 +419,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .service(outlook_callback)
         .service(complete_outlook)
         .service(connect_apple)
+        .service(connect_yahoo)
         .service(disconnect_connection)
         .service(trigger_sync);
 }
@@ -402,6 +435,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         outlook_callback,
         complete_outlook,
         connect_apple,
+        connect_yahoo,
         disconnect_connection,
         trigger_sync,
     ),
@@ -409,6 +443,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         CompleteGoogleRequest,
         CompleteOutlookRequest,
         ConnectAppleRequest,
+        ConnectYahooRequest,
         ConnectionResponse,
         ListConnectionsResponse,
         OAuthInitResponse,
@@ -417,7 +452,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     )),
     tags((
         name = "connections",
-        description = "Links to external calendars — Google and Outlook over OAuth 2.0, Apple over CalDAV. Each connection stores the credentials needed to pull events in, and sync runs on a schedule or on demand through the trigger endpoint."
+        description = "Links to external calendars — Google and Outlook over OAuth 2.0, Apple and Yahoo over CalDAV. Each connection stores the credentials needed to pull events in, and sync runs on a schedule or on demand through the trigger endpoint."
     )),
     security(("bearer_auth" = []))
 )]

@@ -1,10 +1,10 @@
 use crate::calendar::connections::dto::{
-    ConnectAppleRequest, ConnectionResponse, ListConnectionsResponse, OAuthInitResponse,
+    ConnectAppleRequest, ConnectYahooRequest, ConnectionResponse, ListConnectionsResponse, OAuthInitResponse,
     TriggerSyncRequest,
 };
 use crate::calendar::connections::model::{ConnectionRecord, NewConnectionRecord};
 use crate::calendar::connections::repository::ConnectionsRepository;
-use crate::calendar::connections::{apple, google, outlook};
+use crate::calendar::connections::{caldav, google, outlook};
 use crate::calendar::events::availability::Availability;
 use crate::calendar::events::model::NewEventRecord;
 use crate::calendar::events::repository::EventsRepository;
@@ -147,10 +147,10 @@ impl ConnectionsService {
         user: &AuthenticatedUser,
         req: ConnectAppleRequest,
     ) -> Result<ConnectionResponse, ApiError> {
-        let token = apple::encode_credentials(&req.username, &req.password);
+        let token = caldav::encode_credentials(&req.username, &req.password);
 
         // Verify connectivity before saving
-        let display_name = apple::verify_connection(&self.http, &req.caldav_url, &token).await?;
+        let display_name = caldav::verify_connection(&self.http, &req.caldav_url, &token).await?;
         let email = display_name.or(Some(req.username.clone()));
 
         let record = NewConnectionRecord {
@@ -168,6 +168,57 @@ impl ConnectionsService {
         };
 
         self.save(record)
+    }
+
+    // ── Yahoo CalDAV ──────────────────────────────────────────────────────────
+
+    pub async fn connect_yahoo(
+        &self,
+        user: &AuthenticatedUser,
+        req: ConnectYahooRequest,
+    ) -> Result<ConnectionResponse, ApiError> {
+        self.connect_yahoo_at(caldav::YAHOO_URL, &user.user_id, req).await
+    }
+
+    async fn connect_yahoo_at(
+        &self,
+        server: &str,
+        user_id: &str,
+        req: ConnectYahooRequest,
+    ) -> Result<ConnectionResponse, ApiError> {
+        let username = req.username.trim();
+        // Yahoo shows an app password in groups; the spaces aren't part of it.
+        let password: String = req.password.split_whitespace().collect();
+        if username.is_empty() || password.is_empty() {
+            return Err(ApiError::bad_request("Enter your Yahoo email address and an app password"));
+        }
+        let token = caldav::encode_credentials(username, &password);
+
+        // Listing the calendars is the check, and shows that a sync will find them.
+        caldav::find_calendars(&self.http, server, &token, caldav::yahoo_home(server, username))
+            .await
+            .map_err(|e| match e.code.as_ref() {
+                caldav::PASSWORD_REFUSED => ApiError::bad_request(
+                    "Yahoo didn't accept that password. It has to be an app password, which you \
+                     make in Yahoo's Account Security settings; your normal Yahoo password won't work.",
+                ),
+                _ => e,
+            })?;
+
+        let now = Utc::now().naive_utc();
+        self.save(NewConnectionRecord {
+            id: Uuid::new_v4().to_string(),
+            user_id: user_id.to_string(),
+            provider: "yahoo".to_string(),
+            access_token: token,
+            refresh_token: None,
+            expires_at: None,
+            sync_cursor: None,
+            created_at: now,
+            updated_at: now,
+            email: Some(username.to_string()),
+            caldav_url: Some(server.to_string()),
+        })
     }
 
     /// Stores a new connection and makes the calendar its events will sync into. Made now rather
@@ -258,7 +309,7 @@ impl ConnectionsService {
         match conn.provider.as_str() {
             "google" => self.sync_google(conn).await,
             "outlook" => self.sync_outlook(conn).await,
-            "apple" => self.sync_apple(conn).await,
+            "apple" | "yahoo" => self.sync_caldav(conn).await,
             other => {
                 tracing::warn!("Unknown provider: {}", other);
                 Ok(0)
@@ -456,32 +507,56 @@ impl ConnectionsService {
         Ok(count)
     }
 
-    async fn sync_apple(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
-        let caldav_url = conn
-            .caldav_url
-            .as_deref()
-            .unwrap_or(apple::DEFAULT_CALDAV_URL);
+    async fn sync_caldav(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
+        let yahoo = conn.provider == "yahoo";
+        let server = conn.caldav_url.as_deref().unwrap_or(if yahoo {
+            caldav::YAHOO_URL
+        } else {
+            caldav::ICLOUD_URL
+        });
+        let home = caldav::decode_credentials(&conn.access_token)
+            .filter(|_| yahoo)
+            .and_then(|(username, _)| caldav::yahoo_home(server, &username));
 
-        let events = apple::fetch_events(&self.http, caldav_url, &conn.access_token).await?;
+        let fetched = caldav::fetch_events(&self.http, server, &conn.access_token, home).await?;
 
         tracing::info!(
-            "Apple CalDAV sync: {} events for user {}",
-            events.len(),
+            "{} CalDAV sync: {} events for user {}",
+            conn.provider,
+            fetched.events.len(),
             conn.user_id
         );
 
-        self.store_apple(&conn.user_id, events)
+        let present: std::collections::HashSet<String> =
+            fetched.events.iter().flat_map(external_ids).collect();
+        let count = self.store_caldav(&conn.user_id, &conn.provider, fetched.events)?;
+
+        // CalDAV has no word for a deleted event: it is just no longer there.
+        if fetched.complete {
+            let gone = self.events_repo.delete_missing_from_sync(
+                &conn.user_id,
+                &conn.provider,
+                conn.created_at,
+                (fetched.from, fetched.until),
+                &present,
+            )?;
+            if gone > 0 {
+                tracing::info!("{} CalDAV sync: {} events are gone", conn.provider, gone);
+            }
+        }
+        Ok(count)
     }
 
-    /// Writes what an iCloud sync fetched: series and one-offs, then their exceptions.
-    fn store_apple(
+    /// Writes what a CalDAV sync fetched: series and one-offs, then their exceptions.
+    fn store_caldav(
         &self,
         user_id: &str,
-        events: Vec<apple::CalDavEvent>,
+        provider: &str,
+        events: Vec<caldav::CalDavEvent>,
     ) -> Result<usize, ApiError> {
-        let calendar_id = self.events_repo.provider_calendar_id(user_id, "apple")?;
+        let calendar_id = self.events_repo.provider_calendar_id(user_id, provider)?;
         let now = Utc::now().naive_utc();
-        let SyncedSeries { events, exceptions } = apple_records(user_id, &calendar_id, events, now);
+        let SyncedSeries { events, exceptions } = caldav_records(user_id, provider, &calendar_id, events, now);
 
         // Series and one-off events first, so their exceptions have a row to point at.
         let mut count = 0usize;
@@ -491,19 +566,19 @@ impl ConnectionsService {
                 Some(record) => {
                     let id = self
                         .events_repo
-                        .upsert_from_sync(user_id, "apple", record)?;
+                        .upsert_from_sync(user_id, provider, record)?;
                     ids.insert(uid, id);
                     count += 1;
                 }
                 None => {
                     self.events_repo
-                        .delete_by_external(user_id, "apple", &uid)
+                        .delete_by_external(user_id, provider, &uid)
                         .ok();
                 }
             }
         }
         for (uid, mut record) in exceptions {
-            // One whose series iCloud didn't send is kept as an event of its own.
+            // One whose series the server didn't send is kept as an event of its own.
             match ids.get(&uid) {
                 Some(series) => record.recurring_event_id = Some(series.clone()),
                 None => {
@@ -514,16 +589,16 @@ impl ConnectionsService {
                 }
             }
             self.events_repo
-                .upsert_from_sync(user_id, "apple", record)?;
+                .upsert_from_sync(user_id, provider, record)?;
         }
 
         Ok(count)
     }
 }
 
-// ── Apple records ─────────────────────────────────────────────────────────────
+// ── CalDAV records ────────────────────────────────────────────────────────────
 
-/// An iCloud account's events as rows: each series or one-off by its UID (`None` for one iCloud
+/// A CalDAV account's events as rows: each series or one-off by its UID (`None` for one the server
 /// reports cancelled), then the series' exceptions. An exception shares its series' UID, as RFC
 /// 5545 has it, so it is keyed by the UID and the occurrence it replaces; without that, every
 /// edited occurrence overwrote its whole series. Its `recurring_event_id` is left for the caller,
@@ -533,15 +608,29 @@ struct SyncedSeries {
     exceptions: Vec<(String, NewEventRecord)>,
 }
 
-fn apple_records(
+/// The key of one occurrence of the series `uid`.
+fn occurrence_key(uid: &str, at: chrono::NaiveDateTime) -> String {
+    format!("{}#{}", uid, at.format("%Y%m%dT%H%M%SZ"))
+}
+
+/// Every key `caldav_records` files `ev` under.
+fn external_ids(ev: &caldav::CalDavEvent) -> Vec<String> {
+    match ev.recurrence_id {
+        Some(original) => vec![occurrence_key(&ev.uid, original)],
+        None => std::iter::once(ev.uid.clone())
+            .chain(ev.exdates.iter().map(|&at| occurrence_key(&ev.uid, at)))
+            .collect(),
+    }
+}
+
+fn caldav_records(
     user_id: &str,
+    provider: &str,
     calendar_id: &str,
-    synced: Vec<apple::CalDavEvent>,
+    synced: Vec<caldav::CalDavEvent>,
     now: chrono::NaiveDateTime,
 ) -> SyncedSeries {
-    let occurrence_key =
-        |uid: &str, at: chrono::NaiveDateTime| format!("{}#{}", uid, at.format("%Y%m%dT%H%M%SZ"));
-    let record = |ev: &apple::CalDavEvent, external_id: String| NewEventRecord {
+    let record = |ev: &caldav::CalDavEvent, external_id: String| NewEventRecord {
         id: Uuid::new_v4().to_string(),
         user_id: user_id.to_string(),
         title: ev.summary.clone().unwrap_or_else(|| "(No title)".to_string()),
@@ -552,7 +641,7 @@ fn apple_records(
         location: ev.location.clone(),
         recurrence_rule: None,
         external_id: Some(external_id),
-        source: "apple".to_string(),
+        source: provider.to_string(),
         created_at: now,
         updated_at: now,
         timezone: ev.timezone.clone(),
@@ -732,8 +821,8 @@ mod tests {
         chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
     }
 
-    fn caldav(uid: &str, title: &str, start: &str, end: &str) -> apple::CalDavEvent {
-        apple::CalDavEvent {
+    fn caldav(uid: &str, title: &str, start: &str, end: &str) -> caldav::CalDavEvent {
+        caldav::CalDavEvent {
             uid: uid.into(),
             summary: Some(title.into()),
             description: None,
@@ -750,7 +839,7 @@ mod tests {
         }
     }
 
-    fn icloud() -> Vec<apple::CalDavEvent> {
+    fn icloud() -> Vec<caldav::CalDavEvent> {
         let mut series = caldav("s", "Standup", "2026-10-06 19:00", "2026-10-06 20:00");
         series.rrule = Some("FREQ=WEEKLY".into());
         series.exdates = vec![at("2026-10-13 19:00")];
@@ -764,8 +853,8 @@ mod tests {
         use crate::schema::events;
         let (svc, pool) = service();
         // Twice: a second sync updates the same rows rather than adding more.
-        assert_eq!(svc.store_apple("u1", icloud()).unwrap(), 2);
-        assert_eq!(svc.store_apple("u1", icloud()).unwrap(), 2);
+        assert_eq!(svc.store_caldav("u1", "apple", icloud()).unwrap(), 2);
+        assert_eq!(svc.store_caldav("u1", "apple", icloud()).unwrap(), 2);
 
         type Row = (
             String,
@@ -831,4 +920,198 @@ mod tests {
             "one it already had is left alone"
         );
     }
+
+    // ── Yahoo, over HTTP ──────────────────────────────────────────────────────
+
+    /// A stand-in for Yahoo: `ada@yahoo.com` with the app password `abcdefgh`, one calendar whose
+    /// events are whatever `ics` holds. With `walkable` off it answers only below the calendar
+    /// home, as a server that doesn't name one would.
+    #[derive(Clone)]
+    struct Yahoo {
+        ics: Arc<std::sync::Mutex<Vec<String>>>,
+        walkable: bool,
+        broken: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    async fn yahoo_answers(
+        req: actix_web::HttpRequest,
+        yahoo: actix_web::web::Data<Yahoo>,
+    ) -> actix_web::HttpResponse {
+        use actix_web::HttpResponse;
+        let auth = req.headers().get("authorization").and_then(|h| h.to_str().ok());
+        let expected = format!("Basic {}", caldav::encode_credentials("ada@yahoo.com", "abcdefgh"));
+        if auth != Some(expected.as_str()) {
+            return HttpResponse::Unauthorized().finish();
+        }
+        let answer = |inner: String| {
+            HttpResponse::build(actix_web::http::StatusCode::from_u16(207).unwrap()).body(format!(
+                r#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">{inner}</D:multistatus>"#
+            ))
+        };
+        let response = |href: &str, prop: &str| {
+            format!("<D:response><D:href>{href}</D:href><D:propstat><D:prop>{prop}</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>")
+        };
+        let home = "/dav/ada%40yahoo.com/Calendar/";
+        let path = req.path().replace('@', "%40");
+        match (req.method().as_str(), path.as_str()) {
+            ("PROPFIND", "/") if yahoo.walkable => answer(response(
+                "/",
+                "<D:current-user-principal><D:href>/principals/users/ada</D:href></D:current-user-principal>",
+            )),
+            ("PROPFIND", "/principals/users/ada") if yahoo.walkable => answer(response(
+                "/principals/users/ada",
+                &format!("<C:calendar-home-set><D:href>{home}</D:href></C:calendar-home-set>"),
+            )),
+            ("PROPFIND", p) if p == home => answer(
+                response(home, "<D:resourcetype><D:collection/></D:resourcetype>")
+                    + &response(
+                        &format!("{home}ada/"),
+                        r#"<D:resourcetype><D:collection/><C:calendar/></D:resourcetype><C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set>"#,
+                    ),
+            ),
+            ("REPORT", _) if yahoo.broken.load(std::sync::atomic::Ordering::Relaxed) => {
+                HttpResponse::InternalServerError().finish()
+            }
+            ("REPORT", _) => answer(
+                yahoo.ics.lock().unwrap()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ics)| response(&format!("{home}ada/{i}.ics"), &format!("<C:calendar-data><![CDATA[{ics}]]></C:calendar-data>")))
+                    .collect(),
+            ),
+            _ => HttpResponse::NotFound().finish(),
+        }
+    }
+
+    fn yahoo(walkable: bool) -> (Yahoo, String) {
+        use actix_web::{web, App, HttpServer};
+        let state = Yahoo {
+            ics: Arc::new(std::sync::Mutex::new(Vec::new())),
+            walkable,
+            broken: Default::default(),
+        };
+        let shared = state.clone();
+        let server = HttpServer::new(move || {
+            App::new()
+                .app_data(web::Data::new(shared.clone()))
+                .default_service(web::to(yahoo_answers))
+        })
+        .workers(1)
+        .bind("127.0.0.1:0")
+        .unwrap();
+        let url = format!("http://{}", server.addrs()[0]);
+        actix_web::rt::spawn(server.run());
+        (state, url)
+    }
+
+    fn ics(uid: &str, title: &str, day: chrono::NaiveDate, extra: &str) -> String {
+        let d = day.format("%Y%m%d");
+        format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:{title}\r\nDTSTART:{d}T170000Z\r\nDTEND:{d}T180000Z\r\n{extra}END:VEVENT\r\nEND:VCALENDAR\r\n")
+    }
+
+    fn sign_in(password: &str) -> ConnectYahooRequest {
+        ConnectYahooRequest {
+            username: " ada@yahoo.com ".into(),
+            password: password.into(),
+        }
+    }
+
+    fn live_titles(pool: &TestPool) -> Vec<String> {
+        use crate::schema::events;
+        events::table
+            .filter(events::user_id.eq("u1").and(events::deleted_at.is_null()))
+            .order(events::title.asc())
+            .select(events::title)
+            .load(&mut pool.get().unwrap())
+            .unwrap()
+    }
+
+    async fn sync(svc: &ConnectionsService) -> Result<usize, ApiError> {
+        let conn = svc.repo.find_all().unwrap().remove(0);
+        svc.sync_connection(conn).await
+    }
+
+    #[actix_web::test]
+    async fn yahoos_events_follow_what_yahoo_holds() {
+        let (svc, pool) = service();
+        let (yahoo, url) = yahoo(true);
+        let made = svc.connect_yahoo_at(&url, "u1", sign_in("abcd efgh")).await.unwrap();
+        assert_eq!((made.provider.as_str(), made.email.as_deref()), ("yahoo", Some("ada@yahoo.com")));
+        let calendars = provider_calendars(&pool, "u1");
+        assert_eq!((calendars.len(), calendars[0].name.as_str()), (1, "Yahoo Calendar"));
+
+        let today = Utc::now().date_naive();
+        let old = today - chrono::Duration::days(500);
+        *yahoo.ics.lock().unwrap() = vec![
+            ics("a", "Dentist", today, ""),
+            ics("b", "Lunch", today, ""),
+            ics("c", "Standup", old, "RRULE:FREQ=WEEKLY\r\n"),
+            ics("d", "Old course", old, "RRULE:FREQ=WEEKLY;COUNT=60\r\n"),
+        ];
+        assert_eq!(sync(&svc).await.unwrap(), 4);
+        assert_eq!(live_titles(&pool), ["Dentist", "Lunch", "Old course", "Standup"]);
+
+        // Renamed and deleted in Yahoo. The course has run out of the window, so Yahoo stops
+        // sending it, and that isn't a deletion.
+        *yahoo.ics.lock().unwrap() = vec![ics("a", "Dentist (moved)", today, "")];
+        sync(&svc).await.unwrap();
+        assert_eq!(live_titles(&pool), ["Dentist (moved)", "Old course"]);
+    }
+
+    #[actix_web::test]
+    async fn an_incomplete_answer_deletes_nothing() {
+        let (svc, pool) = service();
+        let (yahoo, url) = yahoo(true);
+        svc.connect_yahoo_at(&url, "u1", sign_in("abcdefgh")).await.unwrap();
+        let today = Utc::now().date_naive();
+        *yahoo.ics.lock().unwrap() = vec![ics("a", "Dentist", today, "")];
+        sync(&svc).await.unwrap();
+
+        yahoo.broken.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(sync(&svc).await.is_err());
+        assert_eq!(live_titles(&pool), ["Dentist"]);
+
+        // An event that can't be read may be the one that is missing.
+        yahoo.broken.store(false, std::sync::atomic::Ordering::Relaxed);
+        *yahoo.ics.lock().unwrap() = vec!["BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:soon\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n".into()];
+        sync(&svc).await.unwrap();
+        assert_eq!(live_titles(&pool), ["Dentist"]);
+    }
+
+    #[actix_web::test]
+    async fn another_accounts_events_outlive_a_reconnect() {
+        let (svc, pool) = service();
+        let (yahoo, url) = yahoo(true);
+        svc.connect_yahoo_at(&url, "u1", sign_in("abcdefgh")).await.unwrap();
+        *yahoo.ics.lock().unwrap() = vec![ics("a", "From the old account", Utc::now().date_naive(), "")];
+        sync(&svc).await.unwrap();
+
+        let mut conn = svc.repo.find_all().unwrap().remove(0);
+        conn.created_at += chrono::Duration::hours(1);
+        yahoo.ics.lock().unwrap().clear();
+        svc.sync_connection(conn).await.unwrap();
+        assert_eq!(live_titles(&pool), ["From the old account"]);
+    }
+
+    #[actix_web::test]
+    async fn yahoos_calendars_are_found_when_it_does_not_say_where_they_are() {
+        let (svc, pool) = service();
+        let (yahoo, url) = yahoo(false);
+        svc.connect_yahoo_at(&url, "u1", sign_in("abcdefgh")).await.unwrap();
+        *yahoo.ics.lock().unwrap() = vec![ics("a", "Dentist", Utc::now().date_naive(), "")];
+        assert_eq!(sync(&svc).await.unwrap(), 1);
+        assert_eq!(live_titles(&pool), ["Dentist"]);
+    }
+
+    #[actix_web::test]
+    async fn a_normal_yahoo_password_is_refused_with_what_to_use_instead() {
+        let (svc, pool) = service();
+        let (_yahoo, url) = yahoo(true);
+        let err = svc.connect_yahoo_at(&url, "u1", sign_in("my usual password")).await.err().unwrap();
+        assert_eq!(err.status, 400);
+        assert!(err.message.contains("app password"), "{}", err.message);
+        assert!(svc.repo.find_all().unwrap().is_empty());
+        assert!(provider_calendars(&pool, "u1").is_empty());
+    }
+
 }

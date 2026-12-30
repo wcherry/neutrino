@@ -389,7 +389,7 @@ export interface ListTaskAttachmentsResponse {
 // Connection types (Phase 3 – external calendar integrations)
 // ---------------------------------------------------------------------------
 
-export type ConnectionProvider = 'google' | 'outlook' | 'apple';
+export type ConnectionProvider = 'google' | 'outlook' | 'apple' | 'yahoo';
 
 export interface ConnectionResponse {
   id: string;
@@ -408,6 +408,12 @@ export interface ListConnectionsResponse {
 export interface CreateAppleConnectionRequest {
   caldavUrl: string;
   username: string;
+  password: string;
+}
+
+export interface CreateYahooConnectionRequest {
+  username: string;
+  /** An app password from Yahoo's account security page. */
   password: string;
 }
 
@@ -774,6 +780,13 @@ export const calendarApi = {
 
   async connectApple(body: CreateAppleConnectionRequest): Promise<ConnectionResponse> {
     return request<ConnectionResponse>('/api/v1/calendar/connections/apple', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  async connectYahoo(body: CreateYahooConnectionRequest): Promise<ConnectionResponse> {
+    return request<ConnectionResponse>('/api/v1/calendar/connections/yahoo', {
       method: 'POST',
       body: JSON.stringify(body),
     });

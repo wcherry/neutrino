@@ -13,6 +13,15 @@ pub struct ConnectAppleRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct ConnectYahooRequest {
+    /// The account's email address.
+    pub username: String,
+    /// An app password from Yahoo's account security page; Yahoo refuses the account's own.
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerSyncRequest {
     /// Optional connection ID to sync only one provider; omit to sync all.
     pub connection_id: Option<String>,

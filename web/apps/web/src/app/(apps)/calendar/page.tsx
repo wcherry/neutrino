@@ -180,7 +180,7 @@ export default function CalendarPage() {
     },
   });
 
-  // A Google, Outlook or Apple calendar is refreshed through its account's connection; the
+  // A Google, Outlook, Apple or Yahoo calendar is refreshed through its account's connection; the
   // server also pulls every connection on its own every 15 minutes.
   const { data: connectionsData } = useQuery({
     queryKey: ['calendar-connections'],

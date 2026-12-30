@@ -14,7 +14,7 @@ interface CalendarsSidebarProps {
   onRecolor: (id: string, color: string) => void;
   onCreate: (name: string, color: string) => void;
   onDelete: (id: string) => void;
-  /** The calendars that come from a Google, Outlook or Apple account, and so can be refreshed. */
+  /** The calendars that come from a Google, Outlook, Apple or Yahoo account, and so can be refreshed. */
   refreshable?: ReadonlyMap<string, unknown>;
   /** The calendar being refreshed now, if one is. */
   refreshingId?: string | null;

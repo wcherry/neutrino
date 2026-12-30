@@ -261,12 +261,12 @@ const showcaseApps: ShowcaseApp[] = [
     label: 'Calendar',
     headline: 'Schedules, reminders and tasks',
     description:
-      'Month, week and agenda views with recurring events, reminders and task lists in the sidebar. Sync with Google or Outlook, or import an .ics and keep it local.',
+      'Month, week and agenda views with recurring events, reminders and task lists in the sidebar. Sync with Google, Outlook, Apple or Yahoo, or import an .ics and keep it local.',
     bullets: [
       'Month, week and agenda views',
       'Recurring events, reminders and browser notifications',
       'Task lists alongside the calendar',
-      'Google and Outlook sync, plus ICS import and export',
+      'Google, Outlook, Apple and Yahoo sync, plus ICS import and export',
     ],
     image: '/screenshots/calendar.png',
     alt: 'The Neutrino Calendar showing a month view with events and a reminders sidebar',
