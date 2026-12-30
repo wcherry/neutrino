@@ -33,7 +33,8 @@ export default function PrivacyPage() {
       <ul>
         <li>
           Your files, documents, spreadsheets, presentations, notes, drawings, diagrams and photos
-          are end-to-end encrypted on your device. We store them but cannot read them.
+          are end-to-end encrypted on your device. We store them but cannot read them, with one
+          exception for now: documents and diagrams edited in the web app, described below.
         </li>
         <li>Some information is not end-to-end encrypted; it is listed below.</li>
         <li>We do not sell your information, show ads, or use analytics or tracking tools.</li>
@@ -47,6 +48,13 @@ export default function PrivacyPage() {
         cannot decrypt it, and neither can anyone who obtains a copy of our servers. This also
         means we cannot recover that content for you if you lose every copy of your encryption
         key.
+      </p>
+      <p>
+        <strong>Live editing in Docs and Diagrams is an exception for now.</strong> When you open
+        a document or diagram in the web app, its contents also pass through our servers in a form
+        we can read, so that several people can edit it at once. We keep a copy from the last
+        editing session so that the next one can continue from it. The saved file itself stays
+        end-to-end encrypted. We are changing live editing so that it is end-to-end encrypted too.
       </p>
       <p>Even with end-to-end encryption, our servers can see:</p>
       <ul>
@@ -82,6 +90,9 @@ export default function PrivacyPage() {
       </p>
       <ul>
         <li>calendar events, reminders and tasks (saved places for location reminders are encrypted);</li>
+        <li>
+          the contents of documents and diagrams opened in the web app, as described above;
+        </li>
         <li>comments on files and documents;</li>
         <li>team names, team membership and team activity;</li>
         <li>your settings and preferences.</li>

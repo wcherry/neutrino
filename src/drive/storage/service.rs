@@ -471,7 +471,7 @@ impl StorageService {
             self.commit_new_version(owner_id, file_id, temp_path, size_bytes, true, label)?;
 
         let now = Utc::now().naive_utc();
-        self.repo.update_file_content(
+        let file = self.repo.update_file_content(
             file_id,
             owner_id,
             UpdateFileContent {
@@ -481,7 +481,10 @@ impl StorageService {
             },
         )?;
 
-        Ok(FileVersionResponse::from(version))
+        Ok(FileVersionResponse {
+            content_version: Some(file.content_version),
+            ..FileVersionResponse::from(version)
+        })
     }
 
     pub fn list_versions(
@@ -1556,8 +1559,13 @@ mod tests {
         service.store().ensure_user_dir(&user.user_id).expect("mkdir");
         let temp = service.store().temp_upload(&user.user_id, "autosave");
         std::fs::write(temp.path(), b"new frame").expect("stage");
+        // Guarded with the number the named save answered with, as the editor's next save is.
+        let check = ContentVersionCheck {
+            expected: named.content_version,
+            force: false,
+        };
         service
-            .autosave(&file.id, temp.path(), 9, ContentVersionCheck::UNCHECKED)
+            .autosave(&file.id, temp.path(), 9, check)
             .expect("autosave");
         temp.commit();
 

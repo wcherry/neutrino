@@ -1,16 +1,19 @@
 use actix_web::{get, web, HttpRequest, HttpResponse};
-use actix_ws::AggregatedMessage;
+use actix_ws::{AggregatedMessage, CloseCode, CloseReason};
 use futures_util::StreamExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tracing::{error, warn};
+use tracing::warn;
 use yrs::updates::decoder::Decode;
 use yrs::{ReadTxn, StateVector, Transact, Update};
 
 use crate::diagrams::collab::repository::DiagramCollabRepository;
-use crate::diagrams::collab::state::{DiagramCollabState, DiagramRoom};
+use crate::diagrams::collab::state::DiagramCollabState;
 use crate::shared::collab_protocol::{read_var_bytes, read_varint, write_var_bytes, write_varint};
 use crate::shared::live_access::{FileAccess, LiveAccess};
+use crate::shared::live_room::{
+    file_version_question, read_file_version, CLOSE_REPLACED, MESSAGE_FILE_VERSION,
+};
 use crate::shared::TokenService;
 
 fn encode_sync_step2(update: &[u8]) -> Vec<u8> {
@@ -34,6 +37,7 @@ static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 enum ParsedMessage {
     SyncStep1(Vec<u8>),
     Update(Vec<u8>),
+    FileVersion(i32), // the file version this client's copy holds
     Awareness(Vec<u8>),
 }
 
@@ -52,6 +56,7 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
             }
         }
         1 => Some(ParsedMessage::Awareness(rest.to_vec())),
+        MESSAGE_FILE_VERSION => read_file_version(rest).map(ParsedMessage::FileVersion),
         _ => None,
     }
 }
@@ -96,28 +101,24 @@ pub async fn diagram_collab_ws(
         Err(refusal) => return Ok(refusal),
     };
 
-    let room = collab_state.get_or_create_room(&file_id);
-
-    if room.session_count.load(Ordering::SeqCst) == 0 {
-        if let Some(saved_bytes) = collab_repo.load_state(&file_id) {
-            if let Ok(update) = Update::decode_v1(&saved_bytes) {
-                let mut txn = room.doc.transact_mut();
-                let _ = txn.apply_update(update);
-            }
-        }
-    }
-
-    room.session_count.fetch_add(1, Ordering::SeqCst);
+    // The room's copy only stands while it holds the file as it is now (shared/live_room.rs).
+    let joined = collab_state
+        .join(&file_id, collab_repo.get_ref(), (0, file_version_question()), || live.file_version())
+        .await;
+    let room = match joined {
+        Ok(room) => room,
+        Err(refusal) => return Ok(refusal),
+    };
     let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::SeqCst);
 
     let (response, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
 
-    let room_clone = room.clone();
     let file_id_clone = file_id.clone();
-    let repo_clone = collab_repo.get_ref().clone();
 
     actix_web::rt::spawn(async move {
-        let mut rx = room_clone.tx.subscribe();
+        // Held until the socket ends; giving it up is what leaves the room.
+        let room = room;
+        let mut rx = room.tx.subscribe();
         let mut stream = msg_stream
             .max_frame_size(8 * 1024 * 1024)
             .aggregate_continuations()
@@ -126,21 +127,16 @@ pub async fn diagram_collab_ws(
         // Before anything else, so a follower's editor never offers its copy to the room.
         if let Some(notice) = live.read_only_notice() {
             if session.binary(notice).await.is_err() {
-                decrement_and_save(&room_clone, &repo_clone, &file_id_clone).await;
                 return;
             }
         }
 
-        let initial_state = {
-            let txn = room_clone.doc.transact();
-            txn.encode_state_as_update_v1(&StateVector::default())
-        };
+        let initial_state = room.state();
         if session
             .binary(encode_sync_step2(&initial_state))
             .await
             .is_err()
         {
-            decrement_and_save(&room_clone, &repo_clone, &file_id_clone).await;
             return;
         }
 
@@ -160,7 +156,7 @@ pub async fn diagram_collab_ws(
                                     let reply = {
                                         let client_sv = StateVector::decode_v1(&sv_bytes)
                                             .unwrap_or_default();
-                                        let txn = room_clone.doc.transact();
+                                        let txn = room.doc.transact();
                                         let update = txn.encode_state_as_update_v1(&client_sv);
                                         encode_sync_step2(&update)
                                     };
@@ -185,7 +181,7 @@ pub async fn diagram_collab_ws(
                                         }
                                     }
                                     {
-                                        let mut txn = room_clone.doc.transact_mut();
+                                        let mut txn = room.doc.transact_mut();
                                         match Update::decode_v1(&update_bytes) {
                                             Ok(update) => {
                                                 if let Err(e) = txn.apply_update(update) {
@@ -197,13 +193,23 @@ pub async fn diagram_collab_ws(
                                             }
                                         }
                                     }
-                                    let _ = room_clone.tx.send((session_id, encode_update(&update_bytes)));
+                                    let _ = room.tx.send((session_id, encode_update(&update_bytes)));
+                                }
+                                Some(ParsedMessage::FileVersion(version)) => {
+                                    match live.may_write().await {
+                                        Ok(true) => room.holds_version(version),
+                                        Ok(false) => {}
+                                        Err(reason) => {
+                                            closing = Some(reason);
+                                            break;
+                                        }
+                                    }
                                 }
                                 Some(ParsedMessage::Awareness(awareness_bytes)) => {
                                     let mut msg = Vec::new();
                                     write_varint(&mut msg, 1);
                                     msg.extend_from_slice(&awareness_bytes);
-                                    let _ = room_clone.tx.send((session_id, msg));
+                                    let _ = room.tx.send((session_id, msg));
                                 }
                                 None => {
                                     warn!("Unknown WS message format for diagram {}", file_id_clone);
@@ -218,6 +224,13 @@ pub async fn diagram_collab_ws(
                         Some(Ok(AggregatedMessage::Close(_))) => break,
                         _ => {}
                     }
+                }
+                _ = room.replaced() => {
+                    closing = Some(CloseReason {
+                        code: CloseCode::Other(CLOSE_REPLACED),
+                        description: Some("The file was changed elsewhere".into()),
+                    });
+                    break;
                 }
                 _ = live.due() => {
                     if let Err(reason) = live.recheck().await {
@@ -246,27 +259,9 @@ pub async fn diagram_collab_ws(
         if let Some(reason) = closing {
             let _ = session.close(Some(reason)).await;
         }
-        decrement_and_save(&room_clone, &repo_clone, &file_id_clone).await;
     });
 
     Ok(response)
-}
-
-async fn decrement_and_save(
-    room: &Arc<DiagramRoom>,
-    repo: &Arc<DiagramCollabRepository>,
-    file_id: &str,
-) {
-    let prev = room.session_count.fetch_sub(1, Ordering::SeqCst);
-    if prev == 1 {
-        let state_bytes = {
-            let txn = room.doc.transact();
-            txn.encode_state_as_update_v1(&StateVector::default())
-        };
-        if let Err(e) = repo.save_state(file_id, state_bytes) {
-            error!("Failed to persist Yjs state for diagram {}: {}", file_id, e);
-        }
-    }
 }
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
