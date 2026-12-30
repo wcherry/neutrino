@@ -133,7 +133,7 @@ save on every keystroke someone else makes.
 
 ### The relay (`src/relay/`, migrations `00164` and `00168`)
 
-`GET /api/v1/relay/{fileId}?token=<jwt>` upgrades to a WebSocket of JSON text frames. Every
+`GET /api/v1/relay/{fileId}` upgrades to a WebSocket of JSON text frames. Every
 `data` field is base64 of `encryptFile(kind ‖ payload, fileKey)`, the existing v0 secretstream
 format with a fresh header per frame. The first plaintext byte is the kind: `1` for a Yjs update,
 `2` for presence. Because no new primitive is involved, the other crypto implementations need no

@@ -177,12 +177,12 @@ impl Server {
     }
 
     /// The handshake's status, and the socket if it was let in.
-    async fn dial(&self, app: &str, file: &str, query: &str) -> (u16, Socket) {
-        self.dial_path(&format!("{app}/{file}/ws{query}")).await
+    async fn dial(&self, app: &str, file: &str, token: &str) -> (u16, Socket) {
+        self.dial_path(&format!("{app}/{file}/ws"), token).await
     }
 
-    async fn dial_path(&self, path: &str) -> (u16, Socket) {
-        let (head, socket) = self.handshake(path, "").await;
+    async fn dial_path(&self, path: &str, token: &str) -> (u16, Socket) {
+        let (head, socket) = self.handshake(path, &format!("Authorization: Bearer {token}\r\n")).await;
         (head[9..12].parse().expect("status"), socket)
     }
 
@@ -203,16 +203,14 @@ impl Server {
     }
 
     async fn join(&self, app: &str, user: &str) -> Socket {
-        let query = format!("?token={}", self.token(user));
-        let (status, socket) = self.dial(app, "file", &query).await;
+        let (status, socket) = self.dial(app, "file", &self.token(user)).await;
         assert_eq!(status, 101, "{user} on {app}");
         socket
     }
 
     /// `user` on the file's relay, having said `hello`; and the server's answer.
     async fn relay(&self, user: &str, epoch: i64) -> (Socket, Value) {
-        let path = format!("relay/file?token={}", self.token(user));
-        let (status, mut socket) = self.dial_path(&path).await;
+        let (status, mut socket) = self.dial_path("relay/file", &self.token(user)).await;
         assert_eq!(status, 101, "{user} on the relay");
         let answer = socket.ask(json!({"t": "hello", "since": 0, "epoch": epoch})).await;
         (socket, answer)
@@ -394,14 +392,15 @@ async fn every_socket_refuses_someone_without_access_to_the_file() {
     let s = Server::start().await;
     let (owner, stranger) = (s.token("owner"), s.token("stranger"));
     for app in SOCKETS {
-        assert_eq!(s.dial(app, "file", "").await.0, 401, "{app}, no token");
-        assert_eq!(s.dial(app, "file", "?token=nonsense").await.0, 401, "{app}, bad token");
+        let (head, _) = s.handshake(&format!("{app}/file/ws?token={owner}"), "").await;
+        assert!(head.starts_with("HTTP/1.1 401"), "{app}, a token in the address: {head}");
+        assert_eq!(s.dial(app, "file", "nonsense").await.0, 401, "{app}, bad token");
         for (file, token, what) in [
             ("file", &stranger, "a stranger"),
             ("nowhere", &owner, "no such file"),
             ("binned", &owner, "a file in the trash"),
         ] {
-            let (status, _) = s.dial(app, file, &format!("?token={token}")).await;
+            let (status, _) = s.dial(app, file, token).await;
             assert_eq!(status, 404, "{app}, {what}");
         }
         for user in ["owner", "editor", "viewer"] {
@@ -688,7 +687,8 @@ async fn giving_up_while_joining_leaves_no_one_behind() {
 async fn a_failing_database_does_not_end_a_session_until_it_has_failed_for_a_while() {
     let s = Server::start().await;
     let req = TestRequest::get()
-        .uri(&format!("/docs/file/ws?token={}", s.token("editor")))
+        .uri("/docs/file/ws")
+        .insert_header(("Authorization", format!("Bearer {}", s.token("editor"))))
         .to_http_request();
     let mut live = LiveAccess::open(&req, "file", &s.tokens, &s.access)
         .await
@@ -717,7 +717,7 @@ fn update(id: &str) -> Value {
 #[actix_web::test]
 async fn the_relay_serves_documents_and_diagrams_and_nothing_else_new() {
     let server = Server::start().await;
-    let path = format!("relay/file?token={}", server.token("editor"));
+    let token = server.token("editor");
     use crate::drive::storage::native_types::{DIAGRAM, DOCX, DOTX, LIST, PPTX, XLSX};
     for (mime, status) in [
         (LIST, 101),
@@ -730,7 +730,7 @@ async fn the_relay_serves_documents_and_diagrams_and_nothing_else_new() {
         ("text/plain", 404),
     ] {
         server.set_kind(mime);
-        assert_eq!(server.dial_path(&path).await.0, status, "{mime}");
+        assert_eq!(server.dial_path("relay/file", &token).await.0, status, "{mime}");
     }
     server.handle.stop(false).await;
 }
