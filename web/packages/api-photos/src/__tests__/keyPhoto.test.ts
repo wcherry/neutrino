@@ -86,9 +86,6 @@ class FakeDrive {
       },
       imageThumbnail: async (_plain, mime) => `thumb-of-${mime}`,
       clipThumbnail: async (_plain, at) => `clip-thumb-at-${at}`,
-      resetDerivedData: async (photoId) => {
-        this.log.push(`reset ${photoId}`);
-      },
     };
   }
 }
@@ -167,7 +164,6 @@ describe('applyKeyPhoto', () => {
       'write clip',
       'write still',
       'record photo-1',
-      'reset photo-1',
     ]);
   });
 

@@ -18,7 +18,6 @@ import {
   storageApi,
 } from '@neutrino/api-drive';
 import type { KeyPhotoDeps } from './keyPhoto';
-import type { ListFacesResponse } from './index';
 
 export interface KeyPhotoDepsOptions {
   userId: string;
@@ -71,13 +70,5 @@ export function createKeyPhotoDeps({ userId, imageThumbnail, clipThumbnail }: Ke
       request(`/api/v1/photos/${photoId}/metadata`, { method: 'PATCH', body: JSON.stringify(patch) }),
     imageThumbnail,
     clipThumbnail,
-    async resetDerivedData(photoId) {
-      // Face boxes were found on the old pixels. Drop them and ask again.
-      const { faces } = await request<ListFacesResponse>(`/api/v1/photos/${photoId}/faces`);
-      for (const face of faces) {
-        await request(`/api/v1/photos/${photoId}/faces/${face.id}`, { method: 'DELETE' });
-      }
-      await request(`/api/v1/photos/${photoId}/faces/detect`, { method: 'POST' });
-    },
   };
 }
