@@ -28,6 +28,7 @@ vi.mock('@neutrino/api-core', () => ({
   BASE_URL: '',
   buildQuery: () => '',
   contentVersionQuery: () => '',
+  createImageLoader: () => (src: string) => src,
 }));
 
 /** null stands for a locked session — the state that must refuse to write. */
@@ -35,6 +36,8 @@ let keyPair: { publicKey: Uint8Array; secretKey: Uint8Array } | null = null;
 let activeVersion: number | null = 3;
 
 vi.mock('@neutrino/e2e-crypto', () => ({
+  sealThumbnail: (image: Uint8Array) => image,
+  toBase64: (bytes: Uint8Array) => `sealed(${new TextDecoder().decode(bytes)})`,
   initSodium: () => Promise.resolve(),
   loadKeyPair: () => keyPair,
   activeKeyVersion: () => activeVersion,
@@ -83,7 +86,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   keyPair = { publicKey: new Uint8Array(32).fill(1), secretKey: new Uint8Array(32).fill(2) };
   activeVersion = 3;
-  generateThumbnail.mockResolvedValue('thumb-b64');
+  generateThumbnail.mockResolvedValue(btoa('thumb'));
   mockRequest.mockResolvedValue({ id: 'file-1' });
 });
 
@@ -157,7 +160,7 @@ describe('uploadDriveFile', () => {
     expect(fd.get('mime_type')).toBe('image/png');
     // The server holds ciphertext and cannot make a preview of it, so a Drive
     // file without a client-made thumbnail is a blank tile in the grid.
-    expect(fd.get('thumbnail_b64')).toBe('thumb-b64');
+    expect(fd.get('thumbnail_b64')).toBe('sealed(thumb)');
     expect((fd.get('file') as File).type).toBe('application/octet-stream');
   });
 

@@ -117,7 +117,9 @@ pub async fn broadcast_drive_changes(
     req: ServiceRequest,
     next: Next<impl MessageBody>,
 ) -> Result<ServiceResponse<impl MessageBody>, Error> {
-    let kind = if is_mutating(req.method()) {
+    // Sealing a thumbnail that was already there changes nothing anyone sees, and a client does
+    // it to every old file in turn.
+    let kind = if is_mutating(req.method()) && req.query_string() != "same_picture=true" {
         signal_for(req.path())
     } else {
         None
@@ -258,6 +260,19 @@ mod tests {
             let parsed: serde_json::Value = serde_json::from_str(&signal).expect("valid json");
             assert_eq!(parsed["type"], DRIVE_CHANGED_TYPE);
             assert!(parsed["originClientId"].is_null());
+        }
+
+        #[actix_web::test]
+        async fn sealing_the_same_thumbnail_signals_nothing() {
+            let h = harness();
+            let (mut rx, _slot) = h.hub.subscribe(USER);
+            let app = service!(h);
+            let req = test::TestRequest::post()
+                .uri("/api/v1/drive/files/upload?same_picture=true")
+                .insert_header(("Authorization", format!("Bearer {}", token(&h))))
+                .to_request();
+            assert!(test::call_service(&app, req).await.status().is_success());
+            assert!(received(&mut rx).is_none());
         }
 
         /// The echo path: the tab that made the change is named on the signal, so it can skip a
