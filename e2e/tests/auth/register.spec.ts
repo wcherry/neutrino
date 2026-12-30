@@ -36,9 +36,11 @@ test.describe('Register', () => {
     await expect(page).toHaveURL(/\/drive/, { timeout: 15_000 });
 
     const accessToken = await page.evaluate(() => localStorage.getItem('access_token'));
-    const refreshToken = await page.evaluate(() => localStorage.getItem('refresh_token'));
     expect(accessToken).toBeTruthy();
-    expect(refreshToken).toBeTruthy();
+    // The refresh token is a cookie no script can read.
+    expect(await page.evaluate(() => localStorage.getItem('refresh_token'))).toBeNull();
+    const cookie = (await page.context().cookies(`${BASE_URL}/api/v1/auth`)).find((c) => c.name === 'neutrino_session');
+    expect(cookie).toMatchObject({ httpOnly: true, sameSite: 'Strict', path: '/api/v1/auth' });
   });
 
   test('duplicate email — shows error message', async ({ page, request }) => {

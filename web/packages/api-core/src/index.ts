@@ -8,6 +8,8 @@ export {
   clearAuthAndRedirect,
   refreshTokens,
   refreshTokensOnce,
+  sessionCookieHeader,
+  storeTokens,
   request,
   buildQuery,
   listEveryDriveFile,

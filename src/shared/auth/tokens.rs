@@ -130,6 +130,10 @@ impl TokenService {
     pub fn access_expiry_secs(&self) -> u64 {
         self.access_expiry_secs
     }
+
+    pub fn refresh_expiry_secs(&self) -> u64 {
+        self.refresh_expiry_secs
+    }
 }
 
 pub fn hash_token(token: &str) -> String {

@@ -1,4 +1,11 @@
-import { request, ApiClientError, refreshTokens, refreshTokensOnce } from '@neutrino/api-core';
+import {
+  request,
+  ApiClientError,
+  refreshTokens,
+  refreshTokensOnce,
+  sessionCookieHeader,
+  storeTokens,
+} from '@neutrino/api-core';
 import { emitAuthChanged } from './authEvents';
 import type {
   RegisterRequest,
@@ -146,7 +153,7 @@ export const authApi = {
   async login(body: LoginRequest): Promise<AuthTokens> {
     const tokens = await request<AuthTokens & { requiresTwoFactor?: boolean }>(
       '/api/v1/auth/login',
-      { method: 'POST', body: JSON.stringify(body) },
+      { method: 'POST', body: JSON.stringify(body), headers: sessionCookieHeader() },
       // A refusal is about what was typed, not an old session to refresh and
       // try again with, which would count as a second wrong try.
       { auth: 'none' },
@@ -159,8 +166,7 @@ export const authApi = {
       );
     }
     if (typeof window !== 'undefined') {
-      localStorage.setItem('access_token', tokens.accessToken);
-      localStorage.setItem('refresh_token', tokens.refreshToken);
+      storeTokens(tokens);
       // `AuthProvider` mounted before this token existed — tell it to load the
       // profile, or every `useAuth()` consumer stays signed-out until a reload.
       emitAuthChanged();
@@ -178,12 +184,6 @@ export const authApi = {
    * signing the user out — see `refreshTokens`.
    */
   async refresh(refreshToken?: string): Promise<AuthTokens> {
-    const token =
-      refreshToken ??
-      (typeof window !== 'undefined' ? localStorage.getItem('refresh_token') : null);
-    if (!token || token === 'undefined' || token === 'null') {
-      throw new ApiClientError(401, 'NO_REFRESH_TOKEN', 'No refresh token available');
-    }
     const tokens = refreshToken ? await refreshTokens(refreshToken) : await refreshTokensOnce();
     if (!tokens) {
       throw new ApiClientError(401, 'REFRESH_FAILED', 'Unable to refresh session');
@@ -193,7 +193,17 @@ export const authApi = {
 
   async logout(): Promise<void> {
     try {
-      await request<void>('/api/v1/auth/logout', { method: 'POST' });
+      await request<void>(
+        '/api/v1/auth/logout',
+        {
+          method: 'POST',
+          headers: sessionCookieHeader(),
+          body: JSON.stringify({ refreshToken: localStorage.getItem('refresh_token') ?? undefined }),
+        },
+        { auth: 'none', responseType: 'none' },
+      );
+    } catch {
+      // Offline, say. Signing out here still has to work; the session ends on its own later.
     } finally {
       if (typeof window !== 'undefined') {
         localStorage.removeItem('access_token');

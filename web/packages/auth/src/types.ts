@@ -74,7 +74,8 @@ export interface ResetPasswordRequest {
 
 export interface AuthTokens {
   accessToken: string;
-  refreshToken: string;
+  /** Absent when the server put it in a cookie, which it does for the web app. */
+  refreshToken?: string;
   tokenType: string;
   expiresIn: number;
 }

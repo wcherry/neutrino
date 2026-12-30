@@ -17,7 +17,7 @@ use super::email::{compose_verify, VERIFY_SUBJECT};
 use super::policy::{VerificationMode, GRACE_DAYS};
 use super::repository::EmailVerificationRepository;
 use super::service::*;
-use crate::auth::dto::{LoginRequest, RefreshRequest, RegisterRequest};
+use crate::auth::dto::{LoginRequest, RegisterRequest};
 use crate::auth::password_policy::PasswordPolicyRepository;
 use crate::auth::password_reset::repository::PasswordResetRepository;
 use crate::auth::password_reset::service::PasswordResetService;
@@ -132,7 +132,7 @@ fn sign_in(fx: &Fx, mode: VerificationMode) -> Result<String, ApiError> {
             None,
             None,
         )
-        .map(|r| r.auth.expect("no two-factor").refresh_token)
+        .map(|r| r.auth.expect("no two-factor").refresh_token.unwrap())
 }
 
 fn read_outbox(path: &PathBuf) -> Vec<serde_json::Value> {
@@ -302,7 +302,7 @@ fn sign_in_and_refresh_are_refused_after_the_grace_period() {
     age(&fx, GRACE_DAYS);
     assert_eq!(code(sign_in(&fx, VerificationMode::Enforce).unwrap_err()), "EMAIL_NOT_VERIFIED");
     let err = auth(&fx.pool, fx.users.clone(), VerificationMode::Enforce)
-        .refresh(RefreshRequest { refresh_token: refresh })
+        .refresh(&refresh)
         .unwrap_err();
     assert_eq!(code(err), "EMAIL_NOT_VERIFIED");
     // Soft never blocks.

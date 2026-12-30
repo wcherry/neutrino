@@ -12,6 +12,8 @@ const post = vi.fn();
 vi.mock('@neutrino/api-core', () => ({
   request: (path: string) => post(path),
   refreshTokens: vi.fn(),
+  sessionCookieHeader: () => ({}),
+  storeTokens: (t: { accessToken: string }) => localStorage.setItem('access_token', t.accessToken),
   ApiClientError: class extends Error {},
 }));
 vi.mock('@neutrino/e2e-crypto', () => ({ clearSession: vi.fn() }));
