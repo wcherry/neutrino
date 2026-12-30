@@ -62,6 +62,9 @@ const optionalVars = [
   { name: 'CORS_ALLOWED_ORIGINS', default: '(none)', desc: 'Other websites whose pages may use this server’s API, separated by commas. The web app and every Neutrino app work without it.' },
   { name: 'JWT_ACCESS_EXPIRY_SECS', default: '900', desc: 'Access token lifetime in seconds.' },
   { name: 'JWT_REFRESH_EXPIRY_SECS', default: '604800', desc: 'Refresh token lifetime in seconds. Defaults to 7 days.' },
+  { name: 'BACKUP_DIR', default: '(none)', desc: 'Folder for backups, best on another disk. Without it, backups are only made by hand. See Backups.' },
+  { name: 'BACKUP_INTERVAL_HOURS', default: '24', desc: 'Hours between scheduled backups. 0 turns the schedule off and keeps the copy made before an upgrade.' },
+  { name: 'BACKUP_KEEP', default: '7', desc: 'How many backups to keep. Older ones are deleted.' },
   { name: 'JOBS_PER_WORKER', default: '4', desc: 'Maximum concurrent background jobs per worker.' },
   { name: 'FACE_MODEL_PATH', default: 'models/seeta_fd_frontal_v1.0.bin', desc: 'Face-detection model, read by the worker at startup. Already set correctly inside the Docker image; a binary install needs the file on disk and this pointed at it.' },
   { name: 'GOOGLE_CLIENT_ID', default: '(optional)', desc: 'Google OAuth client ID, for calendar sync.' },
@@ -451,26 +454,29 @@ sudo systemctl status neutrino-worker`}</Code>
           <section id="backups" className={styles.block}>
             <h2 className={styles.h2}>Backups</h2>
             <p className={styles.p}>
-              There are two things to back up: the SQLite database and the storage
-              directory. The database runs in WAL mode, so copying the file while the
-              server is running can capture a torn state — use
-              <code className={styles.inlineCode}>sqlite3 .backup</code>, which takes a
-              consistent snapshot without stopping anything.
+              A backup holds the database and every file. Making one is safe while the server
+              is running, and files that haven&apos;t changed since the last one take no extra
+              space. Mount a folder on another disk, such as{' '}
+              <code className={styles.inlineCode}>-v /mnt/backups:/backups</code>, and set{' '}
+              <code className={styles.inlineCode}>BACKUP_DIR=/backups</code> to have one made
+              every day, with the last seven kept. <strong>Admin → Disk Space</strong> shows when
+              the last one was made. The database is also copied there before an upgrade changes it.
             </p>
-            <Code>{`#!/bin/sh
-set -eu
-STAMP="$(date +%Y%m%d-%H%M%S)"
-DEST="/backups/neutrino/$STAMP"
-mkdir -p "$DEST"
+            <Code>{`# Make one now, and check the newest is complete
+docker exec neutrino neutrino backup
+docker exec neutrino neutrino verify /backups
 
-# Consistent database snapshot, safe while the server is running
-sqlite3 /var/lib/neutrino/neutrino.db ".backup '$DEST/neutrino.db'"
-
-# File contents
-rsync -a --delete /var/lib/neutrino/storage/ "$DEST/storage/"
-
-# Keep the last 14 days
-find /backups/neutrino -maxdepth 1 -mtime +14 -type d -exec rm -rf {} +`}</Code>
+# Restore the newest into a new, empty install
+docker compose run --rm neutrino neutrino restore /backups
+docker compose up -d`}</Code>
+            <p className={styles.p}>
+              To go back to an earlier backup on the same server, stop it first and add{' '}
+              <code className={styles.inlineCode}>--replace</code>. That moves the current data
+              aside rather than deleting it. With a binary install, run the same commands as{' '}
+              <code className={styles.inlineCode}>/opt/neutrino/neutrino backup</code> with the
+              settings from <code className={styles.inlineCode}>neutrino.env</code>, and add the
+              backup folder to <code className={styles.inlineCode}>ReadWritePaths</code>.
+            </p>
             <p className={styles.p}>
               Back up your <code className={styles.inlineCode}>JWT_SECRET</code> and
               <code className={styles.inlineCode}>WORKER_SECRET</code> alongside the data.

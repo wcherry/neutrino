@@ -22,6 +22,7 @@ use utoipa_swagger_ui::SwaggerUi;
 
 mod auth;
 mod calendar;
+mod backup;
 mod config;
 mod diagrams;
 mod docs;
@@ -302,6 +303,11 @@ async fn main() -> std::io::Result<()> {
         ),
     }
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = backup::command(&args) {
+        std::process::exit(code);
+    }
+
     let config = config::Config::from_env().unwrap_or_else(|e| {
         eprintln!("Configuration error: {}", e);
         std::process::exit(1);
@@ -310,6 +316,21 @@ async fn main() -> std::io::Result<()> {
     let _log_guard = init_logging(&config.log_level, config.log_path.clone());
 
     info!("Starting Neutrino unified service");
+
+    let install = backup::Install {
+        database: config.database_url.clone().into(),
+        storage: config.storage_path.clone().into(),
+    };
+    if let (Some(root), true) = (&config.backup_dir, install.database.is_file()) {
+        match backup::before_migrating(&install.database, root) {
+            Ok(Some(copy)) => info!("Copied the database to {} before upgrading it", copy.display()),
+            Ok(None) => {}
+            Err(e) => {
+                error!("The database needs upgrading, but it could not be backed up first. {e}. Fix that, or unset BACKUP_DIR to upgrade without a copy");
+                std::process::exit(1);
+            }
+        }
+    }
 
     // ── Unified database pool ────────────────────────────────────────────────
 
@@ -970,9 +991,13 @@ async fn main() -> std::io::Result<()> {
             registry: drive_service_registry.clone(),
         });
 
+    let backups = backup::Schedule::new(install, config.backup_dir.clone(), config.backup_interval_hours, config.backup_keep);
+    tokio::spawn(backups.clone().run());
+
     let drive_admin_svc = Arc::new(AdminDashboardService::new(config.storage_path.clone()));
     let drive_admin_state = web::Data::new(drive::admin::api::AdminDashboardState {
         service: drive_admin_svc,
+        backups: backups.clone(),
         service_registry: drive_service_registry,
     });
 
