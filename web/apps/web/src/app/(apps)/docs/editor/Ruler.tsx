@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useId } from 'react';
 import styles from './Ruler.module.css';
 
 const RULER_THICKNESS = 20;   // horizontal ruler height
@@ -83,41 +83,23 @@ export interface VerticalRulerProps {
   totalPages: number;
 }
 
-export function VerticalRuler({ pageHeightPx, marginTopPx, marginBottomPx, gapPx = 0, totalPages }: VerticalRulerProps) {
+/**
+ * One page's ruler, repeated down the whole document as a pattern. Drawn out, a long document's was
+ * thousands of elements, and adding them was most of the wait for it to open.
+ */
+export const VerticalRuler = React.memo(function VerticalRuler({ pageHeightPx, marginTopPx, marginBottomPx, gapPx = 0, totalPages }: VerticalRulerProps) {
+  const patternId = useId();
   const contentHeightPx = pageHeightPx - marginTopPx - marginBottomPx;
   const stride = pageHeightPx + gapPx;
   const totalHeight = totalPages * stride - gapPx;
   const ticks: React.ReactNode[] = [];
-  const segments: React.ReactNode[] = [];
 
   // Text is centered at x=10, well clear of tick marks which start at x=18 (w=10)
   const TEXT_X = 10;
 
-  for (let p = 0; p < totalPages; p++) {
-    const top = p * stride;
-    segments.push(
-      <rect key={`tm${p}`} x={0} y={top}                              width={V_RULER_THICKNESS} height={marginTopPx}    fill="#e8eaed" />,
-      <rect key={`ct${p}`} x={0} y={top + marginTopPx}                width={V_RULER_THICKNESS} height={contentHeightPx} fill="#ffffff" />,
-      <rect key={`bm${p}`} x={0} y={top + marginTopPx + contentHeightPx} width={V_RULER_THICKNESS} height={marginBottomPx} fill="#e8eaed" />,
-    );
-  }
-
-  const totalTicks = Math.ceil(totalHeight / TICK_SPACING);
-  for (let i = 0; i <= totalTicks; i++) {
+  for (let i = 0; i * TICK_SPACING <= pageHeightPx; i++) {
     const y = i * TICK_SPACING;
-    if (y > totalHeight) break;
-
-    const pageIdx = Math.floor(y / stride);
-    const posInPage = y - pageIdx * stride;
-    // Inside the gap between two sheets there is no page to measure against.
-    if (posInPage > pageHeightPx) continue;
-    const tickInPage = Math.round(posInPage / TICK_SPACING);
-
-    let w: number;
-    if (tickInPage % TICKS_PER_INCH === 0) w = 10;
-    else if (tickInPage % 4 === 0) w = 6;
-    else if (tickInPage % 2 === 0) w = 4;
-    else w = 2;
+    const w = hTickHeight(i);
 
     ticks.push(
       <line
@@ -129,8 +111,7 @@ export function VerticalRuler({ pageHeightPx, marginTopPx, marginBottomPx, gapPx
       />
     );
 
-    if (tickInPage > 0 && tickInPage % TICKS_PER_INCH === 0) {
-      const inch = tickInPage / TICKS_PER_INCH;
+    if (i > 0 && i % TICKS_PER_INCH === 0) {
       ticks.push(
         <text
           key={`n${i}`}
@@ -143,7 +124,7 @@ export function VerticalRuler({ pageHeightPx, marginTopPx, marginBottomPx, gapPx
           fill="#3c4043"
           fontFamily="Arial, sans-serif"
         >
-          {inch}
+          {i / TICKS_PER_INCH}
         </text>
       );
     }
@@ -152,9 +133,16 @@ export function VerticalRuler({ pageHeightPx, marginTopPx, marginBottomPx, gapPx
   return (
     <div className={styles.vRulerOuter} style={{ height: totalHeight }}>
       <svg width={V_RULER_THICKNESS} height={totalHeight} style={{ display: 'block' }}>
-        {segments}
-        {ticks}
+        <defs>
+          <pattern id={patternId} patternUnits="userSpaceOnUse" width={V_RULER_THICKNESS} height={stride}>
+            <rect y={0} width={V_RULER_THICKNESS} height={marginTopPx} fill="#e8eaed" />
+            <rect y={marginTopPx} width={V_RULER_THICKNESS} height={contentHeightPx} fill="#ffffff" />
+            <rect y={marginTopPx + contentHeightPx} width={V_RULER_THICKNESS} height={marginBottomPx} fill="#e8eaed" />
+            {ticks}
+          </pattern>
+        </defs>
+        <rect width={V_RULER_THICKNESS} height={totalHeight} fill={`url(#${patternId})`} />
       </svg>
     </div>
   );
-}
+});
