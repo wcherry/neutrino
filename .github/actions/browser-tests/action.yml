@@ -28,7 +28,7 @@ runs:
         load: true
         tags: neutrino:test
         # Read from the cache the publish build writes, and leave that build as its only writer.
-        cache-from: type=gha
+        cache-from: type=gha,scope=x86_64
     - name: Secrets for the test stack (fresh each run; never the deployment's)
       shell: bash
       run: |

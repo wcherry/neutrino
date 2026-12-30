@@ -270,16 +270,16 @@ docker compose logs -f neutrino`}</Code>
             <h2 className={styles.h2}>Install from a binary</h2>
             <p className={styles.p}>
               If you would rather not run Docker, grab a release, give it a config and run
-              it under systemd. The binary needs the built web app on disk and pointed at
-              by <code className={styles.inlineCode}>WEB_DIR</code>.
+              it under systemd. The download holds the server, the worker, the web app and
+              the face-detection model. It runs on Debian 12, Ubuntu 24.04 and anything
+              newer, with OpenSSL 3 installed.
             </p>
-            <Code>{`# Fetch the latest release for your platform — the server and the worker
-curl -fsSL -o neutrino \\
-  ${GITHUB_URL}/releases/latest/download/neutrino-linux-x86_64
-curl -fsSL -o neutrino-worker \\
-  ${GITHUB_URL}/releases/latest/download/neutrino-worker-linux-x86_64
-chmod +x neutrino neutrino-worker
-sudo mv neutrino neutrino-worker /usr/local/bin/
+            <Code>{`# Fetch the latest release and check it arrived intact
+ARCH=$(uname -m)   # x86_64 or aarch64
+curl -fsSLO ${GITHUB_URL}/releases/latest/download/neutrino-linux-$ARCH.tar.gz
+curl -fsSLO ${GITHUB_URL}/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+sudo tar -xzf neutrino-linux-$ARCH.tar.gz -C /opt
 
 # Somewhere for state to live
 sudo mkdir -p /var/lib/neutrino/storage
@@ -293,7 +293,8 @@ sudo chown -R neutrino:neutrino /var/lib/neutrino`}</Code>
 WORKER_SECRET=replace-me-too
 DATABASE_URL=/var/lib/neutrino/neutrino.db
 STORAGE_PATH=/var/lib/neutrino/storage
-WEB_DIR=/usr/local/share/neutrino/web
+WEB_DIR=/opt/neutrino/web
+FACE_MODEL_PATH=/opt/neutrino/models/seeta_fd_frontal_v1.0.bin
 PUBLIC_URL=https://neutrino.example.com
 PORT=8080
 LOG_LEVEL=info`}</Code>
@@ -306,7 +307,7 @@ Wants=network-online.target
 User=neutrino
 Group=neutrino
 EnvironmentFile=/etc/neutrino/neutrino.env
-ExecStart=/usr/local/bin/neutrino
+ExecStart=/opt/neutrino/neutrino
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -337,7 +338,7 @@ Requires=neutrino.service
 User=neutrino
 Group=neutrino
 EnvironmentFile=/etc/neutrino/neutrino.env
-ExecStart=/usr/local/bin/neutrino-worker
+ExecStart=/opt/neutrino/neutrino-worker
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -350,9 +351,9 @@ WantedBy=multi-user.target`}</Code>
             <Code>{`sudo systemctl enable --now neutrino-worker
 sudo systemctl status neutrino-worker`}</Code>
             <p className={styles.p}>
-              The worker needs the face-detection model on disk — point
-              <code className={styles.inlineCode}>FACE_MODEL_PATH</code> at it in the same
-              environment file, or the worker exits on startup saying it could not load it.
+              The worker reads the face-detection model that{' '}
+              <code className={styles.inlineCode}>FACE_MODEL_PATH</code> points at, and exits
+              on startup if it can&apos;t load it.
             </p>
           </section>
 
@@ -484,18 +485,24 @@ find /backups/neutrino -maxdepth 1 -mtime +14 -type d -exec rm -rf {} +`}</Code>
             <p className={styles.p}>
               Migrations are embedded in the binary and run on startup, so an upgrade is
               pull, restart, done. Take a backup first — migrations move forward only, and
-              there is no downgrade path.
+              there is no downgrade path. <code className={styles.inlineCode}>latest</code> is
+              the newest build. To stay on one release instead, use its tag, such as{' '}
+              <code className={styles.inlineCode}>ghcr.io/wcherry/neutrino:v1.0.0</code>; release
+              images are kept, and older builds in between are not.
             </p>
             <Code>{`# Back up first (see above), then:
 docker compose pull
 docker compose up -d
 
 # Or for a binary install:
-sudo systemctl stop neutrino
-sudo curl -fsSL -o /usr/local/bin/neutrino \\
-  ${GITHUB_URL}/releases/latest/download/neutrino-linux-x86_64
-sudo chmod +x /usr/local/bin/neutrino
-sudo systemctl start neutrino`}</Code>
+ARCH=$(uname -m)
+curl -fsSLO ${GITHUB_URL}/releases/latest/download/neutrino-linux-$ARCH.tar.gz
+curl -fsSLO ${GITHUB_URL}/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+sudo systemctl stop neutrino-worker neutrino
+sudo rm -rf /opt/neutrino
+sudo tar -xzf neutrino-linux-$ARCH.tar.gz -C /opt
+sudo systemctl start neutrino neutrino-worker`}</Code>
           </section>
 
           <section id="troubleshooting" className={styles.block}>
