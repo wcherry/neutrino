@@ -146,10 +146,11 @@ export default function CalendarPage() {
   const updateCalendar = useMutation({
     mutationFn: ({ id, req }: { id: string; req: UpdateCalendarRequest }) => calendarApi.updateCalendar(id, req),
     // Shown at once: a show/hide that waited on the server would feel broken.
-    onMutate: async ({ id, req }) => {
+    onMutate: ({ id, req }) => {
       setCalendarError(null);
-      // A list on its way still has the old value and would put it back.
-      await qc.cancelQueries({ queryKey: ['calendars'] });
+      // A list on its way still has the old value and would put it back. Not awaited: the box must
+      // tick in the same frame it was clicked.
+      void qc.cancelQueries({ queryKey: ['calendars'] });
       const previous = qc.getQueryData<{ calendars: CalendarResponse[] }>(['calendars']);
       qc.setQueryData<{ calendars: CalendarResponse[] }>(['calendars'], (old) =>
         old && { calendars: old.calendars.map((c) => (c.id === id ? { ...c, ...req } : c)) });
