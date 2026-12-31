@@ -16,6 +16,7 @@ fn provider_look(provider: &str) -> (&'static str, &'static str) {
     match provider {
         "google" => ("Google Calendar", "#16a34a"),
         "outlook" => ("Outlook Calendar", "#0ea5e9"),
+        "yahoo" => ("Yahoo Calendar", "#7c3aed"),
         _ => ("Apple Calendar", "#f97316"),
     }
 }

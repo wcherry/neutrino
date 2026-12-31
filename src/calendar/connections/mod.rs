@@ -1,5 +1,5 @@
 pub mod api;
-pub mod apple;
+pub mod caldav;
 pub mod dto;
 pub mod google;
 pub mod model;

@@ -4,6 +4,7 @@ export const PROVIDER_LABELS: Record<ConnectionProvider, string> = {
   google: 'Google Calendar',
   outlook: 'Outlook / Microsoft 365',
   apple: 'Apple Calendar (iCloud)',
+  yahoo: 'Yahoo Calendar',
 };
 
 /**

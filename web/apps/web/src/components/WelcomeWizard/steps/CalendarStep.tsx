@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * Step 5: one row for each calendar provider the app can connect (Google, Outlook, Apple iCloud),
- * with the same connect flows as Settings › Calendar. Google and Outlook connect by leaving the
+ * Step 5: one row for each calendar provider the app can connect (Google, Outlook, Apple iCloud,
+ * Yahoo), with the same connect flows as Settings › Calendar. Google and Outlook connect by leaving the
  * app for the provider's sign-in page and coming back, so the wizard notes which step to reopen on.
  */
 
@@ -10,19 +10,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Link2 } from 'lucide-react';
 import { Button, useToast } from '@neutrino/ui';
-import { calendarApi, type ConnectionProvider, type CreateAppleConnectionRequest } from '@/lib/api';
+import { calendarApi, type ConnectionProvider, type CreateAppleConnectionRequest, type CreateYahooConnectionRequest } from '@/lib/api';
 import { AppleConnectModal } from '@/app/(apps)/settings/AppleConnectModal';
+import { YahooConnectModal } from '@/app/(apps)/settings/YahooConnectModal';
 import { PROVIDER_LABELS, connectFailureMessage } from '@/app/(apps)/settings/connectErrors';
 import { rememberReturnStep } from '../autoStart';
 import { useStep } from '../stepApi';
 import styles from './Steps.module.css';
 
-const PROVIDERS: ConnectionProvider[] = ['google', 'outlook', 'apple'];
+const PROVIDERS: ConnectionProvider[] = ['google', 'outlook', 'apple', 'yahoo'];
 
 const DESCRIPTIONS: Record<ConnectionProvider, string> = {
   google: 'Sync via Google Calendar API',
   outlook: 'Sync via Microsoft Graph API',
   apple: 'Sync via CalDAV',
+  yahoo: 'Sync via CalDAV',
 };
 
 export function CalendarStep() {
@@ -30,6 +32,7 @@ export function CalendarStep() {
   const qc = useQueryClient();
   const toast = useToast();
   const [appleOpen, setAppleOpen] = useState(false);
+  const [yahooOpen, setYahooOpen] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ['calendar-connections'],
@@ -71,10 +74,21 @@ export function CalendarStep() {
     },
     onError: (err) => toast.error(connectFailureMessage('apple', err)),
   });
+  const connectYahoo = useMutation({
+    mutationFn: (req: CreateYahooConnectionRequest) => calendarApi.connectYahoo(req),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['calendar-connections'] });
+      void qc.invalidateQueries({ queryKey: ['calendars'] });
+      setYahooOpen(false);
+      markDone();
+    },
+    onError: (err) => toast.error(connectFailureMessage('yahoo', err)),
+  });
 
   const connect = (provider: ConnectionProvider) => {
     if (provider === 'google') connectGoogle.mutate();
     else if (provider === 'outlook') connectOutlook.mutate();
+    else if (provider === 'yahoo') setYahooOpen(true);
     else setAppleOpen(true);
   };
   const pending = (provider: ConnectionProvider) =>
@@ -120,6 +134,13 @@ export function CalendarStep() {
           onClose={() => setAppleOpen(false)}
           onConnect={(req) => connectApple.mutate(req)}
           isPending={connectApple.isPending}
+        />
+      )}
+      {yahooOpen && (
+        <YahooConnectModal
+          onClose={() => setYahooOpen(false)}
+          onConnect={(req) => connectYahoo.mutate(req)}
+          isPending={connectYahoo.isPending}
         />
       )}
     </div>

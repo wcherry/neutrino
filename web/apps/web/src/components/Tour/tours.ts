@@ -352,7 +352,7 @@ export const CALENDAR_TOUR: TourDefinition = {
     {
       target: 'calendar-calendars',
       title: 'Your calendars',
-      body: 'Tick a calendar to show or hide its events, and use its swatch to recolour it. Calendars you connect from Google, Outlook or Apple in Settings show here, and Add holidays… adds a country’s public holidays.',
+      body: 'Tick a calendar to show or hide its events, and use its swatch to recolour it. Calendars you connect from Google, Outlook, Apple or Yahoo in Settings show here, and Add holidays… adds a country’s public holidays.',
       placement: 'left',
     },
     {
