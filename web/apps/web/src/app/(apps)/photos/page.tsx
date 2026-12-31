@@ -26,16 +26,17 @@ import {
 import {
   photosApi,
   albumsApi,
-  personsApi,
-  facesApi,
   storageApi,
   uploadEncryptedFile,
   type PhotoResponse,
   type AlbumResponse,
-  type PersonResponse,
   type MemoryYear,
 } from '@/lib/api';
-import { readAutoFaceDetect } from '@/hooks/usePhotoSettings';
+import { usePhotoSettings } from '@/hooks/usePhotoSettings';
+import { mergePeople, rejectSuggestion, removeFace, renamePerson, setPersonAlbum } from '@/lib/people/edits';
+import { suggestionsFor } from '@/lib/people/grouping';
+import { LIBRARY_KEY, usePeople } from '@/lib/people/usePeople';
+import { facesIn, isPasserBy, photosWith, type PersonView } from '@/lib/people/view';
 import {
   generateThumbnail,
   generateVideoThumbnail,
@@ -51,7 +52,9 @@ import { MotionPhotoMedia } from './MotionPhotoMedia';
 import { useMotionLinkBackfill } from './useMotionLinkBackfill';
 import { PhotoInfoPanel } from './PhotoInfoPanel';
 import { PersonPhotosPanel } from './PersonPhotosPanel';
-import { SuggestionsPanel, SuggestionsBadge } from './SuggestionsPanel';
+import { openQuestions, SuggestionsPanel, SuggestionsBadge } from './SuggestionsPanel';
+import { FaceCrop } from './FaceCrop';
+import { PeopleScan } from './PeopleScan';
 import styles from './page.module.css';
 
 type FilterTab = 'all' | 'favorites' | 'archive' | 'albums' | 'people' | 'memories';
@@ -197,33 +200,25 @@ function AlbumCard({ album }: { album: AlbumResponse }) {
   );
 }
 
-function PersonCard({ person, onClick }: { person: PersonResponse; onClick: () => void }) {
-  const faces = person.faces ?? [];
+function PersonAlbumCard({ person, onClick }: { person: PersonView; onClick: () => void }) {
   return (
-    <div className={styles.personCard} onClick={onClick}>
-      <div className={styles.personFaceStrip}>
-        {faces.length === 0 ? (
-          <div className={styles.personAvatarPlaceholder}>
-            <Users size={28} />
-          </div>
-        ) : (
-          faces.slice(0, 6).map((face) => {
-            const src = face.thumbnail && face.thumbnailMimeType
-              ? `data:${face.thumbnailMimeType};base64,${face.thumbnail}`
-              : null;
-            return src ? (
-              <img key={face.id} src={src} alt="" className={styles.personFaceThumb} />
-            ) : (
-              <div key={face.id} className={styles.personFaceThumbPlaceholder}>
-                <Users size={14} />
-              </div>
-            );
-          })
-        )}
-      </div>
-      <p className={styles.personName}>{person.name ?? 'Unknown person'}</p>
-      <p className={styles.personCount}>{person.faceCount} {person.faceCount === 1 ? 'photo' : 'photos'}</p>
-    </div>
+    <button type="button" className={`${styles.albumCard} ${styles.personAlbum}`} onClick={onClick}>
+      <FaceCrop face={person.faces[0]} className={styles.albumCover} />
+      <span className={styles.albumInfo}>
+        <span className={styles.albumTitle}>Photos of {person.name ?? 'an unnamed person'}</span>
+        <span className={styles.albumCount}>{person.photos.length} {person.photos.length === 1 ? 'photo' : 'photos'}</span>
+      </span>
+    </button>
+  );
+}
+
+function PersonCard({ person, onClick }: { person: PersonView; onClick: () => void }) {
+  return (
+    <button type="button" className={styles.personCard} onClick={onClick}>
+      <FaceCrop face={person.faces[0]} className={styles.personPortrait} />
+      <span className={styles.personName}>{person.name ?? 'Unknown person'}</span>
+      <span className={styles.personCount}>{person.photos.length} {person.photos.length === 1 ? 'photo' : 'photos'}</span>
+    </button>
   );
 }
 
@@ -247,7 +242,18 @@ export default function PhotosPage() {
   const [newAlbumTitle, setNewAlbumTitle] = useState('');
   const [showNewAlbum, setShowNewAlbum] = useState(false);
   const [selectedItem, setSelectedItem] = useState<LibraryItem | null>(null);
-  const [selectedPerson, setSelectedPerson] = useState<PersonResponse | null>(null);
+  const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
+  const { autoFaceDetect, setAutoFaceDetect } = usePhotoSettings();
+  const people = usePeople(currentUser?.id, autoFaceDetect);
+  const { everybody } = people;
+  const [showPassersBy, setShowPassersBy] = useState(false);
+  const passersBy = everybody.filter(isPasserBy).length;
+  const persons = everybody.filter((p) => !isPasserBy(p));
+  const selectedPerson = everybody.find((p) => p.id === selectedPersonId) ?? null;
+  const questions = React.useMemo(
+    () => (people.doc ? openQuestions(suggestionsFor(people.doc), everybody) : []),
+    [people.doc, everybody],
+  );
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   // Photo info, a person's photos and face suggestions are tabs in a right rail
@@ -276,12 +282,10 @@ export default function PhotosPage() {
   }
 
   const photosQuery = useQuery({
-    queryKey: ['photos', activeTab, includePersonIds, excludePersonIds],
+    queryKey: ['photos', activeTab],
     queryFn: () => {
       if (activeTab === 'favorites') return photosApi.listPhotos({ starredOnly: true });
       if (activeTab === 'archive') return photosApi.listPhotos({ archivedOnly: true });
-      if (includePersonIds.length > 0 || excludePersonIds.length > 0)
-        return photosApi.listPhotos({ personIds: includePersonIds, excludePersonIds });
       return photosApi.listPhotos();
     },
     enabled: activeTab !== 'albums' && activeTab !== 'people',
@@ -300,12 +304,6 @@ export default function PhotosPage() {
     queryKey: ['albums'],
     queryFn: () => albumsApi.listAlbums(),
     enabled: activeTab === 'albums',
-  });
-
-  // Always fetch persons so they're available for the filter bar.
-  const personsQuery = useQuery({
-    queryKey: ['persons'],
-    queryFn: () => personsApi.listPersons(),
   });
 
   const memoriesQuery = useQuery({
@@ -378,17 +376,12 @@ export default function PhotosPage() {
       );
       return photosApi.registerPhoto({ fileId: fileItem.id, metadata });
     },
-    onSuccess: (photo) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['photos'] });
       queryClient.invalidateQueries({ queryKey: ['photo-motion'] });
+      queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
       setUploadProgress(null);
       setUploadError(null);
-      // If the user opted in, kick off background face detection for the new photo.
-      if (photo?.id && readAutoFaceDetect()) {
-        facesApi
-          .detectFaces(photo.id)
-          .catch((err) => console.warn('[photos] auto face-detect failed', err));
-      }
     },
     onError: (err) => {
       setUploadError(err instanceof Error ? err.message : 'Upload failed');
@@ -418,7 +411,10 @@ export default function PhotosPage() {
   const trashMutation = useMutation({
     mutationFn: async (photo: PhotoResponse) =>
       photosApi.trashPhoto((await photosApi.ensureRegistered(photo)).id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['photos'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['photos'] });
+      queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+    },
   });
 
   const createAlbumMutation = useMutation({
@@ -445,7 +441,14 @@ export default function PhotosPage() {
     setShowUploadModal(false);
   }, [uploadMutation]);
 
-  const photoList = photosQuery.data?.photos;
+  const listed = photosQuery.data?.photos;
+  const filtering = activeTab === 'all' && includePersonIds.length + excludePersonIds.length > 0;
+  const photoList = React.useMemo(
+    () => (filtering
+      ? photosWith(everybody, includePersonIds, excludePersonIds, people.library).filter((p) => !p.isArchived)
+      : listed),
+    [filtering, listed, everybody, includePersonIds, excludePersonIds, people.library],
+  );
   const motionFiles = motionQuery.data;
   // Memoised on the query results themselves, empty fallbacks included, because
   // a tile holds its motion clip against this object's identity: rebuilding the
@@ -457,11 +460,12 @@ export default function PhotosPage() {
   // Write `device.liveVideoFileID` for pairs found by identifier or stem, so the iOS apps can play
   // and save back what the web pairs on its own (agent_docs/live-photos.md).
   useMotionLinkBackfill(items);
-  const albums = albumsQuery.data?.albums ?? [];
-  const persons = personsQuery.data?.persons ?? [];
+  // The server's albums of a person are from when it kept the names; the user's own are here now.
+  const albums = (albumsQuery.data?.albums ?? []).filter((a) => !a.personId);
+  const personAlbums = everybody.filter((p) => p.album);
   const memories = memoriesQuery.data?.memories ?? [];
   const isLoading =
-    (activeTab === 'people' ? personsQuery.isLoading : false) ||
+    (activeTab === 'people' && people.status === 'loading') ||
     (activeTab === 'albums' ? albumsQuery.isLoading : false) ||
     (activeTab === 'memories' ? memoriesQuery.isLoading : false) ||
     (['all', 'favorites', 'archive'].includes(activeTab) ? photosQuery.isLoading : false);
@@ -489,6 +493,8 @@ export default function PhotosPage() {
           motion={selectedItem.motion}
           isMotionPhoto={selectedItem.isMotionPhoto}
           subtype={selectedItem.subtype}
+          faces={people.doc?.photos[selectedItem.photo.fileId] && facesIn(people.doc, selectedItem.photo)}
+          nameOf={(id) => people.doc?.people[id]?.name}
         />
       ) : (
         <p className={styles.panelEmpty}>Choose Info on a photo to see its details here.</p>
@@ -501,22 +507,25 @@ export default function PhotosPage() {
       side: 'right',
       content: selectedPerson ? (
         <PersonPhotosPanel
+          key={selectedPerson.id}
           person={selectedPerson}
-          allPersons={persons}
-          onPersonUpdated={(updated) => {
-            setSelectedPerson(updated);
-            queryClient.invalidateQueries({ queryKey: ['persons'] });
-          }}
-          onPersonDeleted={() => {
-            setSelectedPerson(null);
-            queryClient.invalidateQueries({ queryKey: ['persons'] });
-          }}
+          everybody={persons}
+          onRename={(name) => people.edit((doc, now) => renamePerson(doc, selectedPerson.id, name, now))}
+          onMerge={(from) => people.edit((doc, now) => mergePeople(doc, selectedPerson.id, from.id, now))}
+          onRemoveFace={(faceId) => people.edit((doc, now) => removeFace(doc, faceId, now, () => crypto.randomUUID()))}
+          onAlbum={(album) => people.edit((doc, now) => setPersonAlbum(doc, selectedPerson.id, album, now))}
         />
       ) : (
         <p className={styles.panelEmpty}>Pick a person under People to see their photos here.</p>
       ),
     },
-    { id: 'suggestions', title: 'Suggestions', icon: <Sparkles size={14} />, side: 'right', content: <SuggestionsPanel /> },
+    { id: 'suggestions', title: 'Suggestions', icon: <Sparkles size={14} />, side: 'right', content: (
+      <SuggestionsPanel
+        questions={questions}
+        onAccept={({ from, to }) => people.edit((doc, now) => mergePeople(doc, to.id, from.id, now))}
+        onReject={({ from, to }) => people.edit((doc, now) => rejectSuggestion(doc, from.id, to.id, now))}
+      />
+    ) },
   ];
   return (
     <PanelRail
@@ -528,7 +537,7 @@ export default function PhotosPage() {
         // Collapsing info or a person clears that selection, as closing the panel did.
         const open = (id: string) => !!next.floating[id] || next.rails.right?.expanded === id;
         if (selectedItem && !open('info')) setSelectedItem(null);
-        if (selectedPerson && !open('person')) setSelectedPerson(null);
+        if (selectedPerson && !open('person')) setSelectedPersonId(null);
       }}
       className={styles.panelHost}
     >
@@ -559,7 +568,7 @@ export default function PhotosPage() {
             >
               Suggestions
             </Button>
-            <SuggestionsBadge />
+            <SuggestionsBadge count={questions.length} />
           </div>
           <Button
             variant="secondary"
@@ -689,10 +698,6 @@ export default function PhotosPage() {
                     <div className={styles.filterDropdownEmpty}>No matches</div>
                   ) : (
                     filteredPersonSuggestions.map((p) => {
-                      const src =
-                        p.coverThumbnail && p.coverThumbnailMimeType
-                          ? `data:${p.coverThumbnailMimeType};base64,${p.coverThumbnail}`
-                          : null;
                       return (
                         <div key={p.id} style={{ display: 'flex', gap: 0 }}>
                           <button
@@ -704,13 +709,7 @@ export default function PhotosPage() {
                               setPersonFilterSearch('');
                             }}
                           >
-                            {src ? (
-                              <img src={src} alt="" className={styles.filterDropdownAvatar} />
-                            ) : (
-                              <div className={styles.filterDropdownAvatarPlaceholder}>
-                                <Users size={12} />
-                              </div>
-                            )}
+                            <FaceCrop face={p.faces[0]} className={styles.filterDropdownAvatar} />
                             <span>{p.name ?? 'Unknown person'}</span>
                           </button>
                           <button
@@ -763,21 +762,22 @@ export default function PhotosPage() {
         </div>
       ) : activeTab === 'people' ? (
         <div className={styles.peopleSection}>
-          {persons.length === 0 ? (
-            <div className={styles.emptyState}>
-              <Users size={48} className={styles.emptyIcon} />
-              <p>No people detected yet. Upload photos and face detection will group them here.</p>
-            </div>
-          ) : (
+          <PeopleScan people={people} on={autoFaceDetect} onTurnOn={() => setAutoFaceDetect(true)} />
+          {everybody.length > 0 && (
             <div className={styles.personGrid}>
-              {persons.map((person) => (
+              {(showPassersBy ? everybody : persons).map((person) => (
                 <PersonCard
                   key={person.id}
                   person={person}
-                  onClick={() => setSelectedPerson((prev) => prev?.id === person.id ? null : person)}
+                  onClick={() => setSelectedPersonId((prev) => (prev === person.id ? null : person.id))}
                 />
               ))}
             </div>
+          )}
+          {passersBy > 0 && (
+            <Button variant="ghost" onClick={() => setShowPassersBy((v) => !v)}>
+              {showPassersBy ? 'Hide people seen in one photo' : `Show ${passersBy} seen in one photo`}
+            </Button>
           )}
         </div>
       ) : activeTab === 'albums' ? (
@@ -813,13 +813,16 @@ export default function PhotosPage() {
             )}
           </div>
 
-          {albums.length === 0 ? (
+          {albums.length + personAlbums.length === 0 ? (
             <div className={styles.emptyState}>
               <FolderOpen size={48} className={styles.emptyIcon} />
               <p>No albums yet. Create one to organize your photos.</p>
             </div>
           ) : (
             <div className={styles.albumGrid}>
+              {personAlbums.map((person) => (
+                <PersonAlbumCard key={person.id} person={person} onClick={() => setSelectedPersonId(person.id)} />
+              ))}
               {albums.map((album) => (
                 <AlbumCard key={album.id} album={album} />
               ))}

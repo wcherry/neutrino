@@ -2,16 +2,15 @@ use crate::jobs::dto::CreateJobRequest;
 use crate::jobs::service::JobsService;
 use crate::photos::faces::{
     dto::{
-        DetectFacesResponse, FaceBoundingBox, FaceResponse, ListFacesResponse, SaveFaceRequest,
+        DetectFacesResponse, FaceBoundingBox, FaceResponse, ListFacesResponse,
         UpdateFaceRequest,
     },
-    model::{FaceChanges, FaceRecord, NewFaceRecord},
+    model::{FaceChanges, FaceRecord},
     repository::FacesRepository,
 };
 use crate::photos::photos::repository::PhotosRepository;
 use crate::shared::ApiError;
 use std::sync::Arc;
-use uuid::Uuid;
 
 /// Job type the background worker handles for face detection.
 const FACE_SCAN_JOB_TYPE: &str = "face_scan";
@@ -115,43 +114,6 @@ impl FacesService {
             return Err(ApiError::new(403, "FORBIDDEN", "Access denied"));
         }
         Ok(())
-    }
-
-    /// Called by the worker to persist a detected face.
-    pub fn save_face(
-        &self,
-        photo_id: &str,
-        req: SaveFaceRequest,
-    ) -> Result<FaceResponse, ApiError> {
-        // Verify the photo exists (including deleted, so worker can still write to trashed photos).
-        self.photos_repo.get_photo_including_deleted(photo_id)?;
-
-        let bounding_box_json = serde_json::to_string(&req.bounding_box)
-            .map_err(|_| ApiError::internal("Failed to serialize bounding box"))?;
-
-        let embedding_json = req
-            .embedding
-            .as_ref()
-            .map(|e| serde_json::to_string(e))
-            .transpose()
-            .map_err(|_| ApiError::internal("Failed to serialize embedding"))?;
-
-        let id = Uuid::new_v4().to_string();
-        let now = chrono::Utc::now().naive_utc();
-
-        let new_face = NewFaceRecord {
-            id: &id,
-            photo_id,
-            bounding_box: &bounding_box_json,
-            thumbnail: req.thumbnail.as_deref(),
-            thumbnail_mime_type: req.thumbnail_mime_type.as_deref(),
-            person_id: None,
-            embedding: embedding_json.as_deref(),
-            created_at: now,
-        };
-
-        let face = self.repo.insert_face(new_face)?;
-        Ok(self.to_response(face))
     }
 
     /// List faces detected in a photo. Caller must own the photo.

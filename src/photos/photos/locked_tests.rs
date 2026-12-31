@@ -82,8 +82,6 @@ impl World {
             photos: PhotosService::new(
                 photos_repo.clone(),
                 Arc::new(DriveClient::new(storage.clone(), permissions.clone(), fs_repo.clone())),
-                "http://127.0.0.1:1".into(),
-                String::new(),
             ),
             albums: AlbumsService::new(Arc::new(AlbumsRepository::new(pool.clone())), photos_repo),
             persons: PersonsService::new(

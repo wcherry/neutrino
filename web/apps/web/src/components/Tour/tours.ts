@@ -305,7 +305,7 @@ export const PHOTOS_TOUR: TourDefinition = {
     {
       target: 'photos-collections',
       title: 'Albums, People and Memories',
-      body: 'Albums you put together, People that face detection groups for you, and Memories: photos from years past.',
+      body: 'Albums you put together, People your device finds in your photos, and Memories: photos from years past.',
       placement: 'bottom',
     },
     {

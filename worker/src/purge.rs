@@ -116,6 +116,7 @@ const USER_OWNED_TABLES: &[(&str, &str)] = &[
     ("tags", "user_id"),
     ("user_quotas", "user_id"),
     ("search_index_snapshots", "user_id"),
+    ("photo_people", "user_id"),
     // Editors and personalisation
     ("slide_themes", "user_id"),
     ("custom_themes", "user_id"),
@@ -294,7 +295,7 @@ fn purge_account(
     })
 }
 
-/// Removes the user's blob directory.
+/// Removes the user's blob directory, and their sealed documents in the private store.
 ///
 /// The store lays every user's bytes out under `{storage_root}/{user_id}`,
 /// versions included (`{user_id}/versions/{file_id}/{version_id}`), so one
@@ -313,15 +314,23 @@ fn delete_stored_files(storage_root: &Path, user_id: &str) {
         return;
     }
 
-    let dir: PathBuf = storage_root.join(user_id);
-    match std::fs::remove_dir_all(&dir) {
-        Ok(()) => tracing::info!(user = %user_id, path = %dir.display(), "purge: removed stored files"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => tracing::error!(
-            user = %user_id,
-            path = %dir.display(),
-            "purge: could not remove stored files: {e}",
-        ),
+    // The last two are what the user's devices keep on the server sealed: the search index, and who
+    // is in their photos.
+    let private = storage_root.join(".Private");
+    for dir in [
+        storage_root.join(user_id),
+        private.join("search").join(user_id),
+        private.join("photo-people").join(user_id),
+    ] {
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => tracing::info!(user = %user_id, path = %dir.display(), "purge: removed stored files"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::error!(
+                user = %user_id,
+                path = %dir.display(),
+                "purge: could not remove stored files: {e}",
+            ),
+        }
     }
 }
 
@@ -507,12 +516,19 @@ mod tests {
         let blobs = db.dir.join("blobby");
         std::fs::create_dir_all(blobs.join("versions/file-1")).expect("make blob dirs");
         std::fs::write(blobs.join("file-1"), b"ciphertext").expect("write blob");
+        let private = db.dir.join(".Private");
+        for dir in ["search/blobby", "photo-people/blobby", "photo-people/somebody-else"] {
+            std::fs::create_dir_all(private.join(dir)).expect("make private dirs");
+        }
 
         sweep(&db.pool, &db.dir).expect("sweep");
 
         // Rows without bytes would leave the storage volume growing forever
         // with nothing left to say who the files belonged to.
         assert!(!blobs.exists(), "the purged account's blob directory survived");
+        assert!(!private.join("search/blobby").exists());
+        assert!(!private.join("photo-people/blobby").exists());
+        assert!(private.join("photo-people/somebody-else").exists());
     }
 
     #[test]

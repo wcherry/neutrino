@@ -1,44 +1,29 @@
 'use client';
 
 import React from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Sparkles, Check, X, Users, ChevronRight } from 'lucide-react';
-import { suggestionsApi, type SuggestionResponse } from '@/lib/api';
+import { Sparkles, Check, X, ChevronRight } from 'lucide-react';
+import type { Suggestion } from '@/lib/people/grouping';
+import type { PersonView } from '@/lib/people/view';
+import { FaceCrop } from './FaceCrop';
 import styles from './SuggestionsPanel.module.css';
 
 function SuggestionCard({
-  suggestion,
+  from,
+  to,
+  confidence,
   onAccept,
   onReject,
-  accepting,
-  rejecting,
 }: {
-  suggestion: SuggestionResponse;
+  from: PersonView;
+  to: PersonView;
+  confidence: number;
   onAccept: () => void;
   onReject: () => void;
-  accepting: boolean;
-  rejecting: boolean;
 }) {
-  const faceSrc =
-    suggestion.faceThumbnail && suggestion.faceThumbnailMimeType
-      ? `data:${suggestion.faceThumbnailMimeType};base64,${suggestion.faceThumbnail}`
-      : null;
-  const personSrc =
-    suggestion.personThumbnail && suggestion.personThumbnailMimeType
-      ? `data:${suggestion.personThumbnailMimeType};base64,${suggestion.personThumbnail}`
-      : null;
-  const confidence = Math.round(suggestion.confidence * 100);
-
   return (
     <div className={styles.card}>
       <div className={styles.cardFaceSection}>
-        {faceSrc ? (
-          <img src={faceSrc} alt="Detected face" className={styles.faceThumbnail} />
-        ) : (
-          <div className={styles.facePlaceholder}>
-            <Users size={20} />
-          </div>
-        )}
+        <FaceCrop face={from.faces[0]} alt="The face in question" className={styles.faceThumbnail} />
       </div>
 
       <div className={styles.cardArrow}>
@@ -46,33 +31,25 @@ function SuggestionCard({
       </div>
 
       <div className={styles.cardPersonSection}>
-        {personSrc ? (
-          <img src={personSrc} alt={suggestion.personName ?? 'Person'} className={styles.personThumbnail} />
-        ) : (
-          <div className={styles.personPlaceholder}>
-            <Users size={20} />
-          </div>
-        )}
+        <FaceCrop face={to.faces[0]} className={styles.personThumbnail} />
         <span className={styles.personName}>
-          {suggestion.personName ?? 'Unknown person'}
+          {to.name}
         </span>
-        <span className={styles.confidence}>{confidence}% match</span>
+        <span className={styles.confidence}>{Math.round(confidence * 100)}% match</span>
       </div>
 
       <div className={styles.cardActions}>
         <button
           className={styles.acceptBtn}
           onClick={onAccept}
-          disabled={accepting || rejecting}
-          title="Accept — assign this face to the person"
+          title={`Yes, this is ${to.name}`}
         >
           <Check size={14} />
         </button>
         <button
           className={styles.rejectBtn}
           onClick={onReject}
-          disabled={accepting || rejecting}
-          title="Reject — this is not the same person"
+          title={`No, this is not ${to.name}`}
         >
           <X size={14} />
         </button>
@@ -81,13 +58,19 @@ function SuggestionCard({
   );
 }
 
-export function SuggestionsBadge() {
-  const { data } = useQuery({
-    queryKey: ['suggestions'],
-    queryFn: () => suggestionsApi.listSuggestions(),
-    refetchInterval: 30_000,
+/** The questions that can be shown: both people still have a photo in the library. */
+export function openQuestions(suggestions: Suggestion[], everybody: PersonView[]) {
+  const by = new Map(everybody.map((p) => [p.id, p]));
+  return suggestions.flatMap((s) => {
+    const from = by.get(s.from);
+    const to = by.get(s.to);
+    return from && to ? [{ from, to, confidence: s.confidence }] : [];
   });
-  const count = data?.total ?? 0;
+}
+
+export type Question = ReturnType<typeof openQuestions>[number];
+
+export function SuggestionsBadge({ count }: { count: number }) {
   if (count === 0) return null;
   return (
     <span className={styles.badge} aria-label={`${count} suggestions`}>
@@ -96,58 +79,30 @@ export function SuggestionsBadge() {
   );
 }
 
-export function SuggestionsPanel() {
-  const queryClient = useQueryClient();
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['suggestions'],
-    queryFn: () => suggestionsApi.listSuggestions(),
-  });
-
-  const acceptMutation = useMutation({
-    mutationFn: (id: string) => suggestionsApi.acceptSuggestion(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['suggestions'] });
-      queryClient.invalidateQueries({ queryKey: ['photos'] });
-      queryClient.invalidateQueries({ queryKey: ['persons'] });
-    },
-  });
-
-  const rejectMutation = useMutation({
-    mutationFn: (id: string) => suggestionsApi.rejectSuggestion(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['suggestions'] }),
-  });
-
-  const suggestions = data?.suggestions ?? [];
-
+export function SuggestionsPanel({ questions, onAccept, onReject }: {
+  questions: Question[];
+  onAccept: (q: Question) => void;
+  onReject: (q: Question) => void;
+}) {
   return (
     <div className={styles.panel}>
 
       <p className={styles.panelHint}>
-        These faces may belong to people already in your library. Accept or reject each match.
+        These faces may belong to people you have named. Accept or reject each match.
       </p>
 
-      {isLoading ? (
-        <div className={styles.empty}>Loading…</div>
-      ) : suggestions.length === 0 ? (
+      {questions.length === 0 ? (
         <div className={styles.empty}>
           <Sparkles size={32} className={styles.emptyIcon} />
           <p>No suggestions right now.</p>
           <p className={styles.emptyHint}>
-            Upload more photos with known people and suggestions will appear here.
+            Name somebody under People, and faces that look like theirs will appear here.
           </p>
         </div>
       ) : (
         <div className={styles.list}>
-          {suggestions.map((s) => (
-            <SuggestionCard
-              key={s.id}
-              suggestion={s}
-              onAccept={() => acceptMutation.mutate(s.id)}
-              onReject={() => rejectMutation.mutate(s.id)}
-              accepting={acceptMutation.isPending && acceptMutation.variables === s.id}
-              rejecting={rejectMutation.isPending && rejectMutation.variables === s.id}
-            />
+          {questions.map((q) => (
+            <SuggestionCard key={q.from.id} {...q} onAccept={() => onAccept(q)} onReject={() => onReject(q)} />
           ))}
         </div>
       )}

@@ -21,26 +21,14 @@ use uuid::Uuid;
 pub struct PhotosService {
     repo: Arc<PhotosRepository>,
     drive: Arc<DriveClient>,
-    /// This server's own address (`Config::internal_url`), for queueing jobs.
-    internal_url: String,
-    worker_secret: String,
-    http: reqwest::Client,
     unlocks: Unlocks,
 }
 
 impl PhotosService {
-    pub fn new(
-        repo: Arc<PhotosRepository>,
-        drive: Arc<DriveClient>,
-        internal_url: String,
-        worker_secret: String,
-    ) -> Self {
+    pub fn new(repo: Arc<PhotosRepository>, drive: Arc<DriveClient>) -> Self {
         PhotosService {
             repo,
             drive,
-            internal_url,
-            worker_secret,
-            http: reqwest::Client::new(),
             unlocks: Unlocks::default(),
         }
     }
@@ -97,71 +85,7 @@ impl PhotosService {
         };
         let photo = self.repo.insert_photo(new_photo)?;
 
-        // Enqueue thumbnail + face detection jobs via drive API — failures are non-fatal.
-        if let Err(e) = self.enqueue_thumbnail_job(&req.file_id).await {
-            tracing::warn!(
-                "Failed to enqueue thumbnail job for file {}: {}",
-                req.file_id,
-                e
-            );
-        }
-        if let Err(e) = self
-            .enqueue_face_detect_job(&id, &req.file_id, &user.user_id)
-            .await
-        {
-            tracing::warn!("Failed to enqueue face_detect job for photo {}: {}", id, e);
-        }
-
         Ok(self.to_response(photo, Some(&file)))
-    }
-
-    async fn enqueue_face_detect_job(
-        &self,
-        photo_id: &str,
-        file_id: &str,
-        user_id: &str,
-    ) -> Result<(), String> {
-        let url = format!("{}/api/v1/jobs", self.internal_url);
-        let body = serde_json::json!({
-            "jobType": "face_detect",
-            "payload": { "photoId": photo_id, "fileId": file_id, "userId": user_id },
-            "timeoutSecs": 120
-        });
-        let resp = self
-            .http
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", self.worker_secret))
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("HTTP error: {}", e))?;
-        if resp.status().is_success() {
-            Ok(())
-        } else {
-            Err(format!("Drive jobs API returned {}", resp.status()))
-        }
-    }
-
-    async fn enqueue_thumbnail_job(&self, file_id: &str) -> Result<(), String> {
-        let url = format!("{}/api/v1/jobs", self.internal_url);
-        let body = serde_json::json!({
-            "jobType": "thumbnail",
-            "payload": { "fileId": file_id },
-            "timeoutSecs": 30
-        });
-        let resp = self
-            .http
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", self.worker_secret))
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("HTTP error: {}", e))?;
-        if resp.status().is_success() {
-            Ok(())
-        } else {
-            Err(format!("Drive jobs API returned {}", resp.status()))
-        }
     }
 
     pub async fn list_photos_by_person_filter(

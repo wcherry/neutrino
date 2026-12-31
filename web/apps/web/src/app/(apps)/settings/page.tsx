@@ -1156,9 +1156,10 @@ const qc = useQueryClient();
                 onChange={(e) => setAutoFaceDetect(e.target.checked)}
               />
               <div className={styles.checkInfo}>
-                <div className={styles.checkLabel}>Detect faces in new photos</div>
+                <div className={styles.checkLabel}>Find the people in my photos</div>
                 <div className={styles.checkDesc}>
-                  Automatically scan each newly uploaded photo for faces in the background.
+                  While Photos is open, this device looks for faces and groups them by person. Your photos
+                  never leave it unencrypted, and the names are encrypted too.
                 </div>
               </div>
             </label>
