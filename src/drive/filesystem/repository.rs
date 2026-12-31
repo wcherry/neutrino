@@ -6,7 +6,7 @@ use crate::drive::filesystem::model::{
 use crate::drive::storage::model::FileRecord;
 use crate::photos::photos::locked::{file_is_locked, file_is_not_locked};
 use crate::schema::{
-    diagram_yjs_state, doc_yjs_state, file_versions, files, folders, relay_heads, relay_updates,
+    file_versions, files, folders, relay_heads, relay_updates,
     shortcuts,
 };
 use crate::shared::{ApiError, ListQueryParams, OrderDirection, SqlPage};
@@ -96,16 +96,6 @@ fn delete_live_rows(conn: &mut SqliteConnection, files_going: &[&str]) -> Result
         .and_then(|_| {
             diesel::delete(relay_heads::table.filter(relay_heads::file_id.eq_any(ids())))
                 .execute(conn)
-        })
-        .and_then(|_| {
-            diesel::delete(doc_yjs_state::table.filter(doc_yjs_state::file_id.eq_any(ids())))
-                .execute(conn)
-        })
-        .and_then(|_| {
-            diesel::delete(
-                diagram_yjs_state::table.filter(diagram_yjs_state::file_id.eq_any(ids())),
-            )
-            .execute(conn)
         })
         .map_err(|e| {
             tracing::error!("DB delete live-editing rows error: {:?}", e);
@@ -2148,20 +2138,13 @@ mod tests {
         assert_eq!(version_ids(&repo, "recent"), vec!["recent-v1"]);
     }
 
-    const LIVE_TABLES: [&str; 4] = [
-        "relay_updates",
-        "relay_heads",
-        "doc_yjs_state",
-        "diagram_yjs_state",
-    ];
+    const LIVE_TABLES: [&str; 2] = ["relay_updates", "relay_heads"];
 
     /// One row for `file_id` in every table live editing keeps.
     fn insert_live_rows(conn: &mut SqliteConnection, file_id: &str) {
         for sql in [
             "INSERT INTO relay_updates (file_id, seq, sender_id, ciphertext) VALUES (?, 1, 'u', x'00')",
             "INSERT INTO relay_heads (file_id, last_seq) VALUES (?, 1)",
-            "INSERT INTO doc_yjs_state (file_id, state, updated_at) VALUES (?, x'00', CURRENT_TIMESTAMP)",
-            "INSERT INTO diagram_yjs_state (file_id, state, updated_at) VALUES (?, x'00', CURRENT_TIMESTAMP)",
         ] {
             diesel::sql_query(sql)
                 .bind::<diesel::sql_types::Text, _>(file_id)
@@ -2202,16 +2185,16 @@ mod tests {
         repo.trash_file("one", "user-1").unwrap();
         assert_eq!(left(&repo)[0].len(), 4, "the trash can still be undone");
         repo.permanently_delete_file("one", "user-1").unwrap();
-        assert_eq!(left(&repo), vec![vec!["emptied", "expired", "kept"]; 4]);
+        assert_eq!(left(&repo), vec![vec!["emptied", "expired", "kept"]; 2]);
 
         repo.trash_file("emptied", "user-1").unwrap();
         repo.empty_trash("user-1").unwrap();
-        assert_eq!(left(&repo), vec![vec!["expired", "kept"]; 4]);
+        assert_eq!(left(&repo), vec![vec!["expired", "kept"]; 2]);
 
         repo.trash_file("expired", "user-1").unwrap();
         let later = Utc::now().naive_utc() + Duration::days(1);
         repo.purge_expired_trash("user-1", later).unwrap();
-        assert_eq!(left(&repo), vec![vec!["kept"]; 4]);
+        assert_eq!(left(&repo), vec![vec!["kept"]; 2]);
     }
 
     #[test]
@@ -2223,13 +2206,18 @@ mod tests {
         insert_live_rows(&mut conn, "deleted long ago");
 
         use diesel::connection::SimpleConnection;
+        // The migration also clears these, which a later one drops.
+        conn.batch_execute(
+            "CREATE TABLE doc_yjs_state (file_id TEXT); CREATE TABLE diagram_yjs_state (file_id TEXT);",
+        )
+        .unwrap();
         let sql = |file: &str| {
             let dir = "migrations/00168_relay__2026-12-29-000001_relay_epochs";
             std::fs::read_to_string(format!("{}/{dir}/{file}.sql", env!("CARGO_MANIFEST_DIR"))).unwrap()
         };
         conn.batch_execute(&sql("down")).unwrap();
         conn.batch_execute(&sql("up")).unwrap();
-        assert_eq!(live_files(&mut conn), vec![vec!["kept"]; 4]);
+        assert_eq!(live_files(&mut conn), vec![vec!["kept"]; 2]);
     }
 
     /// #135 was reported as "`PRAGMA foreign_keys` is never enabled, so the

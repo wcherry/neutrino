@@ -4,3 +4,6 @@ pub mod api;
 pub mod protocol;
 pub mod repository;
 pub mod state;
+
+#[cfg(test)]
+mod socket_tests;
