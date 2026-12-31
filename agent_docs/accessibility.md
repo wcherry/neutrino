@@ -68,7 +68,7 @@ text size, and with motion reduced.
 
 | App | Check | How to run it |
 |---|---|---|
-| iPhone | `NeutrinoAudit` (in `neutrino_shared_ios`), Apple's accessibility audit over sign-in, registration, the key screens and every tab, at the usual and the largest text size. Each app has a `Neutrino<App>Audit` target of a few lines. | Part of the app's tests. The screens behind sign-in need a test server: `TEST_RUNNER_AUDIT_SERVER=http://localhost:8080 xcodebuild … test`, on a simulator where the app isn't signed in |
+| iPhone | `NeutrinoAudit` (in `neutrino_shared_ios`), Apple's accessibility audit over sign-in, registration, the key screens and every tab, at the usual and the largest text size. Each app has a `Neutrino<App>Audit` target of a few lines. | Its own scheme, apart from the unit tests: `TEST_RUNNER_AUDIT_SERVER=http://localhost:8080 xcodebuild test -scheme Neutrino<App>Audit …`, on a simulator where the app isn't signed in. Without a server only the screens before sign-in are checked |
 | Sheets and Slides, iPhone and Android | Unit tests of what the drawn grid and the slide say, and of the actions that replace dragging | with the app's tests |
 | Windows | axe over every screen and dialog, light, dark and at twice the size; tabs and dialogs by key press | `npm test` in `app/` |
 | Android, Mac | Android's lint, and nothing more. Neither has a system audit that a test can call as simply. | |
@@ -97,6 +97,7 @@ word, and its check for cut-off text reported so many rows that fit that it is t
 | Gap | Severity |
 |---|---|
 | No one has gone through the apps with VoiceOver, TalkBack or Narrator by ear, on a real device. | high until done |
+| Calendar's week view stops growing early, because seven columns don't fit larger text. The day view and the agenda do grow. | low |
 | The editors' toolbars (Docs, Sheets, Slides) keep their icon size at the largest text sizes. Their names are read. | low |
 | At the largest sizes, iOS shortens a long value in a settings menu ("Mon…paced"). VoiceOver reads it whole. | low |
 | Connecting objects and drawing freehand on a slide need a finger or a pointer. | medium |
