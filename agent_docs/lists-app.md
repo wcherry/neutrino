@@ -217,7 +217,21 @@ disabled. Others' edits still arrive live.
 browser contexts, with presence, edits both ways, concurrent adds converging, merge on save, and
 no typed text in relay frames or the stored file.
 
+## Phones
+
+Lists are a section of the Notes apps on iOS and Android (#398). An open list there is run by the web's own
+code, `lists/editor/phoneSession.ts` over `live.ts` and `RelayClient`, bundled as one script. The app does the
+requests, the socket, the encryption, the storage and the screen. `specs/lists/README.md` is the contract.
+
+A list is kept on the phone, encrypted with its own key like the stored file. It opens and can be changed without
+a signal. What wasn't sent goes out when the list is opened again, or when the app next has a connection: first
+over the relay, so an open window shows it at once, then into the stored list. Changes merge as they do between
+two browsers.
+
+A new list needs a connection, since its key has to be registered. Tags and other properties are kept, and
+can only be changed on the web.
+
 ## Not yet
 
-Mobile apps, server-side due-date reminders (which E2EE rules out without a client-side
+Server-side due-date reminders (which E2EE rules out without a client-side
 scheduler), and search inside item text (client-side only).
