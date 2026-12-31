@@ -4,6 +4,7 @@ export type {
   ProcessInfo,
   PathUsage,
   DiskUsageInfo,
+  BackupStatus,
   ServiceInfo,
   UpdateServiceRequest,
   AdminUser,

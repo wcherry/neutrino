@@ -1,6 +1,7 @@
 import { request } from '@neutrino/api-core';
 import type {
   ProcessInfo,
+  BackupStatus,
   DiskUsageInfo,
   ServiceInfo,
   AdminUser,
@@ -48,6 +49,11 @@ export const adminApi = {
    */
   async getDisk(): Promise<DiskUsageInfo> {
     return request<DiskUsageInfo>('/api/v1/admin/disk');
+  },
+
+  /** GET /api/v1/admin/backups */
+  async getBackups(): Promise<BackupStatus> {
+    return request<BackupStatus>('/api/v1/admin/backups');
   },
 
   /**

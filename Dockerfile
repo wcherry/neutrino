@@ -131,7 +131,8 @@ COPY --from=rust-builder /app/target/release/worker /usr/local/bin/worker
 COPY --from=web-builder /app/web/apps/web/out /app/web
 COPY entrypoint.sh /entrypoint.sh
 COPY start-all.sh /usr/local/bin/start-all
-RUN chmod +x /entrypoint.sh /usr/local/bin/start-all
+COPY neutrino.sh /usr/local/bin/neutrino
+RUN chmod +x /entrypoint.sh /usr/local/bin/start-all /usr/local/bin/neutrino
 
 # Facial-recognition model for the background worker.
 ARG FACE_MODEL_URL=https://github.com/atomashpolskiy/rustface/raw/master/model/seeta_fd_frontal_v1.0.bin
