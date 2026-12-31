@@ -111,9 +111,9 @@ describe('writePptx → readPptx', () => {
 /**
  * One deck, as each client writes it. The iOS app's tests hold copies of `web-deck.*` and check that they
  * read as the same deck. After a change to the format, `UPDATE_FIXTURES=1` rewrites those two here and
- * `FIXTURES=<folder>` makes the iOS tests write theirs (its README); then copy each to the other.
+ * `FIXTURES=<folder>` makes the iOS and the Android tests write theirs (their READMEs); then copy each to the other.
  */
-describe('with the iOS app', () => {
+describe('with the phone apps', () => {
   const fixture = (name: string) => path.resolve(__dirname, 'fixtures', name);
 
   it('has given it what this app writes', async () => {
@@ -126,8 +126,8 @@ describe('with the iOS app', () => {
     for (const name of Object.keys(now.files)) expect(await kept.file(name)!.async('text'), name).toBe(await now.file(name)!.async('text'));
   });
 
-  it('reads the same deck in what that app writes', async () => {
-    expect(plain(await readPptx(fs.readFileSync(fixture('ios-deck.pptx'))))).toEqual(plain(DECK));
+  it.each(['ios-deck.pptx', 'android-deck.pptx'])('reads the same deck in %s', async (name) => {
+    expect(plain(await readPptx(fs.readFileSync(fixture(name))))).toEqual(plain(DECK));
   });
 });
 
