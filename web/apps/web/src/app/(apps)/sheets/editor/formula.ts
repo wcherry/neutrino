@@ -313,8 +313,11 @@ type Token =
     | { type: 'EQ' } | { type: 'NEQ' } | { type: 'LT' } | { type: 'GT' }
     | { type: 'LTE' } | { type: 'GTE' };
 
-/** Something the engine can't calculate, as opposed to a mistake in the sheet. */
-class Unsupported extends Error {}
+/**
+ * Something the engine can't calculate, as opposed to a mistake in the sheet.
+ * Not an `Error`: a subclass of one can't be told from it in the phones' bundle (ES5).
+ */
+class Unsupported {}
 
 /**
  * Attempt to read a cell reference (e.g. "C4", "$AB$12") starting at position i
@@ -809,8 +812,8 @@ class FormulaParser {
             }
             case 'COUNT':  return allNums(...args).length;
             case 'COUNTA': return args.flatMap(a => strs(a)).filter(v => v !== '').length;
-            case 'MAX': { const ns = allNums(...args); return ns.length ? Math.max(...ns) : 0; }
-            case 'MIN': { const ns = allNums(...args); return ns.length ? Math.min(...ns) : 0; }
+            case 'MAX': { const ns = allNums(...args); return ns.length ? ns.reduce((a, b) => Math.max(a, b)) : 0; }
+            case 'MIN': { const ns = allNums(...args); return ns.length ? ns.reduce((a, b) => Math.min(a, b)) : 0; }
             case 'ROUND': {
                 const dp = num(args[1] ?? 0), f = Math.pow(10, dp);
                 return Math.round(num(args[0]) * f) / f;
@@ -1424,7 +1427,7 @@ export function formulaReachesCell(cellId: string, deps: string[], data: Map<str
         if (visited.has(id)) continue;
         visited.add(id);
         const raw = data.get(id)?.raw;
-        if (raw?.startsWith('=')) stack.push(...precedentsOf(raw));
+        if (raw?.startsWith('=')) for (const read of precedentsOf(raw)) stack.push(read);
     }
     return false;
 }
@@ -1554,7 +1557,34 @@ export function recalculate(changedIds: Iterable<string>, data: Map<string, Cell
             if (!cell.raw?.startsWith('=')) continue;
             data.set(id, { ...cell, value: recomputed(cell, data, allSheets, changed.has(id) ? id : undefined) });
         }
+        settleOffsets(data, allSheets);
     });
+}
+
+/** Whether a formula reads cells its text doesn't name, so that nothing links it to them. */
+export const readsByOffset = (raw: string) => raw.startsWith('=') && /\bOFFSET\s*\(/i.test(raw);
+
+/**
+ * Calculates every OFFSET again, and what depends on the ones that come out
+ * differently. For after anything that changes values: any of them may have
+ * pointed at a cell that changed, or been worked out before it was.
+ */
+export function settleOffsets(data: Map<string, CellProps>, allSheets?: SheetRef[]): void {
+    const ids: string[] = [];
+    for (const [id, { raw }] of data) if (raw && readsByOffset(raw)) ids.push(id);
+    // One can point at another, which takes another round. The limit is for those that never settle.
+    for (let round = 0, isSettled = false; !isSettled && round <= ids.length && round < 100; round++) {
+        isSettled = true;
+        for (const id of ids) {
+            const cell = data.get(id)!;
+            // With its id, one that depends on itself stays an error.
+            const value = recomputed(cell, data, allSheets, cell.value === CIRCULAR_REFERENCE ? id : undefined);
+            if (value === cell.value) continue;
+            data.set(id, { ...cell, value });
+            propagateDeps(id, data, new Set([id]), allSheets);
+            isSettled = false;
+        }
+    }
 }
 
 /**
