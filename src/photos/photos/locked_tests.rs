@@ -132,6 +132,8 @@ impl World {
             files.into_iter().map(|f| f.id).collect::<Vec<_>>()
         };
         let (p, u) = (&self.photos, &self.user);
+        let timeline = p.list_photos(u, false, false, PhotoOrder::Created, None).await.unwrap();
+        assert!(timeline.photos.iter().all(|p| p.folder_id.as_deref() == Some("trip")));
         let folder = |query: &str| {
             let query = actix_web::web::Query::from_query(query).unwrap();
             self.filesystem.get_folder_contents("u1", Some("trip"), &query).unwrap().files
