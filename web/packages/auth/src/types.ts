@@ -276,3 +276,33 @@ export interface AccessTokenActivity {
   /** Pass as `before` for the next, older page; null at the end. */
   nextBefore: string | null;
 }
+
+// ── Connected apps ───────────────────────────────────────────────────────────
+
+/** Who an app that sent the browser to `/connect` is, worked out from where it will be sent back. */
+export interface ConnectionRequest {
+  appName: string;
+  /** What to send back as `iss` with a refusal. */
+  issuer: string;
+}
+
+/** What the app put in the address, and what the account holder ticked. */
+export interface ApproveConnectionRequest {
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  codeChallengeMethod: string;
+  state?: string;
+  resource?: string;
+  scopes: AccessTokenScope[];
+}
+
+/** An app such as Claude, connected at `/mcp`. */
+export interface Connection {
+  id: string;
+  appName: string;
+  scopes: AccessTokenScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  lastUsedIp: string | null;
+}

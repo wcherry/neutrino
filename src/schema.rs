@@ -1592,6 +1592,30 @@ diesel::table! {
     }
 }
 
+// Apps connected at `/mcp`; see `agent_docs/claude-connector.md`.
+diesel::table! {
+    connector_connections (id) {
+        id -> Text,
+        user_id -> Text,
+        app -> Text,
+        scopes -> Text,
+        redirect_uri -> Text,
+        code_hash -> Text,
+        code_challenge -> Text,
+        code_expires_at -> Timestamp,
+        access_hash -> Nullable<Text>,
+        access_expires_at -> Nullable<Timestamp>,
+        refresh_hash -> Nullable<Text>,
+        previous_refresh_hash -> Nullable<Text>,
+        rotated_at -> Nullable<Timestamp>,
+        confirmed_at -> Nullable<Timestamp>,
+        last_used_at -> Nullable<Timestamp>,
+        last_used_ip -> Nullable<Text>,
+        created_at -> Timestamp,
+        revoked_at -> Nullable<Timestamp>,
+    }
+}
+
 diesel::joinable!(personal_access_tokens -> users (user_id));
 
 diesel::allow_tables_to_appear_in_same_query!(

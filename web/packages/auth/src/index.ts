@@ -60,6 +60,9 @@ export type {
   AccessTokenEvent,
   AccessTokenPermission,
   AccessTokenScope,
+  ApproveConnectionRequest,
+  Connection,
+  ConnectionRequest,
   CreateAccessTokenRequest,
   CreatedAccessToken,
 } from './types';

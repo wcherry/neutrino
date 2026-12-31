@@ -28,6 +28,9 @@ import type {
   CreatedAppPassword,
   AccessToken,
   AccessTokenActivity,
+  ApproveConnectionRequest,
+  Connection,
+  ConnectionRequest,
   CreateAccessTokenRequest,
   CreatedAccessToken,
 } from './types';
@@ -325,6 +328,39 @@ export const authApi = {
     return request<AccessTokenActivity>(
       `/api/v1/auth/access-tokens/${encodeURIComponent(id)}/activity${qs}`,
     );
+  },
+
+  // ── Connected apps (agent_docs/claude-connector.md) ───────────────────────
+
+  /** Who is asking to be connected. Refused for an app that can't be. */
+  async getConnectionRequest(clientId: string, redirectUri: string): Promise<ConnectionRequest> {
+    const qs = new URLSearchParams({ clientId, redirectUri });
+    return request<ConnectionRequest>(`/api/v1/auth/connections/request?${qs}`);
+  },
+
+  /** Connects the app. Returns where to send the browser. */
+  async approveConnection(body: ApproveConnectionRequest): Promise<string> {
+    const res = await request<{ redirectTo: string }>('/api/v1/auth/connections', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    return res.redirectTo;
+  },
+
+  async listConnections(): Promise<Connection[]> {
+    const res = await request<{ connections: Connection[] }>('/api/v1/auth/connections');
+    return res.connections;
+  },
+
+  /** Disconnects an app at once. */
+  async disconnectApp(id: string): Promise<void> {
+    return request<void>(`/api/v1/auth/connections/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  /** What a connected app did, newest first, 50 a page. */
+  async getConnectionActivity(id: string, before?: string): Promise<AccessTokenActivity> {
+    const qs = before ? `?before=${encodeURIComponent(before)}` : '';
+    return request<AccessTokenActivity>(`/api/v1/auth/connections/${encodeURIComponent(id)}/activity${qs}`);
   },
 
   async getProfileDetails(): Promise<UserProfileDetails> {

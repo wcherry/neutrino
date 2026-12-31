@@ -23,6 +23,7 @@ use utoipa_swagger_ui::SwaggerUi;
 mod auth;
 mod calendar;
 mod backup;
+mod connector;
 mod config;
 mod diagrams;
 mod docs;
@@ -604,6 +605,12 @@ async fn main() -> std::io::Result<()> {
     // folders. Shared by the `/auth/access-tokens` routes, the `Principal` extractor and `/dav`.
     let access_tokens_service = Arc::new(auth::access_tokens::service::AccessTokensService::from_env(pool.clone()));
     let access_tokens_data = web::Data::new(access_tokens_service.clone());
+    let connector_data = web::Data::new(Arc::new(connector::service::ConnectorService::new(
+        pool.clone(),
+        &config.public_url,
+        config.jwt_secret.clone(),
+        access_tokens_service.clone(),
+    )));
     tokio::spawn(auth::access_tokens::audit::run_retention(access_tokens_service.clone()));
 
     // Reminder engine background worker
@@ -1515,6 +1522,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(calendar::calendars::api::CalendarsApiDoc::openapi());
         doc.merge(auth::app_passwords::api::AppPasswordsApiDoc::openapi());
         doc.merge(auth::access_tokens::api::AccessTokensApiDoc::openapi());
+        doc.merge(connector::api::ConnectionsApiDoc::openapi());
         doc.merge(calendar::events::api::EventsApiDoc::openapi());
         doc.merge(calendar::invitations::api::InvitationsApiDoc::openapi());
         doc.merge(calendar::export::CalendarExportApiDoc::openapi());
@@ -1632,6 +1640,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .app_data(cal_tasks_state.clone())
             .app_data(app_passwords_state.clone())
             .app_data(access_tokens_data.clone())
+            .app_data(connector_data.clone())
             .app_data(client_ip_data.clone())
             .app_data(dav_state.clone())
             // Docs
@@ -1725,6 +1734,8 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .service(android_asset_links)
             // CalDAV (`/.well-known/caldav`, `/dav`), likewise ahead of the static web app.
             .configure(calendar::dav::configure)
+            // Connected apps such as Claude (`/mcp`, `/.well-known/oauth-*`), the same.
+            .configure(connector::oauth::configure)
             // All /api/v1 routes in a single scope — multiple scopes with the same
             // prefix cause actix-web to route only to the first-registered one.
             .service(

@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, History, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { AlertDialog, Button, Spinner } from '@neutrino/ui';
-import { authApi, useAuth, type AccessToken, type CreatedAccessToken } from '@neutrino/auth';
+import { authApi, useAuth, type AccessToken, type AccessTokenActivity, type CreatedAccessToken } from '@neutrino/auth';
 import { sealAgentKeys, type SealLinkKeysResult } from '@neutrino/api-drive';
 import { agentKeyFileJson, type AgentKeyPair } from '@neutrino/e2e-crypto';
 import { AccessTokenForm, type AccessTokenDraft } from './AccessTokenForm';
@@ -16,9 +16,9 @@ import tokenStyles from './AccessTokensSection.module.css';
 
 const QUERY_KEY = ['access-tokens'];
 
-const day = (iso: string) =>
+export const day = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-const moment = (iso: string) =>
+export const moment = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 type Sealing = 'running' | SealLinkKeysResult | 'failed';
@@ -242,7 +242,9 @@ export function AccessTokensSection({ keyUnlocked }: { keyUnlocked: boolean }) {
                   </button>
                 </div>
               </div>
-              {activityFor === t.id && <Activity tokenId={t.id} />}
+              {activityFor === t.id && (
+                <Activity id={t.id} load={(before) => authApi.getAccessTokenActivity(t.id, before)} />
+              )}
             </React.Fragment>
           ))}
         </div>
@@ -305,10 +307,17 @@ function SealStatus({ state, keyUnlocked }: { state: Sealing | undefined; keyUnl
   ) : null;
 }
 
-function Activity({ tokenId }: { tokenId: string }) {
+/** What a token or a connected app did, newest first. */
+export function Activity({
+  id,
+  load,
+}: {
+  id: string;
+  load: (before?: string) => Promise<AccessTokenActivity>;
+}) {
   const { data, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
-    queryKey: ['access-token-activity', tokenId],
-    queryFn: ({ pageParam }) => authApi.getAccessTokenActivity(tokenId, pageParam),
+    queryKey: ['access-token-activity', id],
+    queryFn: ({ pageParam }) => load(pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextBefore ?? undefined,
   });

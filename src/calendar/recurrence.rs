@@ -170,6 +170,48 @@ pub fn next_after(due: DateTime<Utc>, rule: &Rule, tz: Tz) -> Option<DateTime<Ut
     None
 }
 
+/// How many steps `occurrences` takes. More than the web's: a daily event is then still found after
+/// 27 years, where the web's 1000 stop it after three.
+const MAX_LISTED_STEPS: usize = 10_000;
+
+/// Every start of an event that first took place at `start`, up to `to`: the web's
+/// `expandRecurringEvents`, where COUNT is how many times it takes place in all.
+pub fn occurrences(start: DateTime<Utc>, rule: &Rule, tz: Tz, to: DateTime<Utc>) -> Vec<DateTime<Utc>> {
+    let mut found = Vec::new();
+    let mut current = start;
+    for _ in 0..MAX_LISTED_STEPS {
+        if current > to || rule.until.is_some_and(|u| current > u) {
+            break;
+        }
+        let weekday = current.with_timezone(&tz).weekday().num_days_from_sunday() as i64;
+        let mut ahead: Vec<i64> = match (&rule.freq, &rule.by_day) {
+            (Frequency::Weekly, Some(days)) => days.iter().map(|d| (*d as i64 - weekday).rem_euclid(7)).collect(),
+            _ => vec![0],
+        };
+        ahead.sort_unstable();
+        for days in ahead {
+            let occurrence = shift(current, Unit::Day, days, tz);
+            if rule.until.is_some_and(|u| occurrence > u) {
+                continue;
+            }
+            if rule.count.is_some_and(|c| found.len() as i64 >= c) {
+                return found;
+            }
+            found.push(occurrence);
+        }
+        // Not a step forward, or one past any date that can be written.
+        let Some(interval) = rule.interval.filter(|i| (1..=1200).contains(i)) else { break };
+        current = match rule.freq {
+            Frequency::Daily => shift(current, Unit::Day, interval, tz),
+            Frequency::Weekly => shift(current, Unit::Day, 7 * interval, tz),
+            Frequency::Monthly => shift(current, Unit::Month, interval, tz),
+            Frequency::Yearly => shift(current, Unit::Year, interval, tz),
+        };
+    }
+    found.retain(|t| *t <= to);
+    found
+}
+
 // ── JavaScript Date arithmetic ───────────────────────────────────────────────
 
 enum Unit {
@@ -264,6 +306,31 @@ mod tests {
     }
 
     const LA: Tz = chrono_tz::America::Los_Angeles;
+
+    /// The same series as the web's `expandRecurringEvents` tests: COUNT is times in all, days in a
+    /// step come in order, and the clock time holds across DST.
+    #[test]
+    fn every_occurrence_up_to_a_time() {
+        let list = |start: &str, rule: &str, to: &str| -> Vec<String> {
+            occurrences(at(start), &Rule::parse(rule).unwrap(), LA, at(to))
+                .iter()
+                .map(|t| t.format("%m-%dT%H").to_string())
+                .collect()
+        };
+        assert_eq!(list("2026-10-30T16:00:00Z", "FREQ=DAILY", "2026-11-02T00:00:00Z"), ["10-30T16", "10-31T16", "11-01T17"]);
+        assert_eq!(
+            list("2026-09-02T17:00:00Z", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4", "2027-01-01T00:00:00Z"),
+            ["09-02T17", "09-07T17", "09-09T17", "09-14T17"]
+        );
+        assert_eq!(list("2026-09-02T17:00:00Z", "FREQ=DAILY;COUNT=2", "2027-01-01T00:00:00Z"), ["09-02T17", "09-03T17"]);
+        assert_eq!(list("2026-09-02T17:00:00Z", "FREQ=DAILY;UNTIL=20260903T170000Z", "2027-01-01T00:00:00Z").len(), 2);
+        // Older than the web's thousand steps.
+        assert_eq!(list("2016-09-02T17:00:00Z", "FREQ=DAILY", "2026-09-02T18:00:00Z").last().unwrap(), "09-02T17");
+        // Nothing that would never end, or leave the calendar.
+        for rule in ["FREQ=DAILY;INTERVAL=0", "FREQ=DAILY;INTERVAL=-1", "FREQ=YEARLY;INTERVAL=999999999", "FREQ=DAILY;INTERVAL=x"] {
+            assert_eq!(list("2026-09-02T17:00:00Z", rule, "2027-01-01T00:00:00Z"), ["09-02T17"], "{rule}");
+        }
+    }
 
     /// Expected values come from running the web's `expandRecurringEvents` under
     /// TZ=America/Los_Angeles with the due time as the event start, and taking the first

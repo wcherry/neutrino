@@ -90,7 +90,7 @@ pub struct DeleteEventQuery {
 
 // ── Response types ────────────────────────────────────────────────────────────
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EventResponse {
     pub id: String,

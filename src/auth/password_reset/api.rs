@@ -124,6 +124,7 @@ pub async fn check_reset(
 pub async fn reset_password(
     state: web::Data<PasswordResetApiState>,
     client_ip: web::Data<ClientIpSource>,
+    connector: Option<web::Data<std::sync::Arc<crate::connector::service::ConnectorService>>>,
     req: HttpRequest,
     body: web::Json<ResetPasswordRequest>,
 ) -> Result<HttpResponse, ApiError> {
@@ -135,6 +136,13 @@ pub async fn reset_password(
         body.totp_code.as_deref(),
         from.as_deref(),
     )?;
+    // Whoever knew the old password may have connected an app of their own. The password is
+    // already changed, so a failure here is logged, not returned.
+    if let Some(connector) = connector {
+        if let Err(e) = connector.disconnect_all(&user.id, chrono::Utc::now().naive_utc()) {
+            tracing::error!("could not disconnect apps after a password reset: {}", e);
+        }
+    }
     state.resets.send_changed_notice(&user).await;
     Ok(HttpResponse::NoContent().finish())
 }
