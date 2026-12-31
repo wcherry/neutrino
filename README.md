@@ -269,7 +269,7 @@ which is how Docker/Kubernetes secrets are mounted — e.g. `JWT_SECRET_PATH=/ru
 | `TEMP_MAX_AGE_SECS` | `21600` | How long a staging file must be untouched before a sweep removes it |
 | `REPROCESS_INTERVAL_SECS` | `1800` | How often Photos reprocesses pending face-learning work |
 | `STORAGE_ENCRYPTION_KEY` | *(optional)* | Base64 32 bytes; enables AES-GCM at-rest encryption for the server-side private store |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(optional)* | Google OAuth, for calendar sync |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(optional)* | Google OAuth, for calendar sync. The consent screen needs the scopes `openid`, `email`, `calendar.events.readonly` and `calendar.events` |
 | `GOOGLE_REDIRECT_URI` | `<origin>/calendar/settings/oauth/google/callback` | Google OAuth redirect URI. Derived from the address the browser reached the app on, so it normally needs no setting — register that URL in the Google console. Set it only to override |
 | `OUTLOOK_CLIENT_ID` / `OUTLOOK_CLIENT_SECRET` | *(optional)* | Microsoft OAuth, for calendar sync |
 | `OUTLOOK_REDIRECT_URI` | `<origin>/calendar/settings/oauth/outlook/callback` | Microsoft OAuth redirect URI, derived the same way — register that URL in the Azure portal |

@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::auth::email_verification::policy::VerificationMode;
 use crate::calendar::calendars::store as calendars;
+use crate::calendar::connections::two_way::links;
 use crate::calendar::dav::store::{self as dav, Series};
 use crate::calendar::events::dto::UpdateEventRequest;
 use crate::calendar::events::model::{EventRecord, NewEventRecord, UpdateEventRecord};
@@ -203,11 +204,13 @@ pub struct InvitedBy {
 pub struct Decorations {
     guests: HashMap<String, Vec<Guest>>,
     invited_by: HashMap<String, InvitedBy>,
+    /// Those whose providers don't let the user change them.
+    read_only: HashSet<String>,
 }
 
 impl Decorations {
     pub fn load(conn: &mut SqliteConnection, user_id: &str) -> Result<Decorations, ApiError> {
-        let mut out = Decorations::default();
+        let mut out = Decorations { read_only: links::read_only_events(conn, user_id)?, ..Default::default() };
         let mine: Vec<Invitation> = event_invitations::table
             .filter(event_invitations::organizer_id.eq(user_id))
             .filter(event_invitations::withdrawn_at.is_null())
@@ -237,6 +240,11 @@ impl Decorations {
             }
         }
         Ok(out)
+    }
+
+    pub fn is_read_only(&self, event: &EventRecord) -> bool {
+        self.read_only.contains(&event.id)
+            || event.recurring_event_id.as_ref().is_some_and(|s| self.read_only.contains(s))
     }
 
     pub fn of(&self, event: &EventRecord) -> (Vec<Guest>, Option<InvitedBy>) {

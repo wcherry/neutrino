@@ -17,6 +17,14 @@ pub struct ConnectionRecord {
     pub updated_at: NaiveDateTime,
     pub email: Option<String>,
     pub caldav_url: Option<String>,
+    /// Changes made here go back to the provider.
+    pub two_way: bool,
+    /// The sign-in allows changing events, not only reading them.
+    pub can_write: bool,
+    /// When changes to send were last looked for.
+    pub pushed_at: Option<NaiveDateTime>,
+    /// The last change the provider wouldn't take.
+    pub write_error: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -33,6 +41,8 @@ pub struct NewConnectionRecord {
     pub updated_at: NaiveDateTime,
     pub email: Option<String>,
     pub caldav_url: Option<String>,
+    pub two_way: bool,
+    pub can_write: bool,
 }
 
 #[derive(Debug, AsChangeset)]

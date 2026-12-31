@@ -285,6 +285,7 @@
 
 .connectionRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -332,6 +333,19 @@
 .connectionDesc {
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
+}
+
+/* A line of its own under the account it belongs to. */
+.twoWay {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.twoWayError {
+  font-size: var(--text-xs);
+  color: var(--color-error);
 }
 
 .connectionActions {

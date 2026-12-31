@@ -33,7 +33,7 @@ export function visibleEvents<E extends EventResponse>(events: readonly E[], cal
 
 /** Whether the event can't be edited, moved or deleted: a holiday, or one in a read-only calendar. */
 export function isReadOnlyEvent(event: EventResponse, calendars: CalendarMap): boolean {
-  return event.source === HOLIDAY_SOURCE || calendarOf(event, calendars)?.readOnly === true;
+  return event.source === HOLIDAY_SOURCE || event.readOnly === true || calendarOf(event, calendars)?.readOnly === true;
 }
 
 /** The calendars a new or moved event can go in. */

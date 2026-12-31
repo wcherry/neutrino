@@ -22,6 +22,7 @@ import { SavedPlacesSection } from './SavedPlacesSection';
 import { PROVIDER_LABELS, connectFailureMessage } from './connectErrors';
 import { AppleConnectModal } from './AppleConnectModal';
 import { YahooConnectModal } from './YahooConnectModal';
+import { TwoWaySync } from './TwoWaySync';
 import { AI_KEY_PAGES } from '@/lib/aiKeyPages';
 import { useAiSettings, type AiSettings } from '@/hooks/useAiSettings';
 import { usePhotoSettings } from '@/hooks/usePhotoSettings';
@@ -154,6 +155,7 @@ function ConnectionRow({
           </button>
         )}
       </div>
+      {connected && <TwoWaySync connection={connection} />}
     </div>
   );
 }

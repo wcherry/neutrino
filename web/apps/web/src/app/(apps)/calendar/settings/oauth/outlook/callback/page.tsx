@@ -50,7 +50,7 @@ export default function OutlookOAuthCallbackPage() {
     }
 
     calendarApi
-      .completeOutlookOAuth(code)
+      .completeOutlookOAuth(code, searchParams.get('state') ?? '')
       .then(() => {
         setStatus('success');
         // Give the user a moment to see the success state, then navigate back.

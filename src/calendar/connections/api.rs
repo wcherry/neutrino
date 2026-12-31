@@ -1,12 +1,12 @@
 use crate::calendar::connections::dto::{
     CompleteGoogleRequest, CompleteOutlookRequest, ConnectAppleRequest, ConnectYahooRequest,
     ConnectionResponse, ListConnectionsResponse, OAuthInitResponse, TriggerSyncRequest,
-    TriggerSyncResponse,
+    TriggerSyncResponse, TwoWayRequest, TwoWayResponse,
 };
 use crate::calendar::connections::service::ConnectionsService;
 use crate::shared::{ApiError, AuthenticatedUser};
 use actix_web::http::header;
-use actix_web::{delete, get, post, web, HttpRequest, HttpResponse};
+use actix_web::{delete, get, post, put, web, HttpRequest, HttpResponse};
 use std::sync::Arc;
 use utoipa::OpenApi;
 
@@ -109,7 +109,7 @@ pub struct OAuthCallbackQuery {
     path = "/api/v1/connections/google/callback",
     params(
         ("code" = String, Query, description = "Authorization code from Google"),
-        ("state" = Option<String>, Query, description = "State parameter"),
+        ("state" = String, Query, description = "The state the sign-in was started with"),
     ),
     responses(
         (status = 302, description = "Redirect to /calendar/settings on success"),
@@ -129,21 +129,9 @@ pub async fn google_callback(
             err
         )));
     }
-    let oauth_state = query.state.as_deref().unwrap_or("");
-    let user_id = oauth_state
-        .split(':')
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| ApiError::bad_request("Invalid OAuth state"))?;
-    let user = AuthenticatedUser {
-        user_id: user_id.to_string(),
-        email: String::new(),
-        token: String::new(),
-        is_admin: false,
-    };
     state
         .connections_service
-        .connect_google(&user, request_origin(&req).as_deref(), &query.code)
+        .connect_google(None, request_origin(&req).as_deref(), &query.code, query.state.as_deref())
         .await?;
     Ok(HttpResponse::Found()
         .insert_header((header::LOCATION, "/calendar/settings"))
@@ -176,7 +164,7 @@ pub async fn complete_google(
 ) -> Result<web::Json<ConnectionResponse>, ApiError> {
     let conn = state
         .connections_service
-        .connect_google(&user, request_origin(&req).as_deref(), &body.code)
+        .connect_google(Some(&user.user_id), request_origin(&req).as_deref(), &body.code, body.state.as_deref())
         .await?;
     Ok(web::Json(conn))
 }
@@ -219,7 +207,7 @@ pub async fn initiate_outlook(
     path = "/api/v1/connections/outlook/callback",
     params(
         ("code" = String, Query, description = "Authorization code from Microsoft"),
-        ("state" = Option<String>, Query, description = "State parameter"),
+        ("state" = String, Query, description = "The state the sign-in was started with"),
     ),
     responses(
         (status = 302, description = "Redirect to /calendar/settings on success"),
@@ -239,21 +227,9 @@ pub async fn outlook_callback(
             err
         )));
     }
-    let oauth_state = query.state.as_deref().unwrap_or("");
-    let user_id = oauth_state
-        .split(':')
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| ApiError::bad_request("Invalid OAuth state"))?;
-    let user = AuthenticatedUser {
-        user_id: user_id.to_string(),
-        email: String::new(),
-        token: String::new(),
-        is_admin: false,
-    };
     state
         .connections_service
-        .connect_outlook(&user, request_origin(&req).as_deref(), &query.code)
+        .connect_outlook(None, request_origin(&req).as_deref(), &query.code, query.state.as_deref())
         .await?;
     Ok(HttpResponse::Found()
         .insert_header((header::LOCATION, "/calendar/settings"))
@@ -285,7 +261,7 @@ pub async fn complete_outlook(
 ) -> Result<web::Json<ConnectionResponse>, ApiError> {
     let conn = state
         .connections_service
-        .connect_outlook(&user, request_origin(&req).as_deref(), &body.code)
+        .connect_outlook(Some(&user.user_id), request_origin(&req).as_deref(), &body.code, body.state.as_deref())
         .await?;
     Ok(web::Json(conn))
 }
@@ -379,6 +355,41 @@ pub async fn disconnect_connection(
     Ok(HttpResponse::NoContent().finish())
 }
 
+// ── Two-way sync ──────────────────────────────────────────────────────────────
+
+/// Turn two-way sync on or off for a connected calendar.
+///
+/// Off, which is how every account starts, events only come in. On, events created, changed and
+/// deleted in the account's calendar here are sent back to it. An account that was connected with
+/// permission to read only answers with an `authUrl` to send the browser to.
+#[utoipa::path(
+    put,
+    path = "/api/v1/connections/{id}/two-way",
+    params(("id" = String, Path, description = "Connection ID")),
+    request_body = TwoWayRequest,
+    responses(
+        (status = 200, description = "The connection, and where to ask for permission if that is needed", body = TwoWayResponse),
+        (status = 400, description = "Not available for this provider"),
+        (status = 404, description = "Not found"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "connections"
+)]
+#[put("/connections/{id}/two-way")]
+pub async fn set_two_way(
+    req: HttpRequest,
+    state: web::Data<ConnectionsApiState>,
+    user: AuthenticatedUser,
+    path: web::Path<String>,
+    body: web::Json<TwoWayRequest>,
+) -> Result<web::Json<TwoWayResponse>, ApiError> {
+    let answer = state
+        .connections_service
+        .set_two_way(&user, &path.into_inner(), body.enabled, request_origin(&req).as_deref())
+        .await?;
+    Ok(web::Json(answer))
+}
+
 // ── Sync trigger ──────────────────────────────────────────────────────────────
 
 /// Run a calendar sync now.
@@ -421,6 +432,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .service(connect_apple)
         .service(connect_yahoo)
         .service(disconnect_connection)
+        .service(set_two_way)
         .service(trigger_sync);
 }
 
@@ -437,6 +449,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         connect_apple,
         connect_yahoo,
         disconnect_connection,
+        set_two_way,
         trigger_sync,
     ),
     components(schemas(
@@ -449,6 +462,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         OAuthInitResponse,
         TriggerSyncRequest,
         TriggerSyncResponse,
+        TwoWayRequest,
+        TwoWayResponse,
     )),
     tags((
         name = "connections",
