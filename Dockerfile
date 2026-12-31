@@ -85,10 +85,12 @@ COPY Cargo.lock* ./
 RUN mkdir src && echo "fn main(){}" > src/main.rs && \
     mkdir -p xtask/src && echo "fn main(){}" > xtask/src/main.rs && \
     mkdir -p worker/src && echo "fn main(){}" > worker/src/main.rs && \
-    mkdir -p decrypt/src && echo "fn main(){}" > decrypt/src/main.rs
+    mkdir -p decrypt/src && echo "fn main(){}" > decrypt/src/main.rs && \
+    mkdir -p push-relay/src && echo "fn main(){}" > push-relay/src/main.rs
 COPY xtask/Cargo.toml xtask/Cargo.toml
 COPY worker/Cargo.toml worker/Cargo.toml
 COPY decrypt/Cargo.toml decrypt/Cargo.toml
+COPY push-relay/Cargo.toml push-relay/Cargo.toml
 
 RUN mkdir -p -m 0700 ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
 ARG GITHUB_TOKEN

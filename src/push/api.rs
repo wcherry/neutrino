@@ -62,6 +62,8 @@ pub struct PushDevice {
 pub struct PushInfo {
     /// What a browser passes as `applicationServerKey` when it subscribes.
     pub public_key: String,
+    /// Whether this server can reach the phone apps (`apns` and `fcm` devices).
+    pub phones: bool,
     pub settings: PushSettings,
     pub devices: Vec<PushDevice>,
 }
@@ -69,10 +71,12 @@ pub struct PushInfo {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AddDeviceRequest {
-    /// `web`.
+    /// `web`, or with `phones`, `apns` or `fcm`.
     pub kind: String,
-    /// The browser's push endpoint.
+    /// The browser's push endpoint, or the phone's push token.
     pub address: String,
+    /// For a phone, the app's bundle id or package name.
+    pub app: Option<String>,
     /// What the user will know the device by.
     pub name: String,
 }
@@ -112,6 +116,7 @@ pub async fn get_push(push: web::Data<Arc<Push>>, user: AuthenticatedUser) -> Re
         push.db(|c| Ok((store::settings(c, &user.user_id)?, store::devices(c, &user.user_id)?)))?;
     Ok(web::Json(PushInfo {
         public_key: push.vapid.public_key.clone(),
+        phones: push.has_relay(),
         settings: settings.into(),
         devices: devices
             .into_iter()
@@ -158,7 +163,7 @@ pub async fn put_settings(
 /// Send this device's notifications to the caller
 #[utoipa::path(
     post, path = "/api/v1/push/devices", request_body = AddDeviceRequest,
-    responses((status = 201, description = "Added", body = AddDeviceResponse), (status = 400, description = "Not a push service this server knows")),
+    responses((status = 201, description = "Added", body = AddDeviceResponse), (status = 400, description = "Not a device this server can notify")),
     security(("bearer_auth" = [])), tag = "push"
 )]
 #[post("/devices")]
@@ -167,21 +172,38 @@ pub async fn add_device(
     user: AuthenticatedUser,
     body: web::Json<AddDeviceRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    if body.kind != "web" {
-        return Err(ApiError::bad_request("This server can only notify browsers"));
-    }
-    check_address(&push, &body.address)?;
+    check_address(&push, &body.kind, &body.address)?;
+    let app = match (body.kind.as_str(), body.app.as_deref()) {
+        ("web", _) => None,
+        (_, Some(app)) if is_app_id(app) => Some(app),
+        _ => return Err(ApiError::bad_request("Which app is it?")),
+    };
     let name: String = body.name.trim().chars().take(80).collect();
-    let name = if name.is_empty() { "Browser".to_string() } else { name };
-    let (id, token) = push.db(|c| store::add_device(c, &user.user_id, "web", &body.address, None, &name))?;
+    let name = if name.is_empty() { "Unnamed device".to_string() } else { name };
+    let (id, token) = push.db(|c| store::add_device(c, &user.user_id, &body.kind, &body.address, app, &name))?;
     Ok(HttpResponse::Created().json(AddDeviceResponse { id, token }))
 }
 
-fn check_address(push: &Push, address: &str) -> Result<(), ApiError> {
-    if address.len() > 2048 || push.endpoint(address).is_none() {
-        return Err(ApiError::bad_request("This browser’s push service is not one this server knows"));
+pub(super) fn check_address(push: &Push, kind: &str, address: &str) -> Result<(), ApiError> {
+    match kind {
+        "web" if address.len() > 2048 || push.endpoint(address).is_none() => {
+            Err(ApiError::bad_request("This browser’s push service is not one this server knows"))
+        }
+        "web" => Ok(()),
+        "apns" | "fcm" if !push.has_relay() => Err(ApiError::bad_request("This server can only notify browsers")),
+        "apns" | "fcm" if is_phone_token(address) => Ok(()),
+        _ => Err(ApiError::bad_request("Not a device that can be notified")),
     }
-    Ok(())
+}
+
+/// As the relay has it (`push-relay/src/main.rs`).
+fn is_phone_token(token: &str) -> bool {
+    (16..=4096).contains(&token.len())
+        && token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-'))
+}
+
+fn is_app_id(app: &str) -> bool {
+    (3..=128).contains(&app.len()) && app.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// Stop notifying a device
@@ -258,9 +280,9 @@ pub async fn move_device(
     req: HttpRequest,
     body: web::Json<MoveDeviceRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    check_address(&push, &body.address)?;
     push.db(|c| {
         let device = store::device_by_token(c, token(&req)?)?;
+        check_address(&push, &device.kind, &body.address)?;
         store::move_device(c, &device, &body.address)
     })?;
     Ok(HttpResponse::NoContent().finish())
