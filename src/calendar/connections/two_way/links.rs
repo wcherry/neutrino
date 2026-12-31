@@ -55,6 +55,18 @@ pub fn of_account(conn: &mut SqliteConnection, user_id: &str, provider: &str) ->
         .load(conn)?)
 }
 
+/// The ids of an account's events, and whether each is a series.
+pub fn series_or_not(conn: &mut SqliteConnection, user_id: &str, provider: &str) -> Result<HashMap<String, bool>, ApiError> {
+    Ok(of_account(conn, user_id, provider)?
+        .into_iter()
+        .filter(|l| l.series_external_id.is_none())
+        .filter_map(|l| {
+            let series = l.theirs().is_some_and(|f| f.when.rrule.is_some());
+            Some((l.external_id?, series))
+        })
+        .collect())
+}
+
 /// Where a CalDAV account's events and series are, by their UIDs.
 pub fn hrefs(conn: &mut SqliteConnection, user_id: &str, provider: &str) -> Result<HashMap<String, String>, ApiError> {
     Ok(of_account(conn, user_id, provider)?

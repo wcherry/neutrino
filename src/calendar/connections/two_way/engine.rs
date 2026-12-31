@@ -620,8 +620,10 @@ async fn send_occurrences<R: Remote>(
             if let (Some(l), true) = (&link, in_place) {
                 if let Some(found) = remote.occurrence(series_id, original).await? {
                     let from = l.ours().unwrap_or_else(|| found.event.fields.clone());
-                    if let Err(WriteError::Failed(e)) = remote.update(&found, &from, &unchanged).await {
-                        return Err(e);
+                    if let Err(e) = remote.update(&found, &from, &unchanged).await {
+                        // Outlook can't bring back an occurrence that was deleted, for one.
+                        put_back(repo, R::NAME, &row, l.clone(), &found, e, out)?;
+                        continue;
                     }
                     out.synced += 1;
                 }

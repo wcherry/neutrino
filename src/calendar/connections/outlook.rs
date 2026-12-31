@@ -9,12 +9,29 @@ use url::Url;
 
 const AUTH_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
-const SCOPES: &str = "offline_access Calendars.ReadWrite User.Read";
+/// Where the calendar API is.
+pub const API: &str = "https://graph.microsoft.com/v1.0";
+
+/// Changing events is asked for only when sync is to go both ways.
+fn scopes(write: bool) -> &'static str {
+    if write {
+        "offline_access Calendars.ReadWrite User.Read"
+    } else {
+        "offline_access Calendars.Read User.Read"
+    }
+}
+
+/// Whether a sign-in may change events.
+pub fn can_write(tokens: &TokenResponse) -> bool {
+    let granted = tokens.scope.as_deref().unwrap_or_default();
+    granted.split_whitespace().any(|s| s.rsplit('/').next().is_some_and(|s| s.eq_ignore_ascii_case("Calendars.ReadWrite")))
+}
 
 pub fn build_auth_url(
     cfg: &OAuthConfig,
     redirect_uri: &str,
     state: &str,
+    write: bool,
 ) -> Result<String, ApiError> {
     let client_id = cfg.outlook_client_id.as_deref().ok_or_else(|| {
         ApiError::bad_request("Outlook OAuth not configured (OUTLOOK_CLIENT_ID missing)")
@@ -25,7 +42,7 @@ pub fn build_auth_url(
         .append_pair("client_id", client_id)
         .append_pair("redirect_uri", redirect_uri)
         .append_pair("response_type", "code")
-        .append_pair("scope", SCOPES)
+        .append_pair("scope", scopes(write))
         .append_pair("response_mode", "query")
         .append_pair("state", state);
 
@@ -39,6 +56,8 @@ pub struct TokenResponse {
     pub refresh_token: Option<String>,
     pub expires_in: Option<i64>,
     pub token_type: String,
+    /// What was granted, space-separated.
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -48,7 +67,6 @@ struct TokenRequest<'a> {
     code: &'a str,
     grant_type: &'a str,
     redirect_uri: &'a str,
-    scope: &'a str,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,7 +101,6 @@ pub async fn exchange_code(
         code,
         grant_type: "authorization_code",
         redirect_uri,
-        scope: SCOPES,
     };
 
     let resp = http.post(TOKEN_URL).form(&body).send().await.map_err(|e| {
@@ -107,6 +124,7 @@ pub async fn refresh_token(
     cfg: &OAuthConfig,
     http: &reqwest::Client,
     refresh: &str,
+    write: bool,
 ) -> Result<TokenResponse, ApiError> {
     let client_id = cfg
         .outlook_client_id
@@ -122,7 +140,8 @@ pub async fn refresh_token(
         client_secret,
         refresh_token: refresh,
         grant_type: "refresh_token",
-        scope: SCOPES,
+        // Asking for more than was granted is refused.
+        scope: scopes(write),
     };
 
     let resp = http.post(TOKEN_URL).form(&body).send().await.map_err(|e| {
@@ -140,6 +159,7 @@ pub async fn ensure_valid_token(
     access_token: &str,
     refresh_tok: Option<&str>,
     expires_at: Option<NaiveDateTime>,
+    write: bool,
 ) -> Result<(String, Option<NaiveDateTime>, Option<String>), ApiError> {
     let expired = expires_at
         .map(|exp| exp < Utc::now().naive_utc())
@@ -153,7 +173,7 @@ pub async fn ensure_valid_token(
         ApiError::internal("Outlook token expired and no refresh token available")
     })?;
 
-    let tok = refresh_token(cfg, http, refresh).await?;
+    let tok = refresh_token(cfg, http, refresh, write).await?;
     let new_expiry = tok
         .expires_in
         .map(|secs| Utc::now().naive_utc() + chrono::Duration::seconds(secs));
@@ -183,8 +203,9 @@ pub struct OutlookEvent {
     pub subject: Option<String>,
     pub body_preview: Option<String>,
     pub location: Option<OutlookLocation>,
-    pub start: OutlookDateTimeValue,
-    pub end: OutlookDateTimeValue,
+    /// Not there for an event that was removed, of which there is only the id.
+    pub start: Option<OutlookDateTimeValue>,
+    pub end: Option<OutlookDateTimeValue>,
     pub is_all_day: Option<bool>,
     /// `free`, `tentative`, `busy`, `oof`, `workingElsewhere` or `unknown`.
     pub show_as: Option<String>,
@@ -201,26 +222,29 @@ struct DeltaResponse {
     delta_link: Option<String>,
 }
 
+pub struct Fetched {
+    pub events: Vec<OutlookEvent>,
+    pub next_link: Option<String>,
+    /// The times asked for, when everything was: a pull from a delta link has none.
+    pub window: Option<(NaiveDateTime, NaiveDateTime)>,
+}
+
 /// Fetch events from Microsoft Graph using delta query for incremental sync.
-/// Returns (events, next_delta_link).
 #[allow(unused_assignments)]
 pub async fn fetch_events(
     http: &reqwest::Client,
+    api: &str,
     access_token: &str,
     sync_cursor: Option<&str>,
-) -> Result<(Vec<OutlookEvent>, Option<String>), ApiError> {
+) -> Result<Fetched, ApiError> {
+    let now = Utc::now().naive_utc();
+    let window = (now - chrono::Duration::days(365), now + chrono::Duration::days(730));
     let initial_url = if let Some(cursor) = sync_cursor {
         cursor.to_string()
     } else {
-        let start = (Utc::now() - chrono::Duration::days(365))
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
-        let end = (Utc::now() + chrono::Duration::days(730))
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
+        let [start, end] = [window.0, window.1].map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string());
         format!(
-            "https://graph.microsoft.com/v1.0/me/calendarView/delta?startDateTime={}&endDateTime={}",
-            start, end
+            "{api}/me/calendarView/delta?startDateTime={start}&endDateTime={end}"
         )
     };
 
@@ -240,6 +264,10 @@ pub async fn fetch_events(
                 ApiError::internal("Failed to fetch Outlook Calendar events")
             })?;
 
+        // A link that is too old is answered so, and everything has to be read again.
+        if resp.status() == reqwest::StatusCode::GONE && sync_cursor.is_some() {
+            return Box::pin(fetch_events(http, api, access_token, None)).await;
+        }
         if !resp.status().is_success() {
             let text = resp.text().await.unwrap_or_default();
             tracing::error!("Outlook events fetch failed: {}", text);
@@ -262,7 +290,11 @@ pub async fn fetch_events(
         }
     }
 
-    Ok((all_events, delta_link))
+    Ok(Fetched {
+        events: all_events,
+        next_link: delta_link,
+        window: sync_cursor.is_none().then_some(window),
+    })
 }
 
 /// Fetch the authenticated user's email from Microsoft Graph.
@@ -326,14 +358,14 @@ mod tests {
     /// swallow it — so it stays a 400 with a message naming the missing var.
     #[test]
     fn says_which_variable_is_missing_when_outlook_is_not_configured() {
-        let err = build_auth_url(&cfg(None), "https://x.test/cb", "user:nonce").unwrap_err();
+        let err = build_auth_url(&cfg(None), "https://x.test/cb", "user:nonce", false).unwrap_err();
         assert_eq!(err.status, 400);
         assert!(err.message.contains("OUTLOOK_CLIENT_ID"), "{}", err.message);
     }
 
     #[test]
     fn carries_the_redirect_uri_and_state_into_the_authorize_url() {
-        let url = build_auth_url(&cfg(Some("client-id")), "https://x.test/cb", "user:nonce")
+        let url = build_auth_url(&cfg(Some("client-id")), "https://x.test/cb", "user:nonce", false)
             .expect("configured");
         let parsed = Url::parse(&url).unwrap();
         let pairs: Vec<(String, String)> = parsed
@@ -351,5 +383,24 @@ mod tests {
         assert_eq!(get("redirect_uri"), Some("https://x.test/cb"));
         assert_eq!(get("state"), Some("user:nonce"));
         assert_eq!(get("response_type"), Some("code"));
+        assert_eq!(get("scope"), Some("offline_access Calendars.Read User.Read"));
+        let both = build_auth_url(&cfg(Some("client-id")), "https://x.test/cb", "s", true).unwrap();
+        assert!(both.contains("Calendars.ReadWrite"), "{both}");
+    }
+
+    #[test]
+    fn what_was_granted_is_read_from_the_answer() {
+        let granted = |scope: Option<&str>| {
+            can_write(&TokenResponse {
+                access_token: String::new(),
+                refresh_token: None,
+                expires_in: None,
+                token_type: String::new(),
+                scope: scope.map(str::to_string),
+            })
+        };
+        assert!(granted(Some("https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/User.Read")));
+        assert!(granted(Some("User.Read Calendars.ReadWrite")));
+        assert!(!granted(Some("User.Read Calendars.Read")) && !granted(None));
     }
 }

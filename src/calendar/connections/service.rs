@@ -22,6 +22,7 @@ pub struct ConnectionsService {
     oauth: OAuthConfig,
     http: reqwest::Client,
     google_api: String,
+    outlook_api: String,
     /// One sync of an account at a time: two at once would each send the same new event.
     running: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The sign-ins under way, by the `state` each was sent off with.
@@ -41,7 +42,7 @@ const SIGN_IN_TIME: std::time::Duration = std::time::Duration::from_secs(60 * 60
 
 /// The providers whose calendars sync both ways.
 fn two_way_available(provider: &str) -> bool {
-    matches!(provider, "google" | "apple" | "yahoo")
+    matches!(provider, "google" | "outlook" | "apple" | "yahoo")
 }
 
 impl ConnectionsService {
@@ -56,6 +57,7 @@ impl ConnectionsService {
             oauth,
             http: reqwest::Client::new(),
             google_api: google::API.to_string(),
+            outlook_api: outlook::API.to_string(),
             running: Mutex::default(),
             sign_ins: Mutex::default(),
         }
@@ -64,6 +66,12 @@ impl ConnectionsService {
     #[cfg(test)]
     pub(super) fn with_google_api(mut self, api: &str) -> Self {
         self.google_api = api.to_string();
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_outlook_api(mut self, api: &str) -> Self {
+        self.outlook_api = api.to_string();
         self
     }
 
@@ -183,10 +191,24 @@ impl ConnectionsService {
         user_id: &str,
         origin: Option<&str>,
     ) -> Result<OAuthInitResponse, ApiError> {
-        let state = self.start_sign_in(user_id, false);
-        let redirect_uri = self.oauth.outlook_redirect_uri(origin);
-        let auth_url = outlook::build_auth_url(&self.oauth, &redirect_uri, &state)?;
+        let write = self
+            .repo
+            .find_by_user_provider(user_id, "outlook")?
+            .is_some_and(|c| c.two_way);
+        let auth_url = self.outlook_auth_url(user_id, origin, write, false)?;
         Ok(OAuthInitResponse { auth_url })
+    }
+
+    fn outlook_auth_url(
+        &self,
+        user_id: &str,
+        origin: Option<&str>,
+        write: bool,
+        turn_on: bool,
+    ) -> Result<String, ApiError> {
+        let state = self.start_sign_in(user_id, turn_on);
+        let redirect_uri = self.oauth.outlook_redirect_uri(origin);
+        outlook::build_auth_url(&self.oauth, &redirect_uri, &state, write)
     }
 
     pub async fn connect_outlook(
@@ -200,6 +222,7 @@ impl ConnectionsService {
         let redirect_uri = self.oauth.outlook_redirect_uri(origin);
         let tokens = outlook::exchange_code(&self.oauth, &self.http, &redirect_uri, code).await?;
 
+        let can_write = outlook::can_write(&tokens);
         let email = outlook::fetch_user_email(&self.http, &tokens.access_token).await;
         let expires_at = tokens
             .expires_in
@@ -217,8 +240,8 @@ impl ConnectionsService {
             updated_at: Utc::now().naive_utc(),
             email,
             caldav_url: None,
-            two_way: false,
-            can_write: true,
+            two_way: can_write && sign_in.turn_on,
+            can_write,
         };
 
         self.save(record)
@@ -364,8 +387,11 @@ impl ConnectionsService {
             return Err(ApiError::bad_request("This account’s calendar can’t be synced both ways yet"));
         }
         if enabled && !conn.can_write {
-            let auth_url = Some(self.google_auth_url(&user.user_id, origin, true, true)?);
-            return Ok(TwoWayResponse { connection: conn_to_response(conn), auth_url });
+            let auth_url = match conn.provider.as_str() {
+                "outlook" => self.outlook_auth_url(&user.user_id, origin, true, true)?,
+                _ => self.google_auth_url(&user.user_id, origin, true, true)?,
+            };
+            return Ok(TwoWayResponse { connection: conn_to_response(conn), auth_url: Some(auth_url) });
         }
         if conn.two_way != enabled {
             self.repo.set_two_way(&conn, enabled)?;
@@ -437,6 +463,15 @@ impl ConnectionsService {
                     http: &self.http,
                     api: &self.google_api,
                     access_token: self.google_token(&conn).await?,
+                };
+                self.both_ways(conn, &remote, only_send).await
+            }
+            "outlook" => {
+                let remote = two_way::outlook::Outlook {
+                    http: &self.http,
+                    api: &self.outlook_api,
+                    access_token: self.outlook_token(&conn).await?,
+                    known: self.events_repo.read(|db| links::series_or_not(db, &conn.user_id, &conn.provider))?,
                 };
                 self.both_ways(conn, &remote, only_send).await
             }
@@ -709,13 +744,15 @@ impl ConnectionsService {
         Ok(count)
     }
 
-    async fn sync_outlook(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
+    /// An access token that works, refreshed if it has to be.
+    async fn outlook_token(&self, conn: &ConnectionRecord) -> Result<String, ApiError> {
         let (access_token, new_expiry, new_refresh) = outlook::ensure_valid_token(
             &self.oauth,
             &self.http,
             &conn.access_token,
             conn.refresh_token.as_deref(),
             conn.expires_at,
+            conn.can_write,
         )
         .await?;
 
@@ -723,13 +760,17 @@ impl ConnectionsService {
             self.repo.update_tokens(
                 &conn.id,
                 access_token.clone(),
-                new_refresh.or(conn.refresh_token),
+                new_refresh.or(conn.refresh_token.clone()),
                 new_expiry.or(conn.expires_at),
             )?;
         }
+        Ok(access_token)
+    }
 
-        let (events, next_cursor) =
-            outlook::fetch_events(&self.http, &access_token, conn.sync_cursor.as_deref()).await?;
+    async fn sync_outlook(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
+        let access_token = self.outlook_token(&conn).await?;
+        let outlook::Fetched { events, next_link: next_cursor, window } =
+            outlook::fetch_events(&self.http, &self.outlook_api, &access_token, conn.sync_cursor.as_deref()).await?;
 
         tracing::info!(
             "Outlook sync: {} events for user {}",
@@ -742,6 +783,7 @@ impl ConnectionsService {
             .provider_calendar_id(&conn.user_id, "outlook")?;
         let now = Utc::now().naive_utc();
         let mut count = 0usize;
+        let present: std::collections::HashSet<String> = events.iter().map(|e| e.id.clone()).collect();
         for ev in events {
             if outlook::is_removed(&ev) {
                 self.events_repo
@@ -750,10 +792,10 @@ impl ConnectionsService {
                 continue;
             }
 
-            let Some(start) = outlook::parse_outlook_dt(&ev.start) else {
+            let Some(start) = ev.start.as_ref().and_then(outlook::parse_outlook_dt) else {
                 continue;
             };
-            let Some(end) = outlook::parse_outlook_dt(&ev.end) else {
+            let Some(end) = ev.end.as_ref().and_then(outlook::parse_outlook_dt) else {
                 continue;
             };
 
@@ -783,6 +825,17 @@ impl ConnectionsService {
             self.events_repo
                 .upsert_from_sync(&conn.user_id, "outlook", record)?;
             count += 1;
+        }
+
+        // As for Google.
+        if let Some(window) = window {
+            self.events_repo.delete_missing_from_sync(
+                &conn.user_id,
+                "outlook",
+                conn.created_at,
+                window,
+                &present,
+            )?;
         }
 
         if next_cursor.is_some() {

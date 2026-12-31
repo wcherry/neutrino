@@ -126,7 +126,7 @@ export default function PrivacyPage() {
         We change nothing in the connected account unless you turn on sending your changes back,
         in Settings. While that is on, the events you add, change or delete in that account&apos;s
         calendar in Neutrino are sent to the provider, which may tell the events&apos; guests. We
-        ask Google for permission to change events only when you turn it on.
+        ask Google or Microsoft for permission to change events only when you turn it on.
       </p>
       <p>
         Neutrino&apos;s use and transfer of information received from Google APIs adheres to the{' '}
