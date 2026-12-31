@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { memo } from 'react';
 import type { Slide } from './slideEditorTypes';
 import { useSlideBackgroundStyle } from './useSlideBackgroundStyle';
 import { SlideRenderer } from './SlideRenderer';
@@ -14,7 +14,8 @@ const SLIDE_H = 720;
 // Scale: 160 / 1280 = 0.125
 const SCALE = 160 / SLIDE_W;
 
-export default function SlideThumbnail({ slide }: { slide: Slide }) {
+/** Drawn again only when its own slide changes: typing in one must not redraw the whole rail. */
+export default memo(function SlideThumbnail({ slide }: { slide: Slide }) {
   const backgroundStyle = useSlideBackgroundStyle(slide.background);
 
   return (
@@ -35,4 +36,4 @@ export default function SlideThumbnail({ slide }: { slide: Slide }) {
       </div>
     </div>
   );
-}
+});

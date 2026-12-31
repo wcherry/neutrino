@@ -16,28 +16,12 @@
  * nothing is written until the user picks one (`VersionConflictDialog`); an
  * autosave must never make that choice for them (issue #413).
  *
- * People editing the same file live are not in conflict: each has the others'
- * edits. They tell each other which versions they saved (`peerSaved`), so only
- * a save from outside the session is one.
+ * Files edited live never get this far while they can be merged: `useLiveFile` reads the newer one and
+ * tries again. It hands a conflict to the user only when the newer file can't be read.
  */
 
 import { useMemo, useRef, useState } from 'react';
 import { isContentVersionConflict, type ContentVersionCheck } from '@neutrino/api-core';
-
-/** How long a rejected save waits to hear that someone in the live session made the newer one. */
-export const PEER_SAVE_WAIT_MS = 3_000;
-
-/** Lets edits that arrived just before a peer's save reach the editor before it is read again. */
-const SETTLE_MS = 50;
-
-const MAX_PEER_RETRIES = 4;
-
-/** The people editing this file with us, as a presence hook knows them. */
-export interface LiveSession {
-  hasPeers: () => boolean;
-  /** Tell them we saved version `to` over a copy that held `from`. */
-  announce: (from: number, to: number) => void;
-}
 
 export interface ContentVersionGuard {
   /**
@@ -61,15 +45,8 @@ export interface ContentVersionGuard {
    * would then overwrite it unnoticed.
    */
   observe: (version: number | undefined) => void;
-  /** Record a save of this editor's own, which settles any conflict, and tell the live session. */
+  /** Record a save of this editor's own, which settles any conflict. */
   saved: (version: number | undefined) => void;
-  /**
-   * Make a guarded save. `attempt` must read the editor afresh each time: when
-   * someone in the live session saved first, it is called again.
-   */
-  write: <T extends { contentVersion?: number } | null | undefined>(
-    attempt: (check: ContentVersionCheck | undefined) => Promise<T>,
-  ) => Promise<T>;
   /**
    * Classify a save failure. Returns true when it was a version conflict, which
    * from then on stops saves until it is settled.
@@ -83,15 +60,6 @@ export interface ContentVersionGuard {
   keepMine: () => void;
   /** Drop the conflict without saving — for a reload path. */
   dismiss: () => void;
-  /**
-   * Someone in the live session saved version `to`, and this editor has their
-   * edits. `from` is what their copy held before: an editor that never saw that
-   * version is missing something, and stays where it is. Leave it out where the
-   * session itself guarantees that everyone holds the same content.
-   */
-  peerSaved: (to: number, from?: number) => void;
-  /** Filled in by the presence hook. */
-  live: { current: LiveSession | null };
 }
 
 /**
@@ -112,8 +80,6 @@ export function useContentVersionGuard(initialVersion?: number): ContentVersionG
     let held = initialRef.current;
     let conflict: { error: unknown } | null = null;
     let force = false;
-    const waiting = new Set<() => void>();
-    const live: { current: LiveSession | null } = { current: null };
 
     const settle = () => {
       conflict = null;
@@ -134,56 +100,13 @@ export function useContentVersionGuard(initialVersion?: number): ContentVersionG
       held = version;
     };
 
-    const recordSave = (version: number | undefined, from: number | undefined) => {
-      settle();
-      observe(version);
-      if (version !== undefined && from !== undefined) live.current?.announce(from, version);
-    };
-
-    const peerSaved = (to: number, from?: number) => {
-      if (from !== undefined && (held === undefined || held < from)) return;
-      if (held !== undefined && held >= to) return;
-      held = to;
-      settle();
-      waiting.forEach((wake) => wake());
-    };
-
-    /** Whether a peer's save moves us past `version` soon enough. */
-    const movedPast = (version: number | undefined) => new Promise<boolean>((resolve) => {
-      const done = (moved: boolean) => {
-        clearTimeout(timer);
-        waiting.delete(wake);
-        if (moved) setTimeout(() => resolve(true), SETTLE_MS);
-        else resolve(false);
-      };
-      const wake = () => done(true);
-      const timer = setTimeout(() => done(false), PEER_SAVE_WAIT_MS);
-      waiting.add(wake);
-      if (held !== version) wake();
-    });
-
-    const write: ContentVersionGuard['write'] = async (attempt) => {
-      for (let retries = 0; ; retries += 1) {
-        const from = held;
-        const guard = check();
-        try {
-          const result = await attempt(guard);
-          recordSave(result?.contentVersion, from);
-          return result;
-        } catch (error) {
-          const mayBePeer = isContentVersionConflict(error)
-            && retries < MAX_PEER_RETRIES
-            && !!live.current?.hasPeers();
-          if (!mayBePeer || !(await movedPast(from))) throw error;
-        }
-      }
-    };
-
     return {
       check,
       observe,
-      saved: (version: number | undefined) => recordSave(version, held),
-      write,
+      saved: (version: number | undefined) => {
+        settle();
+        observe(version);
+      },
       handleError: (error: unknown): boolean => {
         if (!isContentVersionConflict(error)) return false;
         conflict = { error };
@@ -197,8 +120,6 @@ export function useContentVersionGuard(initialVersion?: number): ContentVersionG
         settle();
       },
       dismiss: settle,
-      peerSaved,
-      live,
     };
   }, []);
 

@@ -17,7 +17,7 @@
 
 import * as Y from 'yjs';
 import { cleanState, SNAPSHOT } from '@/lib/liveFile';
-import { putCollection, putFields, readCollection, type Fields, type YMap } from '@/lib/liveEntries';
+import { putCollection, putFields, ReadCache, withIds, type Fields, type YMap } from '@/lib/liveEntries';
 import type { DiagramDocument, DiagramPage } from '../../types';
 
 /** Origins for transactions, so the editor can tell its own changes from arrivals. */
@@ -93,26 +93,12 @@ export class LiveDiagram {
   readonly ydoc = new Y.Doc();
   readonly meta = this.ydoc.getMap<unknown>('meta');
   readonly pages = this.ydoc.getMap<YMap>('pages');
-  /** What each part last read as. Dropped, with everything it is in, when it changes. */
-  private readonly cache = new Map<object, unknown>();
-
-  constructor() {
-    this.ydoc.on('afterTransaction', (tr: Y.Transaction) => {
-      tr.changed.forEach((_keys, type) => {
-        let t: Y.AbstractType<unknown> | null = type as unknown as Y.AbstractType<unknown>;
-        while (t) {
-          this.cache.delete(t);
-          t = t.parent as Y.AbstractType<unknown> | null;
-        }
-      });
-      if (tr.changed.size > 0) this.cache.delete(this);
-    });
-  }
+  private readonly cache = new ReadCache(this.ydoc);
 
   /** The diagram as it stands. What did not change is the same object as last time. */
   read(): DiagramContent {
-    return this.cached(this, () => {
-      const pages = this.entries(this.pages, (m, id) => this.readPage(m, id));
+    return this.cache.get(this.ydoc, () => {
+      const pages = this.cache.entries(this.pages, (m, id) => this.readPage(m, id));
       return {
         version: 1,
         ...this.meta.toJSON(),
@@ -143,25 +129,13 @@ export class LiveDiagram {
     return cleanState(this.ydoc);
   }
 
-  private cached<T>(key: object, make: () => T): T {
-    const hit = this.cache.get(key);
-    if (hit !== undefined) return hit as T;
-    const value = make();
-    this.cache.set(key, value);
-    return value;
-  }
-
-  private entries<T>(map: Y.Map<YMap>, make: (m: YMap, id: string) => T): T[] {
-    return this.cached(map, () => readCollection(map, make));
-  }
-
   private readPage(m: YMap, id: string): DiagramPage {
-    return this.cached(m, () => {
+    return this.cache.get(m, () => {
       const page: Fields = { id, name: '' };
       m.forEach((value, key) => { if (!NOT_PAGE_FIELDS.has(key)) page[key] = value; });
       for (const name of COLLECTIONS) {
         const map = m.get(name) as Y.Map<YMap> | undefined;
-        page[name] = map ? this.entries(map, (e, eid) => this.readEntry(e, eid, name !== 'strokes')) : [];
+        page[name] = map ? this.cache.entries(map, (e, eid) => this.readEntry(e, eid, name !== 'strokes')) : [];
       }
       const out = page as unknown as DiagramPage;
       // Somebody deleted a shape while somebody else was connecting it. There is nothing to draw
@@ -178,7 +152,7 @@ export class LiveDiagram {
   }
 
   private readEntry(m: YMap, id: string, styled: boolean): Entry {
-    return this.cached(m, () => {
+    return this.cache.get(m, () => {
       const entry: Entry = { id };
       const style: Fields = {};
       m.forEach((value, key) => {
@@ -189,17 +163,6 @@ export class LiveDiagram {
       return entry;
     });
   }
-}
-
-/** Every entry needs an id of its own here; a file from elsewhere may have none, or repeat one. */
-function withIds<T extends { id: string }>(entries: readonly T[] | undefined, kind: string): T[] {
-  const seen = new Set<string>();
-  return (entries ?? []).map((entry, i) => {
-    let id = typeof entry.id === 'string' && entry.id ? entry.id : `${kind}-${i + 1}`;
-    while (seen.has(id)) id += '~';
-    seen.add(id);
-    return id === entry.id ? entry : { ...entry, id };
-  });
 }
 
 export function withUniqueIds<T extends DiagramContent>(doc: T): T {

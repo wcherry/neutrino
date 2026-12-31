@@ -7,19 +7,12 @@
  * `const { fontFamilyNames } = useAvailableFonts()`, which merges the
  * built-ins with admin-uploaded custom fonts.
  *
- * Mirrors the mocking approach of __tests__/slides/officeMode.test.tsx
- * (heavy child/hook mocking so SlideEditor — which takes no props and owns
+ * Replaces most of what is around the editor (heavy child/hook mocking so SlideEditor — which takes no props and owns
  * all its own state — can be rendered in isolation), but keeps the toolbar
  * components as pass-throughs (rather than stubbed to null) so the font
  * picker's rendered <select> can be inspected, and stubs SlideCanvas with a
  * button-per-element so a text element can be "clicked" to select it without
  * needing the real canvas' pointer-event geometry.
- *
- * Red phase: `@/hooks/useAvailableFonts` does not exist yet, and
- * SlideEditor.tsx has not been wired to it, so this test's mock of the hook
- * is inert today — the assertion expecting the mocked custom font to appear
- * in the font-family select fails until frontend-developer completes the
- * wiring.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -88,8 +81,7 @@ vi.mock('@neutrino/auth', () => ({
   useAuth: () => ({ user: null, isLoading: false }),
 }));
 
-const mockGetFileMetadata = vi.fn();
-const mockDownloadFile = vi.fn();
+const mockGetFileInfo = vi.fn();
 
 vi.mock('@/lib/api', () => ({
   ApiClientError: class ApiClientError extends Error {
@@ -110,22 +102,18 @@ vi.mock('@/lib/api', () => ({
   driveReadContent: vi.fn(() => Promise.resolve('')),
   driveAutosaveEncryptedContent: vi.fn(() => Promise.resolve()),
   storageApi: {
-    getFileMetadata: (...args: unknown[]) => mockGetFileMetadata(...args),
-    downloadFile: (...args: unknown[]) => mockDownloadFile(...args),
+    getFileInfo: (...args: unknown[]) => mockGetFileInfo(...args),
   },
+  // Nothing stored yet: the editor starts from its default deck.
+  driveReadBytes: vi.fn(() => Promise.resolve(new Uint8Array(0))),
 }));
 
 vi.mock('@/app/(apps)/drive/ShareDialog', () => ({ ShareDialog: () => null }));
-
-vi.mock('@/hooks/useSlidePresence', () => ({
-  useSlidePresence: () => ({ remoteUsers: [], broadcastPresentation: vi.fn() }),
-}));
 
 vi.mock('@/hooks/useEncryptedDocumentContent', () => ({
   useEncryptedDocumentContent: () => ({
     dekRef: { current: null },
     dekResolved: true,
-    isNewEncryption: false,
     awaitDek: async () => null,
   }),
 }));
@@ -208,7 +196,7 @@ function renderSlideEditor() {
 describe('SlideEditor — font-family picker (feature/custom-fonts)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetFileMetadata.mockResolvedValue({
+    mockGetFileInfo.mockResolvedValue({
       id: 'test-slide-id', name: 'Test deck.pptx', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', contentVersion: 1,
     });
   });
@@ -216,7 +204,7 @@ describe('SlideEditor — font-family picker (feature/custom-fonts)', () => {
   it('shows the font-family select once a text element is selected', async () => {
     renderSlideEditor();
 
-    await waitFor(() => expect(mockGetFileMetadata).toHaveBeenCalled());
+    await waitFor(() => expect(mockGetFileInfo).toHaveBeenCalled());
     await userEvent.click(await screen.findByText('select-element-0'));
 
     expect(await screen.findByTitle('Font family')).toBeTruthy();
@@ -225,7 +213,7 @@ describe('SlideEditor — font-family picker (feature/custom-fonts)', () => {
   it('renders an option for every built-in font name', async () => {
     renderSlideEditor();
 
-    await waitFor(() => expect(mockGetFileMetadata).toHaveBeenCalled());
+    await waitFor(() => expect(mockGetFileInfo).toHaveBeenCalled());
     await userEvent.click(await screen.findByText('select-element-0'));
 
     const select = await screen.findByTitle('Font family');
@@ -238,7 +226,7 @@ describe('SlideEditor — font-family picker (feature/custom-fonts)', () => {
   it('renders an option for a custom font returned by useAvailableFonts', async () => {
     renderSlideEditor();
 
-    await waitFor(() => expect(mockGetFileMetadata).toHaveBeenCalled());
+    await waitFor(() => expect(mockGetFileInfo).toHaveBeenCalled());
     await userEvent.click(await screen.findByText('select-element-0'));
 
     const select = await screen.findByTitle('Font family');
