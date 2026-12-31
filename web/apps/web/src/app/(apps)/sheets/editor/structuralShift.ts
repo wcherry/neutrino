@@ -14,7 +14,7 @@
 //   converted internally.
 // - Formula references follow the cells they point at (`shiftFormula`), including
 //   references to this sheet from other tabs (`shiftReferencesFromOtherSheet`).
-//   Both only rewrite text: `rebuildFormulaGraph` then brings deps, dependents
+//   Both only rewrite text: `rebuildFormulaGraph` (recalculate.ts) then brings deps, dependents
 //   and values back in line, once, however many shifts a single edit chained.
 // - `computeStructuralShift` is the orchestrator that also recomputes table
 //   style patches for every surviving TableRegion against its new bounds —
@@ -22,7 +22,6 @@
 
 import type { CellProps, CFRule, TableRegion } from './types';
 import { parseCellId, numToAlpha, alphaToNum } from './utils';
-import { CIRCULAR_REFERENCE, cellsOnCycles, computeCell, precedentsOf, propagateDeps, type SheetRef } from './formula';
 import { TABLE_STYLES } from './styles/tableStyles';
 import { computeTableStylePatches } from './styles/applyTableStyle';
 
@@ -288,91 +287,6 @@ export function shiftReferencesFromOtherSheet(
         result.set(id, { ...cell, raw });
     }
     return result;
-}
-
-/** Gives a different answer each time it is asked. */
-export const VOLATILE = /\b(RAND|RANDBETWEEN|RANDARRAY|NOW)\s*\(/i;
-
-/**
- * Which formulas read each cell, in the order of `formulaIds`. Worked out per distinct formula
- * text, not per formula: twenty totals of one column are one list, shared by every cell in it.
- */
-export function dependentsOf(cells: Map<string, CellProps>, formulaIds: string[]): Map<string, string[]> {
-    const order = new Map<string, number>();
-    const readersByRaw = new Map<string, string[]>();
-    formulaIds.forEach((id, i) => {
-        order.set(id, i);
-        const raw = cells.get(id)!.raw!;
-        const readers = readersByRaw.get(raw);
-        if (readers) readers.push(id);
-        else readersByRaw.set(raw, [id]);
-    });
-    const dependents = new Map<string, string[]>();
-    // Cells read by several different formulas, whose lists are joined and put in order at the end.
-    const several = new Map<string, string[][]>();
-    for (const [raw, readers] of readersByRaw) {
-        for (const depId of precedentsOf(raw)) {
-            const first = dependents.get(depId);
-            if (!first) { dependents.set(depId, readers); continue; }
-            const lists = several.get(depId);
-            if (lists) lists.push(readers);
-            else several.set(depId, [first, readers]);
-        }
-    }
-    for (const [depId, lists] of several) {
-        dependents.set(depId, lists.flat().sort((a, b) => order.get(a)! - order.get(b)!));
-    }
-    return dependents;
-}
-
-/**
- * Brings deps, dependents and values back in line after formulas were rewritten
- * or cells moved. Mutates `cells`. Only a value that actually changed cascades:
- * inserting a row near the top of a long chain rewrites every formula in it
- * without changing any result, and that must not cost a recalculation per cell.
- */
-export function rebuildFormulaGraph(cells: Map<string, CellProps>, allSheets?: SheetRef[]): void {
-    const formulaIds: string[] = [];
-    for (const [id, cell] of cells) {
-        if (cell.raw?.startsWith('=')) formulaIds.push(id);
-    }
-    const dependents = dependentsOf(cells, formulaIds);
-    for (const [id, cell] of cells) {
-        const deps = precedentsOf(cell.raw ?? '');
-        const readBy = dependents.get(id) ?? [];
-        // Most cells are plain values nothing reads; they are left as they are.
-        if (!deps.length && !readBy.length && !cell.deps?.length && !cell.dependents?.length) continue;
-        cells.set(id, { ...cell, deps, dependents: readBy });
-    }
-    for (const [id, readBy] of dependents) {
-        if (!cells.has(id)) cells.set(id, { id, raw: '', value: '', edit: false, dependents: readBy });
-    }
-    // Cycles are found once for the whole sheet; asking computeCell to check
-    // each formula would walk every chain from every cell on it.
-    const onCycle = cellsOnCycles(cells, formulaIds);
-    // The same formula text has the same value until some value changes.
-    const known = new Map<string, string>();
-    for (const id of formulaIds) {
-        if (onCycle.has(id)) continue;
-        const cell = cells.get(id)!;
-        const raw = cell.raw ?? '';
-        const value = known.get(raw) ?? computeCell(raw, cells, allSheets).value;
-        if (value === cell.value) {
-            if (!VOLATILE.test(raw)) known.set(raw, value);
-            continue;
-        }
-        known.clear();
-        cells.set(id, { ...cell, value });
-        propagateDeps(id, cells, new Set([id]), allSheets);
-    }
-    // Last, so no recalculation above can overwrite them; their dependents
-    // inherit the error through propagation.
-    for (const id of onCycle) {
-        const cell = cells.get(id)!;
-        if (cell.value === CIRCULAR_REFERENCE) continue;
-        cells.set(id, { ...cell, value: CIRCULAR_REFERENCE });
-        propagateDeps(id, cells, new Set([id]), allSheets);
-    }
 }
 
 // ── shiftCFRules ─────────────────────────────────────────────────────────────

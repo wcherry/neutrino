@@ -1,6 +1,6 @@
 import type { CellProps, SheetFile } from '../types';
-import { CIRCULAR_REFERENCE, cellsOnCycles, computeCell, precedentsOf, type SheetRef } from '../formula';
-import { VOLATILE, dependentsOf } from '../structuralShift';
+import { computeCell, type SheetRef } from '../formula';
+import { calculateSheet, calculateWorkbook, linkFormulas } from '../recalculate';
 
 /**
  * First pass: build a CellProps map from saved cell records, carrying over the
@@ -16,52 +16,44 @@ export function buildRawSheetMap(sheetData: SheetFile['sheets'][0]): Map<string,
     );
 }
 
-/** Reads cells its text does not name (OFFSET), or names on another sheet. */
-const READS_UNLISTED = /!|\bOFFSET\s*\(/i;
-
-/**
- * Second pass: evaluate all formulas in a sheet with access to all sheets
- * (needed for cross-sheet references like =Beta!C4).
- * Mutates the map in-place so each cell sees freshly computed values from
- * cells evaluated earlier in iteration order, enabling formula chains to work.
- *
- * Also builds the reverse dependency graph: after evaluating every formula
- * the `dependents` array on each referenced cell is populated so that
- * propagateDeps can cascade recalculation when a cell value changes.
- */
-export function evaluateSheetMap(map: Map<string, CellProps>, allSheets: SheetRef[]): Map<string, CellProps> {
-    // Pass 1: what each formula reads, and what reads each cell. One list per cell: adding to it a
-    // formula at a time held a sheet of long ranges for seconds as it opened.
-    const formulaIds: string[] = [];
-    for (const [id, cell] of map) {
-        map.set(id, { ...cell, deps: precedentsOf(cell.raw || '') });
-        if (cell.raw?.startsWith('=')) formulaIds.push(id);
-    }
-    const dependents = dependentsOf(map, formulaIds);
-    const onCycle = cellsOnCycles(map, formulaIds);
-    // Pass 2: evaluate. The same formula text has the same value until a cell some formula reads
-    // changes; one that reads cells the graph does not list is always worked out.
-    const known = new Map<string, string>();
+/** Gives what was typed its value, which for a number like "1,234" is the plain number, and links the formulas. */
+function prepare(map: Map<string, CellProps>): string[] {
     for (const [id, cell] of map) {
         const raw = cell.raw || '';
-        let value: string;
-        if (onCycle.has(id)) value = CIRCULAR_REFERENCE;
-        else {
-            value = known.get(raw) ?? computeCell(raw, map, allSheets).value;
-            if (raw.startsWith('=') && !READS_UNLISTED.test(raw) && !VOLATILE.test(raw)) known.set(raw, value);
-        }
-        if (value === cell.value) continue;
-        map.set(id, { ...cell, value });
-        if (dependents.has(id)) known.clear();
+        if (raw.startsWith('=')) continue;
+        const { value } = computeCell(raw, map);
+        if (value !== cell.value) map.set(id, { ...cell, value });
     }
-    for (const [id, readBy] of dependents) {
-        map.set(id, { ...(map.get(id) ?? { id, value: '', raw: '', edit: false }), dependents: readBy });
-    }
+    return linkFormulas(map);
+}
+
+/**
+ * Second pass: calculate every formula in a sheet, with access to all sheets
+ * (needed for cross-sheet references like =Beta!C4), and link each cell to the
+ * formulas that read it so that `propagateDeps` can recalculate them when it
+ * changes. Mutates the map.
+ */
+export function evaluateSheetMap(map: Map<string, CellProps>, allSheets: SheetRef[]): Map<string, CellProps> {
+    calculateSheet(map, prepare(map), allSheets);
     return map;
 }
 
 /**
- * Combinator on top of buildRawSheetMap/evaluateSheetMap: turns a persisted
+ * `evaluateSheetMap` for a whole workbook: a formula that reads another sheet is
+ * calculated after what it reads there. Pauses where it is a part way through.
+ */
+export function* evaluateSheets(sheets: SheetRef[]): Generator<void> {
+    const formulas: string[][] = [];
+    for (const { data } of sheets) { formulas.push(prepare(data)); yield; }
+    if (sheets.some(({ data }, i) => formulas[i].some(id => data.get(id)!.raw!.includes('!')))) {
+        calculateWorkbook(sheets);
+        return;
+    }
+    for (let i = 0; i < sheets.length; i++) { calculateSheet(sheets[i].data, formulas[i], sheets); yield; }
+}
+
+/**
+ * Combinator on top of buildRawSheetMap/evaluateSheets: turns a persisted
  * SheetFile into the `{ name, data }[]` shape that `useSheets.replaceAllSheets`
  * / `handleImportSheet` expect, with full cross-sheet formula evaluation.
  */
@@ -71,6 +63,6 @@ export function sheetFileToSheetsData(file: SheetFile): { name: string; data: Ma
     const names = rawSheets.map((s, i) => s.name ?? `Sheet ${i + 1}`);
     const rawMaps = rawSheets.map(buildRawSheetMap);
     const allSheets: SheetRef[] = names.map((name, i) => ({ name, data: rawMaps[i] }));
-    const allData = rawMaps.map(rawMap => evaluateSheetMap(rawMap, allSheets));
-    return names.map((name, i) => ({ name, data: allData[i] }));
+    for (const _ of evaluateSheets(allSheets)) { /* all in one go */ }
+    return allSheets;
 }

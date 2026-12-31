@@ -8,7 +8,8 @@
 
 import type { CellProps } from './types';
 import { decodeFormula, encodeFormula, numToAlpha, parseCellId } from './utils';
-import { rebuildFormulaGraph, type RectBounds } from './structuralShift';
+import { type RectBounds } from './structuralShift';
+import { rebuildFormulaGraph } from './recalculate';
 import type { SheetRef } from './formula';
 
 export type SortKey = {

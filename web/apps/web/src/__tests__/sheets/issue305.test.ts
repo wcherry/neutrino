@@ -4,12 +4,12 @@
  * key (4), column AutoComplete (3) and which clicks select headers (8).
  */
 import { describe, it, expect } from 'vitest';
-import { cellsOnCycles, computeCell, formulaReachesCell, CIRCULAR_REFERENCE } from '../../app/(apps)/sheets/editor/formula';
+import { sheetCalculationOrder, computeCell, formulaReachesCell, CIRCULAR_REFERENCE } from '../../app/(apps)/sheets/editor/formula';
 import { moveCells } from '../../app/(apps)/sheets/editor/moveCells';
 import { compareCellValues, looksLikeHeader, sortRange, usedBounds } from '../../app/(apps)/sheets/editor/sortRange';
 import { columnCompletion } from '../../app/(apps)/sheets/editor/autocomplete';
 import { headerClickModifiers, isContextClick } from '../../app/(apps)/sheets/editor/headerSelection';
-import { rebuildFormulaGraph } from '../../app/(apps)/sheets/editor/structuralShift';
+import { rebuildFormulaGraph } from '../../app/(apps)/sheets/editor/recalculate';
 import type { CellProps } from '../../app/(apps)/sheets/editor/types';
 
 function sheet(entries: Record<string, string>): Map<string, CellProps> {
@@ -45,7 +45,7 @@ describe('circular references', () => {
         }
         rebuildFormulaGraph(data);
         const formulas = [...data.keys()].filter(id => data.get(id)?.raw?.startsWith('='));
-        expect([...cellsOnCycles(data, formulas)].sort()).toEqual(['A1', 'B1', 'C1', 'D1']);
+        expect([...sheetCalculationOrder(data, formulas).onCycle].sort()).toEqual(['A1', 'B1', 'C1', 'D1']);
         expect(values(data, 'A1', 'D1', 'E1', 'F1')).toEqual(Array(4).fill(CIRCULAR_REFERENCE));
     });
 
