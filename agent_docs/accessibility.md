@@ -1,6 +1,6 @@
 # Accessibility of the web app
 
-The target is WCAG 2.2, level AA, for every core workflow (#124). Phones and desktops are #406.
+The target is WCAG 2.2, level AA, for every core workflow (#124). The phone and desktop apps are at the end (#406).
 
 ## Core workflows
 
@@ -58,3 +58,45 @@ The dates are proposals until the owner confirms them.
 With VoiceOver (Safari) and NVDA (Firefox), do each core workflow above with the screen off. Note anything
 that is announced without a name, announced twice, or not announced at all: errors in a form, a finished
 save, an upload's progress, a new notification. Then zoom to 200% and 400% and do it again looking.
+
+## Phones and desktops
+
+The target is the same: each app's main tasks work with VoiceOver, TalkBack or Narrator, at the largest
+text size, and with motion reduced.
+
+### What checks it
+
+| App | Check | How to run it |
+|---|---|---|
+| iPhone | `NeutrinoAudit` (in `neutrino_shared_ios`), Apple's accessibility audit over sign-in, registration, the key screens and every tab, at the usual and the largest text size. Each app has a `Neutrino<App>Audit` target of a few lines. | Part of the app's tests. The screens behind sign-in need a test server: `TEST_RUNNER_AUDIT_SERVER=http://localhost:8080 xcodebuild … test`, on a simulator where the app isn't signed in |
+| Sheets and Slides, iPhone and Android | Unit tests of what the drawn grid and the slide say, and of the actions that replace dragging | with the app's tests |
+| Windows | axe over every screen and dialog, light, dark and at twice the size; tabs and dialogs by key press | `npm test` in `app/` |
+| Android, Mac | Android's lint, and nothing more. Neither has a system audit that a test can call as simply. | |
+
+The iPhone audit attaches a screenshot of every screen. Look at them: it can't see an icon drawn over a
+word, and its check for cut-off text reported so many rows that fit that it is turned off.
+
+### How it is built
+
+- **The grid and the slide are drawn by hand,** so nothing in them exists for a screen reader unless we add
+  it. `GridAccessibility.swift` and `GridSemantics.kt` lay an item over each visible cell and header;
+  `ElementAccessibility.swift` does it for a slide's objects. Whatever takes a drag (fill, move, resize)
+  is also an action on the item.
+- **Codes** (the recovery kit, a pairing number) are read character by character: `.accessibleCode`,
+  `spelledOut()`.
+- **Large text.** Names wrap instead of ending in "…": `lineLimitUnlessLarge(_:)`, `linesUnlessLarge()`.
+  A centred column goes in `CenteredScrollView`, or its button ends up off the screen.
+- **One item for each row.** A switch, checkbox or radio button takes its row's label, and the row takes
+  the tap. A row that can be tapped is a `Button`, never a tap gesture.
+- **Colour.** An app's accent as text comes from `NeutrinoBrand`, which makes it readable on the background.
+- **Motion.** On an iPhone, `accessibilityReduceMotion` turns slide and slideshow transitions into fades.
+  Android's "Remove animations" does this for Compose by itself.
+
+### Known gaps
+
+| Gap | Severity |
+|---|---|
+| No one has gone through the apps with VoiceOver, TalkBack or Narrator by ear, on a real device. | high until done |
+| The editors' toolbars (Docs, Sheets, Slides) keep their icon size at the largest text sizes. Their names are read. | low |
+| At the largest sizes, iOS shortens a long value in a settings menu ("Mon…paced"). VoiceOver reads it whole. | low |
+| Connecting objects and drawing freehand on a slide need a finger or a pointer. | medium |
