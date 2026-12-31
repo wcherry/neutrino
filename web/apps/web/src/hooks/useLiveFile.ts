@@ -23,7 +23,7 @@ import { useUser } from '@neutrino/auth';
 import { isContentVersionConflict, type ContentVersionCheck } from '@neutrino/api-core';
 import { RelayClient, relayUrl } from '@/lib/relayClient';
 import { useContentVersionGuard, type ContentVersionGuard } from '@/hooks/useContentVersionGuard';
-import { cleanState, REMOTE, SNAPSHOT, UnreadableFile, type LiveFile, type LiveFileMeta } from '@/lib/liveFile';
+import { cleanUpdateOffThread, REMOTE, SNAPSHOT, UnreadableFile, type LiveFile, type LiveFileMeta } from '@/lib/liveFile';
 import type { LiveStamp } from '@/lib/liveStamp';
 import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
@@ -340,10 +340,13 @@ export function useLiveFile<
       const relay = relayRef.current;
       // Every update up to `seq` is in this copy, so the file holds them all.
       const seq = Math.max(relay?.seq ?? 0, s.seq);
-      const state = cleanState(s.model.ydoc);
+      // Taken now, with `write`, so the two are of the same moment. It still holds what was deleted, so
+      // it is never what is saved.
+      const whole = Y.encodeStateAsUpdate(s.model.ydoc);
+      const stamp = { file: fileId, epoch: s.epoch, savedAs: (versionRef.current ?? 0) + 1, seq };
       const before = { unsaved: unsavedRef.current, tooLarge: tooLargeRef.current, base: s.base, since: s.since };
       // From here on, what is in the file being written is what this window's later edits are to.
-      s.base = state;
+      s.base = whole;
       s.since = [];
       unsavedRef.current = false;
       dirtyRef.current = false;
@@ -351,7 +354,8 @@ export function useLiveFile<
       tooLargeRef.current = false;
 
       try {
-        const saved = await write(dek, { file: fileId, epoch: s.epoch, savedAs: (versionRef.current ?? 0) + 1, seq, state }, check);
+        const state = await cleanUpdateOffThread(whole);
+        const saved = await write(dek, { ...stamp, state }, check);
         s.seq = Math.max(s.seq, seq);
         if (saved.contentVersion !== undefined) versionRef.current = Math.max(versionRef.current ?? 0, saved.contentVersion);
         guard.observe(saved.contentVersion);

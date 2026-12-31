@@ -39,6 +39,7 @@ import {
   PERF_DIR,
   REPEATS,
   SCALE_NAME,
+  ONLY,
   TRACE_ENABLED,
   machineClass,
   type NetworkName,
@@ -323,6 +324,7 @@ export const test = base.extend<{ perf: Perf }>({
 
     const perf: Perf = {
       async scenario(spec, body) {
+        if (ONLY && !ONLY.has(spec.id)) return;
         const startedAt = new Date().toISOString();
         const startedMs = Date.now();
         const repeats = spec.repeats ?? REPEATS;
@@ -368,6 +370,8 @@ export const test = base.extend<{ perf: Perf }>({
                   'blink.user_timing',
                   'latencyInfo',
                   'v8.execute',
+                  // Which functions ran, for naming what a long task was doing.
+                  'disabled-by-default-v8.cpu_profiler',
                 ],
               },
             });
@@ -388,8 +392,9 @@ export const test = base.extend<{ perf: Perf }>({
             await body(sample);
           } finally {
             if (tracing) {
+              const complete = new Promise<void>((resolve) => cdp.once('Tracing.tracingComplete', () => resolve()));
               await cdp.send('Tracing.end');
-              await new Promise((r) => setTimeout(r, 500));
+              await complete;
               cdp.off('Tracing.dataCollected', onTraceData);
               writeTrace(spec.id, traceEvents);
             }

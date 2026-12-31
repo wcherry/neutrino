@@ -4,7 +4,9 @@
  */
 
 import * as Y from 'yjs';
+import { cleanUpdate } from '@/lib/cleanUpdate';
 import type { LiveStamp } from '@/lib/liveStamp';
+import { callEditorWorker, hasEditorWorker } from '@/lib/workers/editorWorkerClient';
 
 /** What others did. Anything else that changes the live document is an edit made here. */
 export const REMOTE = Symbol('remote');
@@ -61,14 +63,22 @@ export async function readLiveFile<Meta extends LiveFileMeta, Body extends { sta
   }
 }
 
-/**
- * The state to save. Read back through a fresh document first, which drops the content of
- * everything deleted: the open one keeps it for undo, and a saved file must not.
- */
+/** The state to save: `ydoc` without the content of what was deleted. See `cleanUpdate`. */
 export function cleanState(ydoc: Y.Doc): Uint8Array {
-  const clean = new Y.Doc();
-  Y.applyUpdate(clean, Y.encodeStateAsUpdate(ydoc));
-  const state = Y.encodeStateAsUpdate(clean);
-  clean.destroy();
-  return state;
+  return cleanUpdate(Y.encodeStateAsUpdate(ydoc));
+}
+
+/**
+ * `cleanUpdate` in the editor worker: building a long document a second time held up typing during
+ * every autosave. Falls back to this thread on any failure, since a save must not go without it.
+ */
+export async function cleanUpdateOffThread(state: Uint8Array): Promise<Uint8Array> {
+  if (hasEditorWorker()) {
+    try {
+      return await callEditorWorker('live.clean', { state });
+    } catch (err) {
+      console.warn('[live] the worker could not prepare this save; preparing it here', err);
+    }
+  }
+  return cleanUpdate(state);
 }

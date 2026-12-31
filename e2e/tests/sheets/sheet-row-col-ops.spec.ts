@@ -249,3 +249,26 @@ test.describe('Sort column from header context menu', () => {
     await expectCell(page, 'A3', 'apple');
   });
 });
+
+test.describe('Merged cells', () => {
+  test('a cell merged over several rows answers clicks over all of it', async ({ page, request }) => {
+    await registerAndLogin(request, page, 'merge');
+    await openNewSheet(page);
+    await setCell(page, 'B2', 'Merged');
+
+    // Where B4 is now is the bottom of the merged cell afterwards.
+    const box = await page.locator('[data-type="cell"][id="B4"]').boundingBox();
+    if (!box) throw new Error('B4 is not on screen');
+    const bottom = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+    await page.locator('[data-type="cell"][id="B2"]').click();
+    await page.locator('[data-type="cell"][id="B4"]').click({ modifiers: ['Shift'] });
+    await page.getByTitle('Merge Cells').click();
+    await expect(page.locator('[data-type="cell"][id="B4"]')).toHaveCount(0);
+
+    await page.locator('[data-type="cell"][id="D8"]').click();
+    await expect(page.getByTestId('formula-bar-input')).toHaveValue('');
+    await page.mouse.click(bottom.x, bottom.y);
+    await expect(page.getByTestId('formula-bar-input')).toHaveValue('Merged');
+  });
+});

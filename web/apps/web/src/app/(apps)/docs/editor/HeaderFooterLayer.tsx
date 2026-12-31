@@ -103,7 +103,7 @@ function fieldKey(f: HeaderFooterFocus): string {
   return `${f.page}:${f.band}:${f.slot}`;
 }
 
-export const HeaderFooterLayer = forwardRef<HeaderFooterLayerHandle, HeaderFooterLayerProps>(
+export const HeaderFooterLayer = React.memo(forwardRef<HeaderFooterLayerHandle, HeaderFooterLayerProps>(
   function HeaderFooterLayer(
     {
       config,
@@ -320,4 +320,4 @@ export const HeaderFooterLayer = forwardRef<HeaderFooterLayerHandle, HeaderFoote
       </div>
     );
   },
-);
+));

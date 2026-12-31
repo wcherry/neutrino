@@ -188,6 +188,71 @@ function computeViewport(
     return { sr, er, sc, ec };
 }
 
+/**
+ * One row's cells on screen. Memoised, and given nothing that changes as the grid scrolls, so a
+ * scroll draws only the rows that come into view rather than every cell on screen. `contain` tells
+ * the browser the same: laying out and painting one row leaves the others as they are. It is not
+ * `contain: paint`, because long text spills into the next cells and a merged cell into the rows
+ * below. The box lets clicks through, or it would take those meant for such a merged cell.
+ */
+const GridRow = React.memo(function GridRow({
+    row, top, firstCol, colLefts, data, cfMap, selectedCells, headerSelection, getColWidth, getRowHeight,
+}: {
+    row: number;
+    top: number;
+    /** The column `colLefts` starts at; it holds the left edge of each column on screen. */
+    firstCol: number;
+    colLefts: number[];
+    data: Map<string, CellProps>;
+    cfMap: ReturnType<typeof evaluateConditionalFormats> | null;
+    selectedCells: CellSet;
+    headerSelection: SheetGridProps['headerSelection'];
+    getColWidth: (c: number) => number;
+    getRowHeight: (r: number) => number;
+}) {
+    const cells = colLefts.map((left, i) => {
+        const c = firstCol + i;
+        const id = `${numToAlpha(c + 1)}${row + 1}`;
+        const cell = data.get(id) || { id, value: '', raw: '', edit: false };
+        if (cell.mergeAnchor) return null;
+        const colSpan = cell.colSpan ?? 1;
+        const rowSpan = cell.rowSpan ?? 1;
+        let cellWidth = 0;
+        for (let cs = 0; cs < colSpan; cs++) cellWidth += getColWidth(c + cs);
+        let cellHeight = 0;
+        for (let rs = 0; rs < rowSpan; rs++) cellHeight += getRowHeight(row + rs);
+
+        // Empty cells (no content, no explicit background, no CF) are made
+        // transparent so that overflow text from the left neighbour shows
+        // through. Later-in-DOM siblings with content paint over the overflow
+        // naturally, clipping it at the correct column boundary.
+        const hasContent = !!(cell.raw?.trim() || cell.value?.toString().trim());
+        const hasBackground = !!(cell.cellStyle?.backgroundColor || cfMap?.get(id));
+        const transparentBg = !hasContent && !hasBackground;
+
+        return (
+            <Cell
+                key={id}
+                id={id}
+                value={cell.edit ? cell.raw : cell.value}
+                raw={cell.raw}
+                edit={false}
+                selected={headerSelection
+                    ? headerSelection.indices.has(headerSelection.axis === 'col' ? c : row)
+                    : selectedCells.has(id)}
+                cellStyle={cell.cellStyle}
+                cfResult={cfMap?.get(id)}
+                style={{ position: 'absolute', pointerEvents: 'auto', top: 0, left, width: cellWidth, height: cellHeight, minWidth: 'unset', maxWidth: 'unset', zIndex: colSpan > 1 || rowSpan > 1 ? 1 : undefined, ...(transparentBg ? { backgroundColor: 'transparent' } : {}) }}
+            />
+        );
+    });
+    return (
+        <div style={{ position: 'absolute', top, left: 0, width: '100%', height: getRowHeight(row), contain: 'layout style', pointerEvents: 'none' }}>
+            {cells}
+        </div>
+    );
+});
+
 export const SheetGrid = React.memo(function SheetGrid({
     data, selectedCells, cutCells, onCellActivate, onSelectionExtend,
     colWidths, rowHeights, onColResize, onRowResize,
@@ -705,43 +770,23 @@ export const SheetGrid = React.memo(function SheetGrid({
         );
     }
 
-    const cells: React.ReactNode[] = [];
+    const rows: React.ReactNode[] = [];
     for (let r = sr; r < er; r++) {
-        for (let c = sc; c < ec; c++) {
-            const id = `${numToAlpha(c + 1)}${r + 1}`;
-            const cell = data.get(id) || { id, value: '', raw: '', edit: false };
-            if (cell.mergeAnchor) continue;
-            const colSpan = cell.colSpan ?? 1;
-            const rowSpan = cell.rowSpan ?? 1;
-            let cellWidth = 0;
-            for (let cs = 0; cs < colSpan; cs++) cellWidth += getColWidth(c + cs);
-            let cellHeight = 0;
-            for (let rs = 0; rs < rowSpan; rs++) cellHeight += getRowHeight(r + rs);
-
-            // Empty cells (no content, no explicit background, no CF) are made
-            // transparent so that overflow text from the left neighbour shows
-            // through. Later-in-DOM siblings with content paint over the overflow
-            // naturally, clipping it at the correct column boundary.
-            const hasContent = !!(cell.raw?.trim() || cell.value?.toString().trim());
-            const hasBackground = !!(cell.cellStyle?.backgroundColor || cfMap?.get(id));
-            const transparentBg = !hasContent && !hasBackground;
-
-            cells.push(
-                <Cell
-                    key={id}
-                    id={id}
-                    value={cell.edit ? cell.raw : cell.value}
-                    raw={cell.raw}
-                    edit={false}
-                    selected={headerSelection
-                        ? headerSelection.indices.has(headerSelection.axis === 'col' ? c : r)
-                        : selectedCells.has(id)}
-                    cellStyle={cell.cellStyle}
-                    cfResult={cfMap?.get(id)}
-                    style={{ position: 'absolute', top: rowTopArr[r - sr], left: colLeftArr[c - sc], width: cellWidth, height: cellHeight, minWidth: 'unset', maxWidth: 'unset', zIndex: colSpan > 1 || rowSpan > 1 ? 1 : undefined, ...(transparentBg ? { backgroundColor: 'transparent' } : {}) }}
-                />
-            );
-        }
+        rows.push(
+            <GridRow
+                key={r}
+                row={r}
+                top={rowTopArr[r - sr]}
+                firstCol={sc}
+                colLefts={colLeftArr}
+                data={data}
+                cfMap={cfMap}
+                selectedCells={selectedCells}
+                headerSelection={headerSelection}
+                getColWidth={getColWidth}
+                getRowHeight={getRowHeight}
+            />
+        );
     }
 
     return (
@@ -775,7 +820,7 @@ export const SheetGrid = React.memo(function SheetGrid({
                 onContextMenu={handleContextMenu}
             >
                 <div style={{ position: 'relative', width: totalWidth, height: totalHeight, backgroundColor: 'var(--palette-gray-100)' }}>
-                    {cells}
+                    {rows}
                     {selectionOverlay}
                     {headerSelectionOverlay}
                     {cutOverlay}

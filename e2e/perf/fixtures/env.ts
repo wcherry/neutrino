@@ -43,6 +43,9 @@ export const DEFAULT_TOLERANCE = Number(process.env.PERF_TOLERANCE ?? 0.2);
 /** A run this much *under* baseline rewrites it — the ratchet's downward half. */
 export const IMPROVEMENT_THRESHOLD = 0.1;
 
+/** Scenario ids to run (`PERF_ONLY=D2,D7`), or null for all. A section is one Playwright test, so `--grep` can't pick one. */
+export const ONLY = process.env.PERF_ONLY ? new Set(process.env.PERF_ONLY.split(',')) : null;
+
 /** `PERF_TRACE=1` emits a Chrome trace per scenario; step 4 of the playbook. */
 export const TRACE_ENABLED = process.env.PERF_TRACE === '1';
 
