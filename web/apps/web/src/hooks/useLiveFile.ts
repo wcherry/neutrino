@@ -2,7 +2,7 @@
 
 /**
  * One open file edited live with others: loading it, sending and receiving edits through the
- * encrypted relay, and saving it back encrypted. Diagrams and Docs sit on this;
+ * encrypted relay, and saving it back encrypted. Diagrams, Docs and Sheets sit on this;
  * `agent_docs/diagrams-live-editing.md` ("Saving") has the rules.
  *
  * The caller says what the file is made of (`LiveFileKind`): how its bytes become a live state and
@@ -68,6 +68,12 @@ export interface LiveFileKind<Meta extends LiveFileMeta, F extends LiveFile<Meta
    * document this one replaces, the second with the edits no save has taken.
    */
   carry: (model: M, base: Uint8Array, mine: Uint8Array) => void;
+  /**
+   * Put edits the live document doesn't have yet into it, before others' are: an editor that hands them
+   * over a moment later would undo what came between. `all` when it is about to be replaced or left, so
+   * that half-typed text counts too.
+   */
+  settle?: (all: boolean) => void;
   /** Collect what is to be saved. Runs at the same moment as the live state is taken. */
   take: (model: M) => (dek: Uint8Array, stamp: LiveStamp, check: ContentVersionCheck | undefined) => Promise<Saved>;
   /** The first read, before the live document exists. */
@@ -110,7 +116,7 @@ interface Session<M> {
 
 const COLORS = ['#1a73e8', '#e53935', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#6d4c41', '#546e7a'];
 
-/** The access token the other live channels use (see `useSheetPresence`). */
+/** The access token the other live channels use (see `useSlidePresence`). */
 function accessToken(): string | null {
   try {
     return localStorage.getItem('access_token');
@@ -184,6 +190,8 @@ export function useLiveFile<
   /** Something to save, which can also be a body that only has to be written back encrypted. */
   const dirtyRef = useRef(false);
   const dirtySinceRef = useRef<number | null>(null);
+  /** The server holds the file in the clear, and there was no key yet to seal it with. */
+  const unsealedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ── Sending ───────────────────────────────────────────────────────────────
@@ -231,6 +239,7 @@ export function useLiveFile<
   /** Put a file on screen as a new session, making the edits it has not taken again on top. */
   const start = useCallback((file: F) => {
     const old = sessionRef.current;
+    if (old) latest.current.kind.settle?.(true);
     let carried: { base: Uint8Array; mine: Uint8Array } | null = null;
     if (old && unsavedRef.current && file.meta.canEdit) {
       const base = new Y.Doc();
@@ -279,6 +288,7 @@ export function useLiveFile<
       canEditRef.current = file.meta.canEdit;
       const s = sessionRef.current;
       if (s && s.epoch === file.epoch) {
+        latest.current.kind.settle?.(false);
         Y.applyUpdate(s.model.ydoc, file.state, SNAPSHOT);
         s.seq = Math.max(s.seq, file.seq);
       } else {
@@ -299,6 +309,7 @@ export function useLiveFile<
     // Locking and unlocking resolve the key again. Once a file is open that must not reload it
     // over the edits made since; before then it is what lets unlocking open it.
     if (sessionRef.current) {
+      if (unsealedRef.current && dekRef.current) dirtyRef.current = true;
       if (dirtyRef.current && dekRef.current) scheduleSave();
       return;
     }
@@ -317,9 +328,12 @@ export function useLiveFile<
         setStatus({ state: 'ready' });
         // The server is still holding it in the clear: nothing else would ever seal it, as a
         // file that is opened and closed without an edit is not otherwise saved.
-        if ((file.wasPlaintext || file.detached) && file.meta.canEdit && dekRef.current) {
-          dirtyRef.current = true;
-          void saveRef.current();
+        if ((file.wasPlaintext || file.detached) && file.meta.canEdit) {
+          unsealedRef.current = !dekRef.current;
+          if (dekRef.current) {
+            dirtyRef.current = true;
+            void saveRef.current();
+          }
         }
         // Made here as any edit is, so that it is saved, merged and sent to the others as one.
         if (file.unsent && sessionRef.current) Y.applyUpdate(sessionRef.current.model.ydoc, file.unsent);
@@ -365,6 +379,7 @@ export function useLiveFile<
       s.since = [];
       unsavedRef.current = false;
       dirtyRef.current = false;
+      unsealedRef.current = false;
       dirtySinceRef.current = null;
       tooLargeRef.current = false;
 
@@ -516,7 +531,10 @@ export function useLiveFile<
       epoch: session.epoch,
       key,
       noun: latest.current.kind.noun,
-      onUpdate: (update) => Y.applyUpdate(session.model.ydoc, update, REMOTE),
+      onUpdate: (update) => {
+        if (sessionRef.current === session) latest.current.kind.settle?.(false);
+        Y.applyUpdate(session.model.ydoc, update, REMOTE);
+      },
       onAwareness: (conn, _from, bytes) => {
         try {
           const state = JSON.parse(new TextDecoder().decode(bytes));

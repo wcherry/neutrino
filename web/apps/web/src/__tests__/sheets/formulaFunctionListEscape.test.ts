@@ -38,12 +38,11 @@ function setup(initialRaw: string) {
         const [currentCell, setCurrentCell] = useState<CellProps | undefined>(data.get('A1'));
         const [selectionAnchor, setSelectionAnchor] = useState<string | undefined>('A1');
         const [selectionActive, setSelectionActive] = useState<string | undefined>('A1');
-        const dirtyRef = useRef(false);
         const snapshotBeforeEditRef = useRef<Map<string, CellProps> | null>(null);
         const editing = useCellEditing({
             data, setData, dataRef, currentCell, setCurrentCell,
             selectionAnchor, selectionActive, setSelectionAnchor, setSelectionActive,
-            dirtyRef, pushToUndo: () => {}, snapshotBeforeEditRef,
+            markUndo: () => {}, snapshotBeforeEditRef,
         });
         return { ...editing, currentCell };
     });

@@ -29,14 +29,12 @@ function contrast(a: string, b: string): number {
 }
 
 function renderBar(props: Partial<React.ComponentProps<typeof SheetTabBar>> = {}) {
-    const dirtyRef = { current: false };
     return render(
         <SheetTabBar
             sheetNames={['Sheet1', 'Sheet2']}
             sheetColors={[null, null]}
             setSheetColors={vi.fn()}
             activeSheetIndex={0}
-            dirtyRef={dirtyRef}
             onSwitchSheet={vi.fn()}
             onAddSheet={vi.fn()}
             onDeleteSheet={vi.fn()}
