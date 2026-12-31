@@ -32,7 +32,7 @@ async function createSheetViaFAB(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Spreadsheet' }).click();
   await expect(page).toHaveURL(/\/sheets\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Sheets' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Sheets', exact: true })).toBeVisible({ timeout: 10_000 });
   // Wait for the sheet title to load from the API before interacting with it,
   // so the title contentEditable reflects the server state and won't be reset
   // by the load() completing mid-edit.
@@ -65,7 +65,7 @@ test.describe('Spreadsheets lifecycle', () => {
     await expect(page.getByRole('menuitem', { name: 'Spreadsheet' })).toBeVisible({ timeout: 5_000 });
     await page.getByRole('menuitem', { name: 'Spreadsheet' }).click();
     await expect(page).toHaveURL(/\/sheets\/editor\/?\?id=/, { timeout: 15_000 });
-    await expect(page.getByRole('button', { name: 'Sheets' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Sheets', exact: true })).toBeVisible({ timeout: 10_000 });
   });
 
   // ── Full create → rename → back → list ──────────────────────────────────────
@@ -95,7 +95,7 @@ test.describe('Spreadsheets lifecycle', () => {
     await titleSaved;
 
     // Click the back button to return to Drive
-    await page.getByRole('button', { name: 'Sheets' }).click();
+    await page.getByRole('button', { name: 'Sheets', exact: true }).click();
     await expect(page).toHaveURL(/\/drive/, { timeout: 10_000 });
 
     // The renamed spreadsheet should appear in the drive file list. Drive lists
@@ -133,7 +133,7 @@ test.describe('Spreadsheets lifecycle', () => {
       { timeout: 10_000 },
     );
 
-    await page.getByRole('button', { name: 'Sheets' }).click();
+    await page.getByRole('button', { name: 'Sheets', exact: true }).click();
     await saveRequest;
     await expect(page).toHaveURL(/\/drive/, { timeout: 10_000 });
 

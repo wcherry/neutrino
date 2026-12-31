@@ -128,7 +128,7 @@
 
 .thread {
   padding: 12px 16px;
-  border-bottom: var(--editor-panel-rule, 1px solid var(--color-border-subtle, var(--palette-sky-95)));
+  border-bottom: var(--editor-panel-rule, 1px solid var(--color-border-subtle, var(--color-border-strong)));
 }
 
 .thread:last-child {
@@ -210,6 +210,7 @@
   transition: opacity 0.1s;
 }
 
+.threadActions:focus-within,
 .thread:hover .threadActions {
   opacity: 1;
 }
@@ -254,8 +255,8 @@
   font-weight: 500;
   padding: 1px 6px;
   border-radius: calc(10px * var(--radius-scale));
-  background: var(--palette-green-93);
-  color: var(--palette-green-26);
+  background: var(--color-success-subtle);
+  color: var(--color-success);
   margin-bottom: 6px;
 }
 
@@ -264,7 +265,7 @@
   align-items: center;
   gap: 4px;
   font-size: var(--text-xs);
-  color: var(--editor-tool-active-fg, var(--palette-sky-51));
+  color: var(--editor-tool-active-fg, var(--color-accent-text));
   background: none;
   border: none;
   padding: 2px 0;
@@ -300,7 +301,7 @@
 .reply {
   margin-top: 8px;
   padding: 8px 10px;
-  background: var(--editor-tool-hover-bg, var(--color-bg-secondary, var(--palette-sky-98)));
+  background: var(--editor-tool-hover-bg, var(--color-bg-subtle));
   border-radius: calc(6px * var(--radius-scale));
 }
 

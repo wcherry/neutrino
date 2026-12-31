@@ -25,6 +25,7 @@ import {
   commandSpec,
   detectPlatform,
   formatChord,
+  installMenuKeys,
   keysFor,
   runCommandById,
   useCommands,
@@ -78,6 +79,7 @@ import { usePreferencesSync } from '@/lib/preferencesSync';
 import { preferences, usePreference, usePreferencesLoaded } from '@neutrino/preferences';
 import { readInstanceBrand } from '@/lib/instanceBrand';
 import { applyLayout, readLayout } from '@/lib/sidebarLayout';
+import { usePageTitle } from '@/lib/pageTitle';
 import shellStyles from './AppShellLayout.module.css';
 
 /** The editors, which get the editor frame in the new shell: no top bar, their title bar first. */
@@ -182,6 +184,8 @@ const WelcomeWizard = dynamic<WelcomeWizardProps>(
 export function AppShellLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  usePageTitle(pathname);
+  useEffect(() => installMenuKeys(), []);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' });

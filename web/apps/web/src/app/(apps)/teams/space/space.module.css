@@ -419,7 +419,7 @@
 .error {
   padding: var(--space-4);
   border-radius: var(--radius-md);
-  background: var(--color-error-bg, var(--color-surface-secondary));
+  background: var(--color-surface-secondary);
   color: var(--color-error, var(--color-text-primary));
   font-size: var(--font-size-13);
 }

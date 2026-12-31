@@ -342,7 +342,7 @@ describe('ThemeGrid', () => {
     // Spot-check a couple of the dark preset's canonical values (see
     // builtinThemeTokens.ts, mirrored from colors.css's [data-theme="dark"] block).
     expect(payload.tokens['--color-bg']).toBe('#0f172a');
-    expect(payload.tokens['--color-accent']).toBe('#3b82f6');
+    expect(payload.tokens['--color-accent']).toBe('#60a5fa');
     expect(payload.tokens['--color-text-primary']).toBe('#f1f5f9');
 
     await waitFor(() => expect(mockRefetch).toHaveBeenCalled());

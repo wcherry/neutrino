@@ -95,6 +95,7 @@ import FillPicker from './FillPicker';
 import SlideCanvas from './SlideCanvas';
 import SlideThumbnail from './SlideThumbnail';
 import { renderElementPreview } from '@/lib/documentPreview';
+import { useFileTitle } from '@/lib/pageTitle';
 import PresenterView from './PresenterView';
 import { LayoutPreview, ThemePreview } from './slideEditorPreviews';
 import { useCommand, useKeyHandler } from '@neutrino/commands';
@@ -348,6 +349,7 @@ export function SlideEditor() {
     status, meta, presentation, presentationRef, apply: updatePresentation,
     title, setTitle, saveTitle, isTemplate, save, saveState, remoteUsers, showsSlide, canEdit,
   } = live;
+  useFileTitle(title);
 
   // By id, not by place: somebody else may add a slide before it, or move it.
   const [selectedSlideId, setSelectedSlideId] = useState<string | null>(null);
@@ -1944,9 +1946,9 @@ export function SlideEditor() {
       content: masterMode ? (
         <div className={styles.masterPanel}>
           <div className={styles.masterSection}>
-            <label className={styles.masterLabel}>Background</label>
+            <label htmlFor="slide-editor-background" className={styles.masterLabel}>Background</label>
             <div className={styles.masterRow}>
-              <input
+              <input id="slide-editor-background"
                 type="color"
                 className={styles.colorPicker}
                 value={master.background}
@@ -1957,10 +1959,10 @@ export function SlideEditor() {
           </div>
 
           <div className={styles.masterSection}>
-            <label className={styles.masterLabel}>Title Style</label>
+            <label htmlFor="slide-editor-title-style" className={styles.masterLabel}>Title Style</label>
             <div className={styles.masterRow}>
               <span className={styles.masterFieldLabel}>Size</span>
-              <input
+              <input id="slide-editor-title-style"
                 type="number"
                 min={10}
                 max={120}
@@ -1989,10 +1991,10 @@ export function SlideEditor() {
           </div>
 
           <div className={styles.masterSection}>
-            <label className={styles.masterLabel}>Body Style</label>
+            <label htmlFor="slide-editor-body-style" className={styles.masterLabel}>Body Style</label>
             <div className={styles.masterRow}>
               <span className={styles.masterFieldLabel}>Size</span>
-              <input
+              <input id="slide-editor-body-style"
                 type="number"
                 min={8}
                 max={80}

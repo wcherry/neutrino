@@ -57,8 +57,11 @@ export function DropZone({
       onClick={() => inputRef.current?.click()}
       role="button"
       tabIndex={0}
-      onKeyDown={(e) => e.key === 'Enter' && inputRef.current?.click()}
-      aria-label={dragging ? 'Drop to upload' : label}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        inputRef.current?.click();
+      }}
       data-testid="drop-zone"
     >
       <Upload size={32} className={styles.dropIcon} />

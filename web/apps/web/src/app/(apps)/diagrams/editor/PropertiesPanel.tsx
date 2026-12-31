@@ -79,15 +79,15 @@ function ShapeProperties({
     <div className={styles.section}>
       <div className={styles.sectionTitle}>Geometry</div>
       <div className={styles.geoRow}>
-        <label>X</label>
-        <input
+        <label htmlFor="properties-panel-x">X</label>
+        <input id="properties-panel-x"
           type="number"
           value={Math.round(x)}
           onChange={(e) => onUpdate({ x: Number(e.target.value) })}
           className={styles.numInput}
         />
-        <label>Y</label>
-        <input
+        <label htmlFor="properties-panel-y">Y</label>
+        <input id="properties-panel-y"
           type="number"
           value={Math.round(y)}
           onChange={(e) => onUpdate({ y: Number(e.target.value) })}
@@ -95,15 +95,15 @@ function ShapeProperties({
         />
       </div>
       <div className={styles.geoRow}>
-        <label>W</label>
-        <input
+        <label htmlFor="properties-panel-w">W</label>
+        <input id="properties-panel-w"
           type="number"
           value={Math.round(width)}
           onChange={(e) => onUpdate({ width: Math.max(10, Number(e.target.value)) })}
           className={styles.numInput}
         />
-        <label>H</label>
-        <input
+        <label htmlFor="properties-panel-h">H</label>
+        <input id="properties-panel-h"
           type="number"
           value={Math.round(height)}
           onChange={(e) => onUpdate({ height: Math.max(10, Number(e.target.value)) })}
@@ -111,8 +111,8 @@ function ShapeProperties({
         />
       </div>
       <div className={styles.row}>
-        <label>Rotation</label>
-        <input
+        <label htmlFor="properties-panel-rotation">Rotation</label>
+        <input id="properties-panel-rotation"
           type="number"
           value={rotation ?? 0}
           onChange={(e) => onUpdate({ rotation: Number(e.target.value) })}
@@ -138,8 +138,8 @@ function ShapeProperties({
         />
       </div>
       <div className={styles.row}>
-        <label>Stroke Width</label>
-        <input
+        <label htmlFor="properties-panel-stroke-width">Stroke Width</label>
+        <input id="properties-panel-stroke-width"
           type="number"
           min={0.5}
           max={20}
@@ -160,8 +160,8 @@ function ShapeProperties({
         />
       </div>
       <div className={styles.row}>
-        <label>Font size</label>
-        <input
+        <label htmlFor="properties-panel-font-size">Font size</label>
+        <input id="properties-panel-font-size"
           type="number"
           min={8}
           max={72}
@@ -173,8 +173,8 @@ function ShapeProperties({
         />
       </div>
       <div className={styles.row}>
-        <label>Font family</label>
-        <select
+        <label htmlFor="properties-panel-font-family">Font family</label>
+        <select id="properties-panel-font-family"
           value={style.fontFamily}
           onChange={(e) => onUpdate({ style: { ...style, fontFamily: e.target.value } })}
           className={styles.select}
@@ -205,8 +205,8 @@ function ConnectorProperties({
     <div className={styles.section}>
       <div className={styles.sectionTitle}>Connector</div>
       <div className={styles.row}>
-        <label>Type</label>
-        <select
+        <label htmlFor="properties-panel-type">Type</label>
+        <select id="properties-panel-type"
           value={type}
           onChange={(e) => onUpdate({ type: e.target.value as DiagramConnector['type'] })}
           className={styles.select}
@@ -218,8 +218,8 @@ function ConnectorProperties({
         </select>
       </div>
       <div className={styles.row}>
-        <label>Label</label>
-        <input
+        <label htmlFor="properties-panel-label">Label</label>
+        <input id="properties-panel-label"
           type="text"
           value={label}
           onChange={(e) => onUpdate({ label: e.target.value })}
@@ -234,8 +234,8 @@ function ConnectorProperties({
           onChange={(hex) => onUpdate({ style: { ...style, stroke: hex } })}
           title="Connector color"
         />
-        <label>Width</label>
-        <input
+        <label htmlFor="properties-panel-width">Width</label>
+        <input id="properties-panel-width"
           type="number"
           min={0.5}
           max={10}
@@ -248,8 +248,8 @@ function ConnectorProperties({
         />
       </div>
       <div className={styles.row}>
-        <label>Start arrow</label>
-        <select
+        <label htmlFor="properties-panel-start-arrow">Start arrow</label>
+        <select id="properties-panel-start-arrow"
           value={style.startArrow}
           onChange={(e) =>
             onUpdate({ style: { ...style, startArrow: e.target.value as DiagramConnector['style']['startArrow'] } })
@@ -264,8 +264,8 @@ function ConnectorProperties({
         </select>
       </div>
       <div className={styles.row}>
-        <label>End arrow</label>
-        <select
+        <label htmlFor="properties-panel-end-arrow">End arrow</label>
+        <select id="properties-panel-end-arrow"
           value={style.endArrow}
           onChange={(e) =>
             onUpdate({ style: { ...style, endArrow: e.target.value as DiagramConnector['style']['endArrow'] } })
@@ -318,8 +318,8 @@ function MultiShapeProperties({
         />
       </div>
       <div className={styles.row}>
-        <label>Font family</label>
-        <select
+        <label htmlFor="properties-panel-font-family-2">Font family</label>
+        <select id="properties-panel-font-family-2"
           value={firstStyle.fontFamily}
           onChange={(e) => onUpdate({ style: { ...firstStyle, fontFamily: e.target.value } })}
           className={styles.select}

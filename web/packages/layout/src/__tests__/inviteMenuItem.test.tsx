@@ -64,7 +64,7 @@ describe('AccountMenu — Invite friends', () => {
 
 describe('Topbar (Classic) — Invite friends', () => {
   function openUserMenu() {
-    fireEvent.click(screen.getByRole('button', { name: 'User menu' }));
+    fireEvent.click(screen.getByRole('button', { name: /User menu/ }));
   }
 
   it('shows "Invite friends" when onInvite is given', () => {

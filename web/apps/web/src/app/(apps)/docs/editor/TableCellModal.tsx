@@ -48,8 +48,8 @@ export function TableCellModal({ editor, onClose }: Props) {
 
         {/* Background colour */}
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Background</label>
-          <input
+          <label htmlFor="table-cell-modal-background" className={styles.formLabel}>Background</label>
+          <input id="table-cell-modal-background"
             type="color"
             value={bgColor || '#ffffff'}
             onChange={(e) => setBgColor(e.target.value)}
@@ -68,8 +68,8 @@ export function TableCellModal({ editor, onClose }: Props) {
 
         {/* Border colour */}
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Border colour</label>
-          <input
+          <label htmlFor="table-cell-modal-border-colour" className={styles.formLabel}>Border colour</label>
+          <input id="table-cell-modal-border-colour"
             type="color"
             value={borderColor || '#e0e0e0'}
             onChange={(e) => setBorderColor(e.target.value)}
@@ -88,8 +88,8 @@ export function TableCellModal({ editor, onClose }: Props) {
 
         {/* Border width */}
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Border width</label>
-          <input
+          <label htmlFor="table-cell-modal-border-width" className={styles.formLabel}>Border width</label>
+          <input id="table-cell-modal-border-width"
             className={styles.formInput}
             value={borderWidth}
             placeholder="e.g. 1px, 2px"

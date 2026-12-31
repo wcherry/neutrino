@@ -32,7 +32,7 @@ async function openNewSheet(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Spreadsheet' }).click();
   await expect(page).toHaveURL(/\/sheets\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Sheets' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Sheets', exact: true })).toBeVisible({ timeout: 10_000 });
   // Wait for the grid to be ready
   await expect(page.locator('[data-type="cell"]').first()).toBeVisible({ timeout: 10_000 });
   // The toolbar, and the shortcuts with it, stay disabled until the content loads

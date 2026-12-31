@@ -79,7 +79,7 @@ test.describe('Sheets XLSX export', () => {
     // Export all sheets checkbox
     await expect(page.getByText('Export all sheets')).toBeVisible();
     // Action buttons
-    await expect(page.getByRole('button', { name: 'Export' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
   });
 
@@ -91,7 +91,7 @@ test.describe('Sheets XLSX export', () => {
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 30_000 }),
-      page.getByRole('button', { name: 'Export' }).click(),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
     ]);
 
     expect(download.suggestedFilename()).toMatch(/\.xlsx$/i);
@@ -127,7 +127,7 @@ test.describe('Sheets XLSX export', () => {
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 30_000 }),
-      page.getByRole('button', { name: 'Export' }).click(),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
     ]);
 
     expect(download.suggestedFilename()).toMatch(/\.xlsx$/i);
@@ -175,7 +175,7 @@ test.describe('Sheets XLSX export', () => {
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 30_000 }),
-      page.getByRole('button', { name: 'Export' }).click(),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
     ]);
 
     expect(download.suggestedFilename()).toBe('my-custom-export.xlsx');
@@ -249,7 +249,7 @@ test.describe('Sheets XLSX export with charts', () => {
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 30_000 }),
-      page.getByRole('button', { name: 'Export' }).click(),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
     ]);
 
     expect(download.suggestedFilename()).toMatch(/\.xlsx$/i);
@@ -295,7 +295,7 @@ test.describe('Sheets XLSX export with charts', () => {
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 30_000 }),
-      page.getByRole('button', { name: 'Export' }).click(),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
     ]);
 
     expect(download.suggestedFilename()).toMatch(/\.xlsx$/i);

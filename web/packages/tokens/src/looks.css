@@ -42,7 +42,7 @@
 
   --button-border-rest: var(--color-border);
   --button-border-hover: var(--color-border-strong);
-  --button-bg-hover: var(--color-neutral-100);
+  --button-bg-hover: var(--color-surface-hover);
 
   --primary-bg: var(--color-accent);
   --primary-fg: var(--color-text-on-accent);
@@ -224,9 +224,9 @@
   --primary-bg-hover: var(--color-accent-hover);
   --primary-fg-hover: var(--color-text-on-accent);
   /* Danger */
-  --danger-bg: var(--color-error);
+  --danger-bg: var(--color-error-solid);
   --danger-fg: #ffffff;
-  --danger-border: var(--color-error);
+  --danger-border: var(--color-error-solid);
   --danger-bg-hover: #b91c1c;
   --danger-fg-hover: #ffffff;
   --danger-border-hover: #b91c1c;
@@ -246,7 +246,7 @@
   --chip-bg: var(--color-bg-subtle);
   --chip-border: var(--color-border);
   --chip-fg: var(--color-text-secondary);
-  --chip-bg-hover: var(--color-neutral-100);
+  --chip-bg-hover: var(--color-surface-hover);
   --chip-border-hover: var(--color-border-strong);
   --chip-bg-active: var(--color-accent-subtle);
   --chip-border-active: var(--color-accent);
@@ -357,10 +357,10 @@
   --button-bg-rest: #ffffff;
   --primary-border-rest: var(--brand-accent);
   --primary-bg-hover: var(--brand-accent-hover);
-  --primary-fg-hover: #ffffff;
-  --danger-bg: var(--color-error);
+  --primary-fg-hover: var(--color-text-on-accent);
+  --danger-bg: var(--color-error-solid);
   --danger-fg: #ffffff;
-  --danger-border: var(--color-error);
+  --danger-border: var(--color-error-solid);
   --danger-bg-hover: #b91c1c;
   --danger-fg-hover: #ffffff;
   --danger-border-hover: #b91c1c;
@@ -475,6 +475,8 @@
 [data-look="lightflow"][data-theme="dark"],
 [data-look="precision"][data-theme="dark"],
 [data-look="blended"][data-theme="dark"] {
+  /* A step lighter than the accent, to read on the tint behind a selected item. */
+  --selected-fg: var(--brand-accent-hover);
   --text-1: #e8eaee;
   --text-2: #a8aeba;
   --text-3: #8a919e;
@@ -541,7 +543,7 @@
   --filter-chip-fg-hover: var(--color-text-primary);
   --filter-chip-bg-hover: transparent;
   --filter-chip-border-hover: var(--color-text-muted);
-  --filter-chip-fg-active: var(--color-accent);
+  --filter-chip-fg-active: var(--color-accent-text);
   --filter-chip-bg-active: color-mix(in srgb, var(--color-accent) 10%, transparent);
   --filter-chip-border-active: var(--color-accent);
   --filter-chip-weight-active: var(--font-normal);
@@ -816,7 +818,7 @@
   --screen-primary-hover-bg: color-mix(in srgb, var(--brand-accent) 8%, transparent);
   /* Selection is a pale accent tint in every new look, as in the toolbars. */
   --screen-selected-bg: color-mix(in srgb, var(--brand-accent) 12%, transparent);
-  --screen-selected-fg: var(--brand-accent);
+  --screen-selected-fg: var(--selected-fg);
   --screen-selected-border: color-mix(in srgb, var(--brand-accent) 30%, transparent);
   --screen-ground: var(--surface-ground);
   --screen-card-bg: var(--glass-bg);
@@ -828,7 +830,7 @@
 [data-look="precision"] {
   /* Precision fills its primary actions (§3). */
   --screen-primary-bg: var(--brand-accent);
-  --screen-primary-fg: #ffffff;
+  --screen-primary-fg: var(--color-text-on-accent);
   --screen-primary-ring: none;
   --screen-primary-hover-bg: var(--brand-accent-hover);
   --screen-card-bg: var(--surface-region);

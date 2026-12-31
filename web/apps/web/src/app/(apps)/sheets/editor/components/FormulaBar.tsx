@@ -74,6 +74,7 @@ export function FormulaBar({
                     onFocus={readOnly ? undefined : onFocus}
                     onMouseDown={readOnly ? undefined : onMouseDown}
                     onBlur={readOnly ? undefined : onBlur}
+                    aria-label="Formula bar"
                     data-testid="formula-bar-input"
                 />
                 {formulaPickMode && (

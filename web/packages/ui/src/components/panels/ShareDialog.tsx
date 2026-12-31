@@ -1164,19 +1164,24 @@ export function ShareDialog({
                 onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
                 onFocus={() => { if (suggestions.length > 0) setShowSuggestions(true); }}
                 aria-label={teamsEnabled ? 'Email address or team to share with' : 'Email address to share with'}
+                role="combobox"
                 aria-autocomplete="list"
                 aria-expanded={showSuggestions}
+                aria-controls="share-suggestions"
+                aria-activedescendant={showSuggestions && activeIndex >= 0 ? `share-suggestion-${activeIndex}` : undefined}
                 autoComplete="off"
               />
               {showSuggestions && (
-                <div className={styles.suggestionsDropdown} role="listbox">
+                <div className={styles.suggestionsDropdown} id="share-suggestions" role="listbox" aria-label="Suggestions">
                   {suggestionsLoading ? (
                     <div className={styles.suggestionLoading}><Spinner size="sm" /></div>
                   ) : suggestions.map((s, i) => (
                     <button
                       key={s.kind === 'team' ? `team:${s.team.id}` : `user:${s.user.id}`}
+                      id={`share-suggestion-${i}`}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={i === activeIndex}
                       className={`${styles.suggestionItem} ${i === activeIndex ? styles.suggestionItemActive : ''}`}
                       onMouseDown={(e) => { e.preventDefault(); selectSuggestion(s); }}

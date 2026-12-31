@@ -36,7 +36,7 @@ use actix_web::middleware::Next;
 use actix_web::{web, Error};
 use serde_json::json;
 
-use super::color::{AccentPalette, Rgb};
+use super::color::{AccentPalette, Rgb, DARK_GROUND, LIGHT_GROUND};
 use super::dto::BrandingResponse;
 use super::service::BrandingService;
 use crate::preferences::dto::OrgLayer;
@@ -81,19 +81,20 @@ fn accent_css(accent: &str) -> Option<String> {
     // `html:root[data-theme=…]` outranks the light and dark palettes and Drive's per-app accent
     // (`[data-app="drive"][data-theme="light"]`); the colour presets (Beach, Forest …) and a
     // user's custom theme keep their own accents, which they chose on purpose.
-    let block = |theme: &str, a: Rgb, hover: Rgb, subtle: Rgb, text: Rgb| {
+    let block = |theme: &str, a: Rgb, hover: Rgb, subtle: Rgb, text: Rgb, on: Rgb| {
         format!(
-            "html:root[data-theme=\"{theme}\"]{{--brand-accent:{a};--brand-accent-hover:{h};--color-accent:{a};--color-accent-hover:{h};--color-accent-subtle:{s};--color-accent-text:{t};--app-color-drive:{a}}}",
+            "html:root[data-theme=\"{theme}\"]{{--brand-accent:{a};--brand-accent-hover:{h};--color-accent:{a};--color-accent-hover:{h};--color-accent-subtle:{s};--color-accent-text:{t};--color-text-on-accent:{on};--app-color-drive:{a}}}",
             a = a.hex(),
             h = hover.hex(),
             s = subtle.hex(),
             t = text.hex(),
+            on = on.hex(),
         )
     };
     Some(format!(
         "{}{}",
-        block("light", p.light, p.light_hover, p.light_subtle, p.light_text),
-        block("dark", p.dark, p.dark_hover, p.dark_subtle, p.dark_text),
+        block("light", p.light, p.light_hover, p.light_subtle, p.light_text, LIGHT_GROUND),
+        block("dark", p.dark, p.dark_hover, p.dark_subtle, p.dark_text, DARK_GROUND),
     ))
 }
 

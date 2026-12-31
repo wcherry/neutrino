@@ -167,6 +167,7 @@ import {
   type HeaderFooterConfig,
   type HeaderFooterSlots,
 } from '@/lib/docHeaderFooter';
+import { useFileTitle } from '@/lib/pageTitle';
 import { preferences, usePreference } from '@neutrino/preferences';
 import { useCommand, useCommands, useDismiss } from '@neutrino/commands';
 
@@ -468,8 +469,8 @@ function PageSetupModal({ pageSetup, onSave, onClose }: PageSetupModalProps) {
         <div className={styles.modalTitle}>Page setup</div>
 
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Page size</label>
-          <select className={styles.formSelect} value={ps.pageSize}
+          <label htmlFor="doc-editor-page-size" className={styles.formLabel}>Page size</label>
+          <select id="doc-editor-page-size" className={styles.formSelect} value={ps.pageSize}
             onChange={e => setPs(p => ({ ...p, pageSize: e.target.value as PageSetup['pageSize'] }))}>
             <option value="letter">{'Letter (8.5" × 11")'}</option>
             <option value="a4">{'A4 (8.27" × 11.69")'}</option>
@@ -482,8 +483,8 @@ function PageSetupModal({ pageSetup, onSave, onClose }: PageSetupModalProps) {
         </div>
 
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Orientation</label>
-          <select className={styles.formSelect} value={ps.orientation}
+          <label htmlFor="doc-editor-orientation" className={styles.formLabel}>Orientation</label>
+          <select id="doc-editor-orientation" className={styles.formSelect} value={ps.orientation}
             onChange={e => setPs(p => ({ ...p, orientation: e.target.value as PageSetup['orientation'] }))}>
             <option value="portrait">Portrait</option>
             <option value="landscape">Landscape</option>
@@ -491,23 +492,23 @@ function PageSetupModal({ pageSetup, onSave, onClose }: PageSetupModalProps) {
         </div>
 
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Top margin (in)</label>
-          <input className={styles.formInput} type="number" step="0.001" min="0"
+          <label htmlFor="doc-editor-top-margin-in" className={styles.formLabel}>Top margin (in)</label>
+          <input id="doc-editor-top-margin-in" className={styles.formInput} type="number" step="0.001" min="0"
             value={topIn} onChange={e => setTopIn(e.target.value)} />
         </div>
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Bottom margin (in)</label>
-          <input className={styles.formInput} type="number" step="0.001" min="0"
+          <label htmlFor="doc-editor-bottom-margin-in" className={styles.formLabel}>Bottom margin (in)</label>
+          <input id="doc-editor-bottom-margin-in" className={styles.formInput} type="number" step="0.001" min="0"
             value={bottomIn} onChange={e => setBottomIn(e.target.value)} />
         </div>
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Left margin (in)</label>
-          <input className={styles.formInput} type="number" step="0.001" min="0"
+          <label htmlFor="doc-editor-left-margin-in" className={styles.formLabel}>Left margin (in)</label>
+          <input id="doc-editor-left-margin-in" className={styles.formInput} type="number" step="0.001" min="0"
             value={leftIn} onChange={e => setLeftIn(e.target.value)} />
         </div>
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Right margin (in)</label>
-          <input className={styles.formInput} type="number" step="0.001" min="0"
+          <label htmlFor="doc-editor-right-margin-in" className={styles.formLabel}>Right margin (in)</label>
+          <input id="doc-editor-right-margin-in" className={styles.formInput} type="number" step="0.001" min="0"
             value={rightIn} onChange={e => setRightIn(e.target.value)} />
         </div>
 
@@ -604,6 +605,7 @@ export function DocEditor() {
   const toast = useToast();
 
   const [title, setTitle] = useState('');
+  useFileTitle(title);
   const [pageSetup, setPageSetup] = useState<PageSetup>(DEFAULT_PAGE_SETUP);
   const [showPageSetup, setShowPageSetup] = useState(false);
   const [showShareDialog, setShowShareDialog] = useState(false);

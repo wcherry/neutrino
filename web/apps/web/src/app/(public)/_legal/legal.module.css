@@ -29,7 +29,7 @@
   place-items: center;
   border-radius: var(--radius-md);
   background: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   font-size: var(--text-sm);
   font-weight: var(--font-bold);
 }

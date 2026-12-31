@@ -47,7 +47,7 @@
   flex-shrink: 0;
   border-radius: 50%;
   background: var(--editor-tool-active-fg, var(--color-primary));
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   font-size: var(--font-size-10);
   font-weight: 600;
   display: flex;
@@ -147,7 +147,7 @@
   height: 26px;
   padding: 0 12px;
   background: var(--screen-primary-bg, var(--color-primary));
-  color: var(--screen-primary-fg, var(--palette-gray-100));
+  color: var(--screen-primary-fg, var(--color-text-on-accent));
   box-shadow: var(--screen-primary-ring, none);
   border: none;
   border-radius: calc(5px * var(--radius-scale));

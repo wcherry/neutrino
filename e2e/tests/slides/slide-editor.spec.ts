@@ -51,7 +51,7 @@ async function createSlideAndGetId(page: Page): Promise<string> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Presentation' }).click();
   await expect(page).toHaveURL(/\/slides\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 10_000 });
 
   const slideId = new URL(page.url()).searchParams.get('id')!;
   expect(slideId, 'slide ID must be present in URL').toBeTruthy();
@@ -159,13 +159,13 @@ test.describe('Slide canvas — text editing', () => {
         r.request().method() === 'PUT',
       { timeout: 15_000 },
     );
-    await page.getByRole('button', { name: 'Slides' }).click();
+    await page.getByRole('button', { name: 'Slides', exact: true }).click();
     await savePromise;
     await expect(page).toHaveURL(/\/drive/, { timeout: 10_000 });
 
     // Reopen the presentation and verify the title survived the round-trip.
     await page.goto(`/slides/editor?id=${slideId}`);
-    await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 15_000 });
 
     await expect(page.locator(`text=${uniqueTitle}`).first()).toBeVisible({ timeout: 10_000 });
   });
@@ -209,13 +209,13 @@ test.describe('Speaker notes', () => {
         r.request().method() === 'PUT',
       { timeout: 15_000 },
     );
-    await page.getByRole('button', { name: 'Slides' }).click();
+    await page.getByRole('button', { name: 'Slides', exact: true }).click();
     await savePromise;
     await expect(page).toHaveURL(/\/drive/, { timeout: 10_000 });
 
     // Reopen and verify the notes survived the round-trip.
     await page.goto(`/slides/editor?id=${slideId}`);
-    await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 15_000 });
 
     await expect(
       page.getByPlaceholder('Add speaker notes for this slide…'),

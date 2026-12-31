@@ -76,7 +76,7 @@
 }
 
 .saveStatusError {
-  color: var(--color-danger, var(--palette-red-51));
+  color: var(--color-error);
 }
 
 .actions {
@@ -293,7 +293,7 @@
   height: 14px;
   border-radius: 50%;
   background: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
 }
 
 .slideUserAvatars {
@@ -509,7 +509,7 @@
   aspect-ratio: 16 / 9;
   border-radius: calc(var(--radius-md) - 2px);
   overflow: hidden;
-  background: var(--color-neutral-50);
+  background: var(--color-bg-subtle);
 }
 
 .layoutCardName {
@@ -1166,9 +1166,9 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
-  background: var(--color-danger-subtle, var(--palette-red-97-2));
+  background: var(--color-error-subtle);
   border-bottom: 1px solid var(--color-danger, var(--palette-red-51));
-  color: var(--color-danger, var(--palette-red-51));
+  color: var(--color-error);
   font-size: var(--font-size-sm);
   flex-shrink: 0;
 }
@@ -1177,7 +1177,7 @@
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--color-danger, var(--palette-red-51));
+  color: var(--color-error);
   padding: 0 var(--space-1);
   font-size: var(--font-size-sm);
   line-height: 1;
@@ -1247,7 +1247,7 @@
 .masterApplyBtn {
   padding: var(--space-2) var(--space-3);
   background: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   border: none;
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -1369,7 +1369,7 @@
 }
 
 .dialogDeleteBtn:hover {
-  background: var(--color-error);
+  background: var(--color-error-solid);
   color: var(--palette-gray-100);
 }
 
@@ -1383,7 +1383,7 @@
   border: none;
   border-radius: var(--radius-md);
   background: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   font-size: var(--font-size-sm);
   cursor: pointer;
   font-weight: var(--font-weight-medium);

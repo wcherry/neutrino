@@ -85,7 +85,7 @@
   width: 52px;
   height: 52px;
   border-radius: var(--radius-full, 9999px);
-  background: var(--color-surface-subtle, var(--color-neutral-100));
+  background: var(--color-bg-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -144,17 +144,17 @@
 }
 
 .acceptBtn:hover:not(:disabled) {
-  background: var(--color-success);
+  background: var(--color-success-solid);
   color: var(--palette-gray-100);
 }
 
 .rejectBtn {
-  background: var(--color-danger-subtle, var(--palette-red-97-2));
-  color: var(--color-danger, var(--palette-red-51));
+  background: var(--color-error-subtle);
+  color: var(--color-error);
 }
 
 .rejectBtn:hover:not(:disabled) {
-  background: var(--color-danger, var(--palette-red-51));
+  background: var(--color-error-solid);
   color: var(--palette-gray-100);
 }
 
@@ -175,7 +175,7 @@
   padding: 0 4px;
   border-radius: var(--radius-full, 9999px);
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   font-size: var(--font-size-10);
   font-weight: 600;
   line-height: 1;

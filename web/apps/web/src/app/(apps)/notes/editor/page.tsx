@@ -43,6 +43,7 @@ import { useCommands } from '@neutrino/commands';
 import styles from './page.module.css';
 import { useDocumentPreview } from '@/hooks/useDocumentPreview';
 import { renderElementPreview } from '@/lib/documentPreview';
+import { useFileTitle } from '@/lib/pageTitle';
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error' | 'device';
 
@@ -190,6 +191,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
   const [startAdding, setStartAdding] = useState(false);
   const frontMatterTitle = frontMatter && fmLib ? frontMatterTitleKey(fmLib, frontMatter) : null;
   const displayTitle = frontMatterTitle ?? title;
+  useFileTitle(displayTitle);
   const [showBacklinks, setShowBacklinks] = useState(true);
 
   const titleInputRef = useRef<HTMLInputElement>(null);

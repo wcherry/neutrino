@@ -198,7 +198,7 @@
   border: none;
   border-radius: calc(6px * var(--radius-scale));
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   font-size: var(--font-size-13);
   font-weight: 500;
   cursor: pointer;
@@ -206,7 +206,7 @@
 }
 
 .exportBtn:hover {
-  background: var(--color-primary-dark, var(--palette-blue-48));
+  background: var(--color-accent-hover);
 }
 
 .exportBtn:disabled {

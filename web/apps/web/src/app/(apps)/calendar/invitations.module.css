@@ -45,7 +45,7 @@
 .answer[aria-pressed='true'] {
   border-color: var(--color-accent);
   background: var(--screen-primary-bg, var(--color-accent));
-  color: var(--screen-primary-fg, var(--palette-gray-100));
+  color: var(--screen-primary-fg, var(--color-text-on-accent));
 }
 
 .guest {

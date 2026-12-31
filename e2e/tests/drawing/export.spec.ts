@@ -14,7 +14,7 @@ async function registerAndLogin(request: APIRequestContext, page: Page): Promise
   const email = uniqueEmail();
   const password = 'Password123!';
   const res = await request.post(`${BASE_URL}/api/v1/auth/register`, {
-    data: { name: 'Export Test User', email, password },
+    data: { name: 'Test User', email, password },
     headers: { 'Content-Type': 'application/json' },
   });
   expect(res.ok(), `register failed: ${res.status()} ${await res.text()}`).toBeTruthy();
@@ -104,7 +104,7 @@ test.describe('Export flow', () => {
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 15_000 }),
-      page.getByRole('button', { name: 'Export' }).click(),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
     ]);
 
     expect(download.suggestedFilename()).toMatch(/\.png$/);
@@ -119,7 +119,7 @@ test.describe('Export flow', () => {
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 15_000 }),
-      page.getByRole('button', { name: 'Export' }).click(),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
     ]);
 
     expect(download.suggestedFilename()).toMatch(/\.svg$/);
@@ -141,7 +141,7 @@ test.describe('Export flow', () => {
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 15_000 }),
-      page.getByRole('button', { name: 'Export' }).click(),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
     ]);
 
     expect(download.suggestedFilename()).toMatch(/\.ora$/);
@@ -181,7 +181,7 @@ test.describe('Export flow', () => {
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 15_000 }),
-      page.getByRole('button', { name: 'Export' }).click(),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
     ]);
 
     expect(download.suggestedFilename()).toBe('my_export.png');
@@ -200,6 +200,6 @@ test.describe('Export flow', () => {
     await expect(page.getByLabel('Drawing title')).toBeVisible({ timeout: 15_000 });
 
     await openExportDialog(page);
-    await expect(page.getByRole('button', { name: 'Export' })).toBeDisabled({ timeout: 5_000 });
+    await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeDisabled({ timeout: 5_000 });
   });
 });

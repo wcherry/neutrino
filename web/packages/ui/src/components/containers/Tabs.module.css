@@ -90,8 +90,8 @@
   border-radius: var(--radius-full);
   font-size: 0.6875rem;
   font-weight: var(--font-semibold);
-  background-color: var(--color-neutral-200);
-  color: var(--color-text-muted);
+  background-color: var(--color-border);
+  color: var(--color-text-secondary);
 }
 
 .tab.active .tab-badge {

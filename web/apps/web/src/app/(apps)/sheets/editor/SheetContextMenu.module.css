@@ -66,7 +66,7 @@
 
 .suggestion {
   font-weight: 600;
-  color: var(--palette-gray-13);
+  color: var(--color-text-primary);
 }
 
 .suggestion:hover {

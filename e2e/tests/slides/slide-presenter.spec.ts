@@ -12,7 +12,7 @@ async function registerAndLogin(request: APIRequestContext, page: Page): Promise
   const email = uniqueEmail();
   const password = 'Password123!';
   const res = await request.post(`${BASE_URL}/api/v1/auth/register`, {
-    data: { name: 'Presenter Test User', email, password },
+    data: { name: 'Test User', email, password },
     headers: { 'Content-Type': 'application/json' },
   });
   expect(res.ok(), `register failed: ${res.status()} ${await res.text()}`).toBeTruthy();
@@ -29,7 +29,7 @@ async function createSlide(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Presentation' }).click();
   await expect(page).toHaveURL(/\/slides\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 10_000 });
 }
 
 // ── Presenter view ────────────────────────────────────────────────────────────

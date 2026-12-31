@@ -5,9 +5,11 @@
 // The accent is the colour of primary text and filled buttons in every look, so it has to stay
 // legible on the light page and, lifted, on the dark one — whatever was picked.
 
-/// The light ground every look shares, and the darkest ground any look uses in dark mode.
+/// The light ground every look shares, the darkest ground any look uses in dark mode, and the
+/// lightest surface one does: what reads on that reads on every darker one.
 pub const LIGHT_GROUND: Rgb = Rgb(0xff, 0xff, 0xff);
 pub const DARK_GROUND: Rgb = Rgb(0x0f, 0x11, 0x15);
+pub const DARK_SURFACE: Rgb = Rgb(0x2a, 0x38, 0x4d);
 
 /// Body text needs 4.5:1 (WCAG 2.1 AA, 1.4.3).
 pub const TEXT_CONTRAST: f64 = 4.5;
@@ -79,7 +81,7 @@ const BLACK: Rgb = Rgb(0, 0, 0);
 impl AccentPalette {
     /// For an accent already known to reach 4.5:1 on white (`service::validate_accent`).
     pub fn from_accent(accent: Rgb) -> AccentPalette {
-        let dark = accent.until_contrast(WHITE, DARK_GROUND, TEXT_CONTRAST);
+        let dark = accent.until_contrast(WHITE, DARK_SURFACE, TEXT_CONTRAST);
         AccentPalette {
             light: accent,
             light_hover: accent.mix(BLACK, 0.18),
@@ -117,7 +119,9 @@ mod tests {
     fn the_dark_variant_is_always_legible_on_the_dark_ground() {
         for hex in ["#3346e8", "#13945a", "#1a1a80", "#7a0000", "#000000"] {
             let palette = AccentPalette::from_accent(Rgb::parse(hex).unwrap());
-            assert!(palette.dark.contrast(DARK_GROUND) >= TEXT_CONTRAST, "{hex} → {}", palette.dark.hex());
+            for ground in [DARK_GROUND, DARK_SURFACE] {
+                assert!(palette.dark.contrast(ground) >= TEXT_CONTRAST, "{hex} → {}", palette.dark.hex());
+            }
         }
     }
 }

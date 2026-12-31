@@ -284,7 +284,7 @@
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: var(--color-danger, var(--palette-red-51));
+  background: var(--color-error-solid);
   color: var(--palette-gray-100);
   border: none;
   cursor: pointer;
@@ -485,7 +485,7 @@
   border-radius: 50%;
   background: var(--color-accent);
   cursor: pointer;
-  border: 1.5px solid var(--palette-gray-100);
+  border: 1.5px solid var(--color-border);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
@@ -518,7 +518,7 @@
 
 .gradStopRemove:hover:not(:disabled) {
   background: var(--color-surface-hover);
-  color: var(--color-danger, var(--palette-red-51));
+  color: var(--color-error);
 }
 
 .gradStopRemove:disabled {

@@ -110,8 +110,8 @@ export function DataPanel({ selectedShape, onImport, onUpdateBinding, onUpdateRu
           {preview && preview.length > 0 && (
             <>
               <div className={styles.row}>
-                <label className={styles.label}>Label field</label>
-                <select
+                <label htmlFor="data-panel-label-field" className={styles.label}>Label field</label>
+                <select id="data-panel-label-field"
                   value={labelField}
                   onChange={(e) => setLabelField(e.target.value)}
                   className={styles.select}
@@ -181,8 +181,8 @@ function DataBindingSection({
       {fields.length > 0 ? (
         <>
           <div className={styles.row}>
-            <label className={styles.label}>Label field</label>
-            <select
+            <label htmlFor="data-panel-label-field-2" className={styles.label}>Label field</label>
+            <select id="data-panel-label-field-2"
               value={binding?.labelField ?? ''}
               onChange={(e) => onUpdateBinding(shape.id, { ...binding, labelField: e.target.value })}
               className={styles.select}
@@ -192,8 +192,8 @@ function DataBindingSection({
             </select>
           </div>
           <div className={styles.row}>
-            <label className={styles.label}>Status field</label>
-            <select
+            <label htmlFor="data-panel-status-field" className={styles.label}>Status field</label>
+            <select id="data-panel-status-field"
               value={binding?.statusField ?? ''}
               onChange={(e) => onUpdateBinding(shape.id, { ...binding, labelField: binding?.labelField ?? '', statusField: e.target.value || undefined })}
               className={styles.select}
@@ -293,9 +293,9 @@ function ConditionalRulesSection({
 
       <div className={styles.addRule}>
         <div className={styles.row}>
-          <label className={styles.label}>Field</label>
+          <label htmlFor="data-panel-field" className={styles.label}>Field</label>
           {fields.length > 0 ? (
-            <select value={newField} onChange={(e) => setNewField(e.target.value)} className={styles.select}>
+            <select id="data-panel-field" value={newField} onChange={(e) => setNewField(e.target.value)} className={styles.select}>
               <option value="">— pick —</option>
               {fields.map((f) => <option key={f} value={f}>{f}</option>)}
             </select>
@@ -309,8 +309,8 @@ function ConditionalRulesSection({
           )}
         </div>
         <div className={styles.row}>
-          <label className={styles.label}>Op</label>
-          <select value={newOp} onChange={(e) => setNewOp(e.target.value as ConditionalRule['operator'])} className={styles.select}>
+          <label htmlFor="data-panel-op" className={styles.label}>Op</label>
+          <select id="data-panel-op" value={newOp} onChange={(e) => setNewOp(e.target.value as ConditionalRule['operator'])} className={styles.select}>
             <option value="eq">equals</option>
             <option value="neq">not equals</option>
             <option value="gt">greater than</option>
@@ -319,8 +319,8 @@ function ConditionalRulesSection({
           </select>
         </div>
         <div className={styles.row}>
-          <label className={styles.label}>Value</label>
-          <input
+          <label htmlFor="data-panel-value" className={styles.label}>Value</label>
+          <input id="data-panel-value"
             className={styles.textInput}
             value={newValue}
             onChange={(e) => setNewValue(e.target.value)}
@@ -328,8 +328,8 @@ function ConditionalRulesSection({
           />
         </div>
         <div className={styles.row}>
-          <label className={styles.label}>Color</label>
-          <select value={newColor} onChange={(e) => setNewColor(e.target.value)} className={styles.select}>
+          <label htmlFor="data-panel-color" className={styles.label}>Color</label>
+          <select id="data-panel-color" value={newColor} onChange={(e) => setNewColor(e.target.value)} className={styles.select}>
             <option value="green">Green (healthy)</option>
             <option value="yellow">Yellow (warning)</option>
             <option value="red">Red (critical)</option>

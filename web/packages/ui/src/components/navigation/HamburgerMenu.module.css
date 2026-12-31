@@ -75,11 +75,11 @@
 }
 
 .item.danger {
-  color: var(--palette-red-51);
+  color: var(--color-error);
 }
 
 .item.danger:hover:not(:disabled) {
-  background: var(--palette-red-97-2);
+  background: var(--color-error-subtle);
 }
 
 /* ── Shortcut label ── */

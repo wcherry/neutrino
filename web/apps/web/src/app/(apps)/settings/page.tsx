@@ -646,8 +646,8 @@ const qc = useQueryClient();
             </p>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Provider</label>
-              <select
+              <label htmlFor="settings-provider" className={styles.formLabel}>Provider</label>
+              <select id="settings-provider"
                 className={styles.formInput}
                 value={aiProvider}
                 disabled={aiProviderLocked}
@@ -661,8 +661,8 @@ const qc = useQueryClient();
             </div>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>API key</label>
-              <input
+              <label htmlFor="settings-api-key" className={styles.formLabel}>API key</label>
+              <input id="settings-api-key"
                 className={styles.formInput}
                 type="password"
                 value={aiApiKey}
@@ -923,8 +923,8 @@ const qc = useQueryClient();
             <h2 className={styles.sectionTitle}>Account</h2>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Email</label>
-              <input
+              <label htmlFor="settings-email" className={styles.formLabel}>Email</label>
+              <input id="settings-email"
                 className={styles.formInput}
                 type="email"
                 value={user?.email ?? ''}
@@ -1074,9 +1074,9 @@ const qc = useQueryClient();
 
             {showExportKey && (
               <div className={styles.formGroup}>
-                <label className={styles.formLabel}>Your encryption key — keep this secret</label>
+                <label htmlFor="settings-your-encryption-key-keep-this-secret" className={styles.formLabel}>Your encryption key — keep this secret</label>
                 <div className={styles.keyExportRow}>
-                  <textarea
+                  <textarea id="settings-your-encryption-key-keep-this-secret"
                     className={styles.keyExportBox}
                     value={exportedKeyJson}
                     readOnly
@@ -1093,8 +1093,8 @@ const qc = useQueryClient();
             )}
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Import key from another device</label>
-              <textarea
+              <label htmlFor="settings-import-key-from-another-device" className={styles.formLabel}>Import key from another device</label>
+              <textarea id="settings-import-key-from-another-device"
                 className={styles.keyExportBox}
                 placeholder='Paste exported key JSON here…'
                 value={importKeyValue}

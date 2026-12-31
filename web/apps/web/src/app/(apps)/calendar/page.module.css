@@ -108,7 +108,7 @@
 
 .viewBtnActive {
   background: var(--screen-selected-bg, var(--color-primary));
-  color: var(--screen-selected-fg, var(--palette-gray-100));
+  color: var(--screen-selected-fg, var(--color-text-on-accent));
 }
 
 .viewBtnActive:hover {
@@ -216,7 +216,7 @@
 
 .dayCellToday .dayNumber {
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   border-radius: 50%;
 }
 
@@ -273,7 +273,7 @@
 
 .eventChip:hover {
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
 }
 
 .moreEvents {
@@ -653,7 +653,7 @@
 .reminderRangeBtnActive,
 .reminderRangeBtnActive:hover {
   background: var(--screen-selected-bg, var(--color-primary));
-  color: var(--screen-selected-fg, var(--palette-gray-100));
+  color: var(--screen-selected-fg, var(--color-text-on-accent));
 }
 
 .reminderActions {
@@ -664,6 +664,7 @@
   flex-shrink: 0;
 }
 
+.reminderActions:focus-within,
 .reminderItem:hover .reminderActions {
   opacity: 1;
 }
@@ -1280,7 +1281,7 @@
 
 .attachmentTabActive {
   background: var(--screen-selected-bg, var(--color-primary));
-  color: var(--screen-selected-fg, var(--palette-gray-100));
+  color: var(--screen-selected-fg, var(--color-text-on-accent));
 }
 
 /* ── Event detail sections ───────────────────────────────────────────────── */
@@ -1677,9 +1678,9 @@
 }
 
 /* RTM's priority colours: red, blue, light blue. */
-.priority1 { color: var(--palette-red-51); }
-.priority2 { color: var(--palette-blue-53); }
-.priority3 { color: var(--palette-sky-68); }
+.priority1 { color: var(--color-error); }
+.priority2 { color: var(--color-accent-text); }
+.priority3 { color: var(--color-accent-text); }
 
 .taskTag {
   font-size: var(--font-size-10);
@@ -1756,7 +1757,7 @@
   top: 1px;
   width: 5px;
   height: 9px;
-  border: 2px solid var(--palette-gray-100);
+  border: 2px solid var(--color-border);
   border-top: none;
   border-left: none;
   transform: rotate(45deg);
@@ -1782,7 +1783,7 @@
 
 .taskUploadError {
   font-size: var(--font-size-11);
-  color: var(--color-danger, var(--palette-red-60));
+  color: var(--color-error);
   padding: 2px 4px;
 }
 
