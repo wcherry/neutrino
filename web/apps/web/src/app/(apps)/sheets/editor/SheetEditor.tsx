@@ -28,6 +28,8 @@ import { rangeAddress, numToAlpha, alphaToNum, navigateCell, parseCellId, getRan
 import { useHistory, type HistorySideEffect } from './hooks/useHistory';
 import { useClipboard } from './hooks/useClipboard';
 import { useSheets } from './hooks/useSheets';
+import { discardUnsent } from '@/lib/offlineFiles';
+import { useKeptOffline } from '@/hooks/useKeptOffline';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { usePersistence } from './hooks/usePersistence';
 import { useExport } from './hooks/useExport';
@@ -399,7 +401,7 @@ export function SheetEditor() {
     });
     useEffect(() => { broadcastCellsRef.current = broadcastCells; }, [broadcastCells]);
 
-    const isViewer = persist.yourRole === 'viewer';
+    const isViewer = !['owner', 'editor'].includes(persist.yourRole);
     // No edits until the stored workbook is in (issue #265): a cell typed into the
     // empty grid the editor mounts with is replaced by the load a moment later, so
     // the grid is locked as it is for a viewer until then. The menu keeps the role
@@ -1432,6 +1434,8 @@ export function SheetEditor() {
     }, []);
 
     // ── Manual save / version creation ──────────────────────────────────────
+    const keptOffline = useKeptOffline(sheetId, persist.awaitDek);
+
     const handleManualSave = useCallback(async () => {
         await persist.manualSave();
         queryClient.invalidateQueries({ queryKey: ['versions', sheetId] });
@@ -1807,6 +1811,7 @@ export function SheetEditor() {
                     onSave={handleManualSave}
                     onToggleHistory={() => panels.toggle('history')}
                     setHamburgerDialog={setHamburgerDialog}
+                    offline={keptOffline}
                     setHamburgerDeleteConfirm={setHamburgerDeleteConfirm}
                     isViewer={isViewer}
                     onUndo={history.undo}
@@ -2192,6 +2197,7 @@ export function SheetEditor() {
                 guard={persist.versionGuard}
                 noun="spreadsheet"
                 onSave={() => { void persist.save(); }}
+                onReload={() => discardUnsent(sheetId)}
             />
         </div>
     );

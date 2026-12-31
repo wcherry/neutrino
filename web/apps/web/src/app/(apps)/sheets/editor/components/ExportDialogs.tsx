@@ -486,19 +486,6 @@ export function ExportDialogs({
             {hamburgerDialog === 'share' && (
                 <ShareDialogForSheet sheetId={sheetId} onClose={closeDialog} />
             )}
-
-            {/* ── Coming soon (offline) ── */}
-            {hamburgerDialog === 'offline' && (
-                <div className={styles.dialogOverlay} onClick={closeDialog}>
-                    <div className={styles.dialogBox} onClick={e => e.stopPropagation()}>
-                        <div className={styles.dialogTitle}>Make Available Offline</div>
-                        <div className={styles.dialogBody}>This feature is coming soon.</div>
-                        <div className={styles.dialogActions}>
-                            <button className={styles.dialogBtnPrimary} onClick={closeDialog}>OK</button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </>
     );
 }

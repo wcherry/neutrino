@@ -15,6 +15,7 @@ export {
   listEveryDriveFile,
   contentVersionQuery,
   isContentVersionConflict,
+  isUnreachable,
   CONTENT_VERSION_CONFLICT,
 } from './client';
 

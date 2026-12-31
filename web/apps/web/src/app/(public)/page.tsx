@@ -302,7 +302,7 @@ const features = [
     icon: <IconOffline />,
     title: 'Works offline',
     description:
-      'Keep editing on a plane. Writes queue locally and reconcile when you reconnect, on the web app and the native clients alike.',
+      'Keep a document, spreadsheet or note on your device and edit it on a plane. The copy stays encrypted, and your changes are sent when you reconnect.',
   },
   {
     icon: <IconShare />,
@@ -343,7 +343,7 @@ const platforms = [
     status: 'available' as const,
     statusLabel: 'Available',
     description:
-      'The full suite in any modern browser, installable as a PWA so it opens in its own window and keeps working offline.',
+      'The full suite in any modern browser, installable as a PWA so it opens in its own window. Documents, spreadsheets and notes you keep on the device open and edit offline.',
     shape: 'wide' as const,
     image: { src: '/screenshots/drive.png', alt: 'The Neutrino web app', hasImage: true },
   },
@@ -397,7 +397,7 @@ const roadmapShipped = [
   { label: 'Diagrams & Drawings', desc: 'Flowchart, UML, BPMN, ERD and cloud shape libraries, plus a freehand canvas' },
   { label: 'End-to-end encryption', desc: 'Every write to Drive encrypted in the browser, with no plaintext path left behind' },
   { label: 'Key management', desc: 'Device-wrapped key vault with no passphrase prompt, QR device enrolment, and rotation that archives retired keys' },
-  { label: 'Search & offline', desc: 'Local encrypted index across every app, offline editing and a cross-device snapshot' },
+  { label: 'Search & offline', desc: 'Local encrypted index across every app, a cross-device snapshot, and offline editing in Docs, Sheets and Notes' },
   { label: 'Google Takeout import', desc: 'Keep, Drive documents and spreadsheets, and Google Photos — entirely in the browser' },
   { label: 'macOS desktop client', desc: 'Menu-bar app with a File Provider extension and a background sync agent' },
   { label: 'iOS — Notes & Docs', desc: 'Native SwiftUI apps with offline editing, version history and Face ID lock' },
@@ -467,7 +467,7 @@ export default function LandingPage() {
           </h1>
           <p className={styles.heroSub}>
             Drive, Docs, Sheets, Slides, Notes, Photos, Calendar, Diagrams and Drawings —
-            nine apps in a single Rust binary. End-to-end encrypted, works offline, and
+            nine apps in a single Rust binary. End-to-end encrypted, with offline editing, and
             runs on hardware you control.
           </p>
           <div className={styles.heroCtas}>

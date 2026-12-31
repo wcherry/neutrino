@@ -464,6 +464,18 @@ export function contentVersionQuery(check?: ContentVersionCheck): string {
   });
 }
 
+/**
+ * True when a request got no answer from the server: no connection, or a proxy in front of a server
+ * that is down. What each browser's `fetch` throws for that is a bare `TypeError`, told apart from a
+ * programming mistake only by its message.
+ */
+export function isUnreachable(error: unknown): boolean {
+  if (error instanceof ApiClientError) return [502, 503, 504].includes(error.statusCode);
+  if (!(error instanceof Error)) return false;
+  return error.name === 'TimeoutError'
+    || (error instanceof TypeError && /failed to fetch|networkerror|load failed|network connection/i.test(error.message));
+}
+
 /** True when a save was rejected because the server has a newer revision. */
 export function isContentVersionConflict(error: unknown): boolean {
   return error instanceof ApiClientError && error.code === CONTENT_VERSION_CONFLICT;

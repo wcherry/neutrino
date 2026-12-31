@@ -1,11 +1,3 @@
 export { openOfflineDb, resetOfflineDb } from './db';
-export type { OfflineFileRecord } from './db';
-export {
-  isFileCachedOffline,
-  getOfflineCache,
-  putOfflineCache,
-  markDirtyWithPendingEdit,
-  clearPendingEdit,
-  removeOfflineCache,
-} from './cache';
+export { getCopy, listCopies, updateCopy, clearCopies, type OfflineCopy, type UnsentSave } from './copies';
 export { useOnlineStatus } from './useOnlineStatus';

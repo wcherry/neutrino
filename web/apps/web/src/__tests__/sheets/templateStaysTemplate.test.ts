@@ -14,7 +14,7 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const XLTX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.template';
 const DEK = new Uint8Array(32).fill(6);
 
-const getFileMetadata = vi.fn();
+const getFileInfo = vi.fn();
 const driveAutosaveEncryptedBytes = vi.fn();
 const updateFile = vi.fn();
 
@@ -25,7 +25,7 @@ vi.mock('@/lib/api', () => ({
   driveAutosaveEncryptedBytes: (...a: unknown[]) => driveAutosaveEncryptedBytes(...a),
   driveCreateEncryptedVersionBytes: vi.fn(() => Promise.resolve({})),
   extractSheetText: () => '',
-  storageApi: { getFileMetadata: (...a: unknown[]) => getFileMetadata(...a) },
+  storageApi: { getFileInfo: (...a: unknown[]) => getFileInfo(...a) },
   filesystemApi: { updateFile: (...a: unknown[]) => updateFile(...a) },
 }));
 
@@ -72,7 +72,7 @@ function setupHook() {
 }
 
 async function open(name: string, mimeType: string) {
-  getFileMetadata.mockResolvedValue({ id: 'file-1', name, mimeType, folderId: null });
+  getFileInfo.mockResolvedValue({ id: 'file-1', name, mimeType, folderId: null });
   const { result } = setupHook();
   await act(async () => { await result.current.load(); });
   await waitFor(() => expect(driveAutosaveEncryptedBytes).toHaveBeenCalled());

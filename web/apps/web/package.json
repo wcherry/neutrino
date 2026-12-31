@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "postbuild": "node scripts/stamp-sw-build-id.mjs && node scripts/join-inline-scripts.mjs && node scripts/check-route-budgets.mjs",
+    "postbuild": "node scripts/stamp-sw-build-id.mjs && node scripts/join-inline-scripts.mjs && node scripts/list-offline-files.mjs && node scripts/check-route-budgets.mjs",
     "check:budgets": "node scripts/check-route-budgets.mjs",
     "start": "next start",
     "lint": "next lint",
@@ -47,6 +47,7 @@
     "@neutrino/hooks": "workspace:*",
     "@neutrino/layout": "workspace:*",
     "@neutrino/markdown": "workspace:*",
+    "@neutrino/offline": "workspace:*",
     "@neutrino/preferences": "workspace:*",
     "@neutrino/search": "workspace:*",
     "@neutrino/sheet-embed": "workspace:*",
@@ -115,6 +116,7 @@
     "@types/react-dom": "^18.3.0",
     "eslint": "^8.57.0",
     "eslint-config-next": "^15.0.0",
+    "fake-indexeddb": "^6.0.0",
     "typescript": "^5.4.0"
   }
 }

@@ -23,6 +23,13 @@ export interface LiveFile<Meta extends LiveFileMeta = LiveFileMeta> {
   state: Uint8Array;
   /** Stored in the clear, or not written at all yet, so it still has to be written encrypted. */
   wasPlaintext: boolean;
+  /** The live state with the edits this device holds that are not in the file yet (`offlineFiles.ts`). */
+  unsent?: Uint8Array;
+  /**
+   * `state` is those edits and what they were made to, all in one: a live state that is no longer the
+   * file's own, so there is no merging it, and only the user can say which copy to keep.
+   */
+  detached?: boolean;
 }
 
 /** The bytes can't be shown, and so must not be written over either. */

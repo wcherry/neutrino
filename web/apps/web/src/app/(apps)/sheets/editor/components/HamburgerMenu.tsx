@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { HamburgerMenu as HamburgerMenuBase, HamburgerMenuItem, Modal, ModalHeader, ModalBody, ColorPicker } from '@neutrino/ui';
+import type { KeptOffline } from '@/hooks/useKeptOffline';
 import type { CellStyle } from '../types';
 import styles from './HamburgerMenu.module.css';
 
@@ -110,6 +111,7 @@ type Props = {
     formatDisabled?: boolean;
     isMerged: boolean;
     onMergeCells: () => void;
+    offline: KeptOffline;
 
     // Insert (only rendered when provided)
     onInsertChart?: () => void;
@@ -142,6 +144,7 @@ export function HamburgerMenu({
     formatDisabled,
     isMerged,
     onMergeCells,
+    offline,
 
     onInsertChart,
 }: Props) {
@@ -185,7 +188,7 @@ export function HamburgerMenu({
         ] : []),
         { kind: 'separator' },
         { kind: 'action', label: 'Share',                    action: () => openDialog('share') },
-        { kind: 'action', label: 'Make available offline',   action: () => openDialog('offline') },
+        { kind: 'action', label: offline.kept ? 'Available offline ✓' : 'Make available offline', disabled: offline.busy, action: () => { void offline.toggle(); } },
     ];
 
     const editItems: HamburgerMenuItem[] = [

@@ -15,6 +15,10 @@
 //     (src/branding/inject.rs); a page served from cache would show them as
 //     they were when it was cached, until the next deploy. Revalidating costs
 //     a 304 when nothing changed — the page's ETag covers the injected part.
+//   - Once a file is kept on this device, the page asks for every part of the
+//     app to be here ('keep-app-offline'): the pages in offline-files.json and
+//     all the scripts, not only those used so far. It asks again as it runs, so
+//     a new deploy's are fetched too.
 //   - Everything else (the static app shell: JS/CSS/manifest/icons) uses a
 //     cache-first strategy: serve from cache if present, otherwise fetch from
 //     the network and populate the cache for next time.
@@ -45,6 +49,44 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+/** A page is one file whatever its query (`/docs/editor?id=…`), with or without the last slash. */
+async function cachedPage(cache, request) {
+  const exact = await cache.match(request, { ignoreSearch: true });
+  if (exact) return exact;
+  const { pathname } = new URL(request.url);
+  return cache.match(pathname.endsWith('/') ? pathname.slice(0, -1) : `${pathname}/`, { ignoreSearch: true });
+}
+
+const FILE_LIST = '/offline-files.json';
+let keeping = null;
+
+/** Fetch what is missing of the app, a few files at a time. The list itself goes in last, to say so. */
+async function keepAppOffline() {
+  const cache = await caches.open(CACHE_NAME);
+  if (await cache.match(FILE_LIST)) return;
+  const list = await fetch(FILE_LIST, { cache: 'no-cache' });
+  if (!list.ok) return;
+  const files = await list.clone().json();
+  const next = async () => {
+    for (let file = files.pop(); file; file = files.pop()) {
+      if (await cache.match(file)) continue;
+      const response = await fetch(file);
+      if (!response.ok) throw new Error(`${file}: ${response.status}`);
+      await cache.put(file, response);
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, next));
+  await cache.put(FILE_LIST, list);
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type !== 'keep-app-offline') return;
+  keeping ??= keepAppOffline()
+    .catch((err) => { console.warn('[sw] could not keep the app offline', err); })
+    .finally(() => { keeping = null; });
+  event.waitUntil(keeping);
+});
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
@@ -69,7 +111,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         } catch (err) {
-          const cached = await cache.match(event.request);
+          const cached = await cachedPage(cache, event.request);
           if (cached) return cached;
           throw err;
         }

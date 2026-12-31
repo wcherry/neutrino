@@ -227,6 +227,9 @@ importers:
       '@neutrino/markdown':
         specifier: workspace:*
         version: link:../../packages/markdown
+      '@neutrino/offline':
+        specifier: workspace:*
+        version: link:../../packages/offline
       '@neutrino/preferences':
         specifier: workspace:*
         version: link:../../packages/preferences
@@ -426,6 +429,9 @@ importers:
       eslint-config-next:
         specifier: ^15.0.0
         version: 15.5.24(eslint@8.57.1)(typescript@5.9.3)
+      fake-indexeddb:
+        specifier: ^6.0.0
+        version: 6.2.5
       typescript:
         specifier: ^5.4.0
         version: 5.9.3

@@ -130,7 +130,7 @@ Deleting a file for good removes its whole directory and its history with it.
 
 | Client | Status |
 |--------|--------|
-| Web (installable PWA, works offline) | Shipped |
+| Web (installable PWA; Docs, Sheets and Notes edit offline) | Shipped |
 | macOS desktop — menu-bar app with a Finder File Provider extension | Shipped |
 | iOS — Notes, Docs | Shipped |
 | iOS — Drive | In development |

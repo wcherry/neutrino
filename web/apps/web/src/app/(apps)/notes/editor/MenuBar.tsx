@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import type { KeptOffline } from '@/hooks/useKeptOffline';
 import { HamburgerMenu as HamburgerMenuBase, HamburgerMenuItem } from '@neutrino/ui';
 import { Modal, ModalHeader, ModalBody } from '@neutrino/ui';
 import { MARKDOWN_SHORTCUTS } from './blockEditorConstants';
@@ -120,6 +121,7 @@ export interface HamburgerMenuProps {
   onFormat: (action: MarkdownAction) => void;
   showBacklinks: boolean;
   onToggleBacklinks: () => void;
+  offline: KeptOffline;
 }
 
 export function HamburgerMenu({
@@ -135,6 +137,7 @@ export function HamburgerMenu({
   onFormat,
   showBacklinks,
   onToggleBacklinks,
+  offline,
 }: HamburgerMenuProps) {
   const router = useRouter();
   const [showHelp, setShowHelp] = useState(false);
@@ -159,6 +162,7 @@ export function HamburgerMenu({
           ],
         },
         { kind: 'action', label: 'Print…',          shortcut: 'Ctrl+P', action: () => onPrint() },
+        { kind: 'action', label: offline.kept ? 'Available offline ✓' : 'Make available offline', disabled: offline.busy, action: () => { void offline.toggle(); } },
         { kind: 'separator' },
         { kind: 'action', label: 'Move to trash', danger: true,        action: () => onDelete() },
       ],

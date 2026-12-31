@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import type { KeptOffline } from '@/hooks/useKeptOffline';
 import type { Editor } from '@tiptap/react';
 import { HamburgerMenu as HamburgerMenuBase, HamburgerMenuItem } from '@neutrino/ui';
 import { Modal, ModalHeader, ModalBody } from '@neutrino/ui';
@@ -153,6 +154,7 @@ export interface HamburgerMenuProps {
   onInsertFieldDialog?: () => void;
   /** Opens the dialog holding the values the metadata fields read. */
   onDocProperties?: () => void;
+  offline: KeptOffline;
   /** Whether every field is currently showing its code rather than its value. */
   showFieldCodes?: boolean;
   onToggleFieldCodes?: () => void;
@@ -200,6 +202,7 @@ export function HamburgerMenu({
   onAiChangeTone,
   onInsertFieldDialog,
   onDocProperties,
+  offline,
   showFieldCodes,
   onToggleFieldCodes,
   onRefreshFields,
@@ -231,6 +234,8 @@ export function HamburgerMenu({
             { kind: 'action', label: 'Plain text (.txt)',      action: () => onExport('txt') },
           ],
         },
+        { kind: 'separator' },
+        { kind: 'action', label: offline.kept ? 'Available offline ✓' : 'Make available offline', disabled: offline.busy, action: () => { void offline.toggle(); } },
         { kind: 'separator' },
         { kind: 'action', label: 'Document properties…',               action: () => onDocProperties?.() },
         { kind: 'action', label: 'Page setup…',                        action: () => onPageSetup() },
