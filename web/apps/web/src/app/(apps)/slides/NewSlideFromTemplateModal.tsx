@@ -46,7 +46,7 @@ export async function createDeckFromStarter(
 ): Promise<string> {
   if (!userId || !(await canEncryptFor(userId))) throw new TemplateEncryptionUnavailableError();
   const presentation = starter.build();
-  // pptxgenjs is loaded only when a deck is actually being written.
+  // The PowerPoint writer is loaded only when a deck is actually being written.
   const { packDeck } = await import('./editor/live/deckFile');
   const bytes = await packDeck(presentation);
   const created = await slidesApi.createSlide({ title, folderId: folderId ?? null });

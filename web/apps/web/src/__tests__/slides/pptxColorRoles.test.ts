@@ -8,25 +8,24 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import JSZip from 'jszip';
-import { importFromPptx } from '@/app/(apps)/slides/editor/pptxImport';
+import { readPptx } from '@/lib/ooxml/pptx/read';
 
 const FIXTURE = path.resolve(__dirname, '../../../../../../e2e/fixtures/sample.pptx');
 
-async function deck(edit?: (zip: JSZip) => Promise<void>): Promise<File> {
+async function deck(edit?: (zip: JSZip) => Promise<void>): Promise<Uint8Array> {
   const zip = await JSZip.loadAsync(fs.readFileSync(FIXTURE));
   if (edit) await edit(zip);
-  const bytes = await zip.generateAsync({ type: 'uint8array' });
-  return new File([bytes.buffer as ArrayBuffer], 'deck.pptx');
+  return zip.generateAsync({ type: 'uint8array' });
 }
 
 describe('pptx colour roles', () => {
   it('reads a bg1 background as the theme light colour (white), not black', async () => {
-    const p = await importFromPptx(await deck());
+    const p = await readPptx(await deck());
     expect(p.slides[0].background).toEqual({ type: 'color', value: '#ffffff' });
   });
 
   it('follows the master colour map when it swaps the roles', async () => {
-    const p = await importFromPptx(
+    const p = await readPptx(
       await deck(async (zip) => {
         const name = Object.keys(zip.files).find((n) => /^ppt\/slideMasters\/slideMaster\d+\.xml$/.test(n))!;
         const xml = await zip.file(name)!.async('text');

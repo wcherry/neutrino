@@ -108,9 +108,6 @@ const FONT_SIZES = [8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 9
 
 // ── Re-exports ────────────────────────────────────────────────────────────────
 export type { TextStyle, ElementAnimation, TextElement, ShapeElement, VideoElement, ImageElement, SheetEmbedElement, DiagramElement, SlideElement, SlideBackground, Slide, Theme, SlideMaster, SlidePresentation } from './slideEditorTypes';
-// importFromPptx is intentionally NOT re-exported here so that pptxImport (and
-// its jszip dependency) stays out of the initial bundle. Callers that need it
-// should use: const { importFromPptx } = await import('./pptxImport')
 
 // ── Line spacing menu ─────────────────────────────────────────────────────────
 
@@ -1036,8 +1033,8 @@ export function SlideEditor() {
   async function handleImportPptx(file: File) {
     setImportError(null);
     try {
-      const { importFromPptx } = await import('./pptxImport');
-      const imported = await importFromPptx(file);
+      const { readPptx } = await import('@/lib/ooxml/pptx/read');
+      const imported = await readPptx(await file.arrayBuffer());
       updatePresentation(() => imported);
       selectSlideAt(0);
     } catch (err) {

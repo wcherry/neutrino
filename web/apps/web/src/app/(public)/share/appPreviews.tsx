@@ -64,12 +64,8 @@ export async function renderAppPreview(
         }
       }
       if (!presentation) {
-        const { importFromPptx } = await import('@/app/(apps)/slides/editor/pptxImport');
-        presentation = await importFromPptx(
-          new File([bytes.buffer as ArrayBuffer], name, {
-            type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-          }),
-        );
+        const { readPptx } = await import('@/lib/ooxml/pptx/read');
+        presentation = await readPptx(bytes);
       }
       return <SlideView presentation={presentation} />;
     }

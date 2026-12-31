@@ -9,7 +9,7 @@ import { setPackageKind, type PackageKind } from '@/lib/ooxml/packageKind';
 import { readLiveFile, UnreadableFile, type LiveFile } from '@/lib/liveFile';
 import type { LiveStamp } from '@/lib/liveStamp';
 import { looksLikeOoxml, packLiveState, packNeutrinoModel, readLiveState, readNeutrinoModel } from '@/lib/ooxmlContainer';
-import { exportAsPptxBytes } from '../pptxExport';
+import { pptxBytes } from '../pptxExport';
 import { makeDefaultPresentation } from '../slideEditorConstants';
 import type { SlidePresentation } from '../slideEditorTypes';
 import { seedDeckState } from './liveDeck';
@@ -38,7 +38,7 @@ async function readPackage(stored: Uint8Array, dek: Uint8Array | null): Promise<
   return { bytes, wasPlaintext, stamp: await readLiveState(bytes) };
 }
 
-/** The same ids for everybody who reads the same file. The ones made while reading it are random. */
+/** The same ids for everybody who opens the same empty file, instead of random ones. */
 const withPlainIds = (deck: SlidePresentation): SlidePresentation => ({
   ...deck,
   slides: deck.slides.map((slide, i) => ({
@@ -49,19 +49,17 @@ const withPlainIds = (deck: SlidePresentation): SlidePresentation => ({
 });
 
 /** What is in the package, when its live state is not to be used. */
-async function readModel(bytes: Uint8Array, { name, mimeType }: DeckMeta): Promise<SlidePresentation> {
+async function readModel(bytes: Uint8Array): Promise<SlidePresentation> {
   if (bytes.byteLength > 0) {
-    // The model beside the slides is the complete copy: PowerPoint's own part of the package has no
-    // gradients, pictures or themes yet (issue #399). It counts only if nothing changed the slides since.
+    // Older decks have their gradients, pictures and themes only in the model beside the slides. It
+    // counts only if nothing changed the slides since.
     const model = await readNeutrinoModel(bytes, 'slides');
     if (model) {
       const deck = JSON.parse(model) as SlidePresentation;
       if (deck.slides?.length > 0) return deck;
     }
-    const { importFromPptx } = await import('../pptxImport');
-    const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: mimeType ?? '' });
-    const deck = await measurePhase('slide:import', () => importFromPptx(file));
-    if (deck.slides.length > 0) return withPlainIds(deck);
+    const { readPptx } = await import('@/lib/ooxml/pptx/read');
+    return measurePhase('slide:import', () => readPptx(bytes));
   }
   return withPlainIds(makeDefaultPresentation());
 }
@@ -83,7 +81,7 @@ export async function readDeckFile(
   let meta: DeckMeta;
   const seed = async ({ bytes }: Body) => {
     try {
-      return seedDeckState(await readModel(bytes, meta));
+      return seedDeckState(await readModel(bytes));
     } catch (err) {
       console.error('[slides] could not read the presentation', err);
       throw new UnreadableFile('not-a-presentation');
@@ -109,7 +107,7 @@ export async function readDeckFile(
  * says what the rest of the package was when it was written.
  */
 export async function packDeck(deck: SlidePresentation, kind: PackageKind = 'document', stamp?: LiveStamp): Promise<Uint8Array> {
-  let bytes = await exportAsPptxBytes(deck);
+  let bytes = await pptxBytes(deck);
   if (kind === 'template') bytes = await setPackageKind(bytes, 'slides', 'template');
   if (stamp) bytes = await packLiveState(bytes, stamp);
   return packNeutrinoModel(bytes, 'slides', JSON.stringify(deck));

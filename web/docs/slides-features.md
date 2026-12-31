@@ -148,23 +148,9 @@ The Slides module covers the presentation list at `apps/web/src/app/(apps)/slide
 
 - PPTX import is dynamically loaded to keep the initial slides bundle smaller.
 - Import enforces a 100 MB file size limit.
-- Import parses slide XML from `.pptx` packages.
-- Import extracts:
-  - slide order
-  - background solid color
-  - text boxes
-  - text position and size
-  - font size, bold, italic, underline
-  - text color and alignment
-  - speaker notes
+- A deck is a complete `.pptx`: `web/apps/web/src/lib/ooxml/pptx/` writes and reads text, shapes, lines, pictures, gradients, backgrounds, notes, transitions, the theme and the master as standard PowerPoint content. `agent_docs/pptx-format.md` lists what maps to what.
+- Import reads one text style for each box. Tables, charts and SmartArt are left out.
 - Import falls back to a default presentation when no slides are found.
-- PPTX export uses `pptxgenjs` with a 16:9 layout.
-- Export writes:
-  - slide backgrounds for color and image backgrounds
-  - text elements with formatting
-  - shape elements as rectangles using fill/stroke
-  - speaker notes
-- Export currently treats gradient backgrounds as white in the generated PPTX.
 
 ## Preview And Sharing Integration
 
