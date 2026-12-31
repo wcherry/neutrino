@@ -1389,6 +1389,59 @@ diesel::table! {
 // ── Joinable relationships ────────────────────────────────────────────────────
 
 // Auth
+// ── Push notifications ───────────────────────────────────────────────────────
+
+diesel::table! {
+    push_devices (id) {
+        id -> Text,
+        user_id -> Text,
+        kind -> Text,
+        address -> Text,
+        app -> Nullable<Text>,
+        token_hash -> Text,
+        name -> Text,
+        created_at -> Timestamp,
+        seen_seq -> BigInt,
+        told_seq -> BigInt,
+        attempts -> Integer,
+        next_try_at -> Nullable<Timestamp>,
+    }
+}
+
+diesel::table! {
+    push_messages (seq) {
+        seq -> BigInt,
+        user_id -> Text,
+        tag -> Text,
+        title -> Text,
+        body -> Text,
+        path -> Text,
+        created_at -> Timestamp,
+        hold_until -> Nullable<Timestamp>,
+    }
+}
+
+diesel::table! {
+    push_settings (user_id) {
+        user_id -> Text,
+        reminders -> Bool,
+        shares -> Bool,
+        comments -> Bool,
+        requests -> Bool,
+        invitations -> Bool,
+        quiet_from -> Nullable<Integer>,
+        quiet_to -> Nullable<Integer>,
+        timezone -> Text,
+    }
+}
+
+diesel::table! {
+    server_keys (name) {
+        name -> Text,
+        value -> Text,
+    }
+}
+
 diesel::joinable!(refresh_tokens -> users (user_id));
 diesel::joinable!(user_key_vaults -> users (user_id));
 diesel::joinable!(user_key_unlocks -> users (user_id));
@@ -1526,6 +1579,10 @@ diesel::allow_tables_to_appear_in_same_query!(
     // Auth
     users,
     refresh_tokens,
+    push_devices,
+    push_messages,
+    push_settings,
+    server_keys,
     totp_backup_codes,
     user_profiles,
     password_policies,

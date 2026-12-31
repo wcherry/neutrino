@@ -24,6 +24,10 @@ pub struct Content {
     pub subject: String,
     pub text: String,
     pub html: String,
+    /// Where the button leads: what a push opens too.
+    pub link: String,
+    /// The message without greeting or footer.
+    pub line: String,
 }
 
 /// The id of the user whose name the email needs, if the payload does not
@@ -206,6 +210,8 @@ pub fn compose(event_type: &str, payload: &serde_json::Value, ctx: &Context) -> 
         subject,
         text,
         html,
+        link,
+        line,
     })
 }
 

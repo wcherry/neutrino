@@ -87,6 +87,89 @@ self.addEventListener('message', (event) => {
   event.waitUntil(keeping);
 });
 
+// ── Push notifications (agent_docs/push-notifications.md) ───────────────────
+//
+// A push has no content. It says there is something to fetch, and this asks the server for it with
+// the token this device was given (src/lib/push.ts puts it in IndexedDB, under the same names).
+
+function pushDevice() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('neutrino-push', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('device');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('device', 'readonly');
+      const asked = tx.objectStore('device').get('this');
+      tx.oncomplete = () => { open.result.close(); resolve(asked.result); };
+      tx.onabort = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+
+async function pushRequest(path, body) {
+  const device = await pushDevice();
+  if (!device) return null;
+  const response = await fetch(`/api/v1/push/${path}`, {
+    method: 'POST',
+    headers: { 'X-Push-Token': device.token, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`push ${path}: ${response.status}`);
+  return response.status === 204 ? null : response.json();
+}
+
+const NOTIFICATION = { icon: '/favicon.ico' };
+/** More than this at once, and one notification says how many. */
+const MOST_AT_ONCE = 4;
+
+async function showNews() {
+  let messages;
+  try {
+    messages = (await pushRequest('fetch'))?.messages ?? [];
+  } catch (err) {
+    console.warn('[sw] could not fetch notifications', err);
+    // A browser that was woken has to show something, or it takes the permission away.
+    messages = [{ tag: 'news', title: 'Neutrino', body: 'You have something new.', path: '/' }];
+  }
+  if (messages.length > MOST_AT_ONCE) {
+    messages = [{ tag: 'news', title: 'Neutrino', body: `You have ${messages.length} new notifications.`, path: '/drive' }];
+  }
+  await Promise.all(messages.map(({ tag, title, body, path }) =>
+    self.registration.showNotification(title, { ...NOTIFICATION, body, tag, data: { path } })));
+}
+
+self.addEventListener('push', (event) => {
+  event.waitUntil(showNews());
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.path ?? '/', self.location.origin);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      // One that is there already. Any other may be a document someone is writing in.
+      const there = windows.find((w) => {
+        const url = new URL(w.url);
+        return url.pathname.replace(/\/$/, '') === target.pathname.replace(/\/$/, '') && (!target.search || url.search === target.search);
+      });
+      if (there) await there.focus();
+      else await self.clients.openWindow(target.href);
+    })(),
+  );
+});
+
+// The browser replaced the subscription by itself; the old address no longer works.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      const options = event.oldSubscription?.options;
+      const next = event.newSubscription ?? (options && (await self.registration.pushManager.subscribe(options)));
+      if (next) await pushRequest('move', { address: next.endpoint });
+    })(),
+  );
+});
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 

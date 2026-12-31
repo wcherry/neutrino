@@ -504,6 +504,8 @@ export function AppShellLayout({ children }: { children: React.ReactNode }) {
       }
     }
     await offline.forgetOfflineFiles();
+    // While still signed in: the server has to be told.
+    await import('@/lib/push').then((m) => m.stopPush());
     await authApi.logout().catch(() => {});
     // Decrypted image bytes and this account's Attachments folder id are held
     // in module state, which outlives the route change.
