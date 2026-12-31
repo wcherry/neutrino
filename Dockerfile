@@ -134,13 +134,6 @@ COPY start-all.sh /usr/local/bin/start-all
 COPY neutrino.sh /usr/local/bin/neutrino
 RUN chmod +x /entrypoint.sh /usr/local/bin/start-all /usr/local/bin/neutrino
 
-# Facial-recognition model for the background worker.
-ARG FACE_MODEL_URL=https://github.com/atomashpolskiy/rustface/raw/master/model/seeta_fd_frontal_v1.0.bin
-RUN mkdir -p /usr/local/models \
-    && curl -fsSL -o /usr/local/models/seeta_fd_frontal_v1.0.bin "$FACE_MODEL_URL" \
-    && chown -R appuser:appuser /usr/local/models
-ENV FACE_MODEL_PATH=/usr/local/models/seeta_fd_frontal_v1.0.bin
-
 ENV WEB_DIR=/app/web
 
 EXPOSE 8080

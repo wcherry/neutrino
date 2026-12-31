@@ -107,8 +107,6 @@ export interface KeyPhotoDeps {
   /** Base64 thumbnails for the originals on revert. */
   imageThumbnail(plain: Uint8Array, mimeType: string): Promise<string | null>;
   clipThumbnail(plain: Uint8Array, atSeconds: number | null): Promise<string | null>;
-  /** Drop face boxes etc. computed from the old pixels and queue them again. Best effort. */
-  resetDerivedData?(photoId: string): Promise<void>;
 }
 
 /** The server holds a newer revision of one of the files than the caller loaded. */
@@ -269,7 +267,6 @@ export async function applyKeyPhoto(input: ApplyKeyPhotoInput, deps: KeyPhotoDep
   if (input.clipPhotoId && rewrittenClip) {
     await deps.mergePhotoMetadata(input.clipPhotoId, { motionPhoto: { stillImageTime: frame.seconds } }).catch(() => {});
   }
-  await deps.resetDerivedData?.(photo.id).catch(() => {});
 
   return { clipRewritten: rewrittenClip !== null, keyPhoto };
 }
@@ -360,5 +357,4 @@ export async function revertKeyPhoto(input: RevertKeyPhotoInput, deps: KeyPhotoD
   if (input.clipPhotoId && clipWritten) {
     await deps.mergePhotoMetadata(input.clipPhotoId, { motionPhoto: { stillImageTime: record.originalStillImageTime } }).catch(() => {});
   }
-  await deps.resetDerivedData?.(photo.id).catch(() => {});
 }

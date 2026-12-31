@@ -142,8 +142,7 @@ Deleting a file for good removes its whole directory and its history with it.
 - **Backend** — Rust, Actix-web 4, Diesel + SQLite (bundled `libsqlite3`, WAL mode),
   Argon2 password hashing, JWT auth, TOTP 2FA, AES-GCM
 - **Worker** — separate Rust binary, started alongside the server by the Docker image.
-  Face detection (`rustface`) and other queued jobs over the shared SQLite jobs table,
-  plus two hourly sweeps that derive their own work from the rows: erasing accounts past
+  Two hourly sweeps that derive their own work from the rows: erasing accounts past
   their deletion grace window, and pruning file version history to the retention policy
 - **Frontend** — Next.js 15 (App Router, static export), pnpm workspaces, Turborepo
 - **Collaboration** — Yjs over WebSockets, with server-side Y.Doc rooms for Docs and Diagrams
@@ -172,7 +171,7 @@ src/                  # Rust backend
   shared/             # DB pool, extractors, errors, presence rooms, file events
   config.rs           # All config loaded from the environment
   main.rs             # Server setup, routing, migration runner
-worker/               # Background worker binary — face detection, job processing,
+worker/               # Background worker binary —
                       # account purge and version-retention sweeps
 xtask/                # Dev tasks: cargo xtask dev | build-web | e2e | docker | ...
 migrations/           # Diesel migrations (embedded; run automatically on startup)
@@ -195,8 +194,7 @@ and the E2E suite:
 cargo xtask setup
 ```
 
-It generates the repo-root `.env` secrets, downloads the worker's face-detection model,
-fetches the crates, runs the workspace `pnpm install` (which covers `web/` *and* `e2e/`),
+It generates the repo-root `.env` secrets, fetches the crates, runs the workspace `pnpm install` (which covers `web/` *and* `e2e/`),
 installs the Playwright browser, and generates the `e2e/secrets/` files the test stack
 mounts. Every step is idempotent — re-run it any time something looks half-installed. It
 needs `pnpm`, `node`, `openssl`, `curl` and `docker` on the PATH, and says which are
@@ -209,7 +207,7 @@ cargo xtask dev
 ```
 
 Other tasks: `cargo xtask build-web`, `cargo xtask e2e`, `cargo xtask docker`,
-`cargo xtask storybook`, `cargo xtask fetch-model`.
+`cargo xtask storybook`.
 
 To run the pieces by hand instead, create a `.env` in the repo root with at least:
 
@@ -222,7 +220,7 @@ then:
 
 ```bash
 cargo run                 # API server on http://localhost:8080
-cargo run -p worker       # background worker (needs the face model — cargo xtask fetch-model)
+cargo run -p worker       # background worker
 pnpm install && pnpm dev   # Next.js dev server on port 3000 (run from the repo root)
 ```
 
@@ -245,8 +243,8 @@ docker run -d --name neutrino -p 8080:8080 \
 ```
 
 The container serves the API and the frontend on port 8080, and its default command
-(`/usr/local/bin/start-all`) runs the **background worker alongside them** — face
-detection, background jobs, account purging and file-version retention all live there.
+(`/usr/local/bin/start-all`) runs the **background worker alongside them** — account
+purging and file-version retention live there.
 The worker starts once the server reports healthy, since the server is what runs the
 database migrations. If either process exits the container exits with it, rather than
 staying up while quietly doing none of the background work; give it a restart policy.
@@ -295,7 +293,6 @@ which is how Docker/Kubernetes secrets are mounted — e.g. `JWT_SECRET_PATH=/ru
 | `RESEND_URL` | `https://api.resend.com` | Resend API base URL, for tests |
 | `MAIL_OUTBOX` | `<database dir>/outbox.jsonl` | Where `outbox` appends each message as a line of JSON instead of sending it |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | *(required host for smtp)* | SMTP relay (STARTTLS). User and password are optional |
-| `FACE_MODEL_PATH` | `models/seeta_fd_frontal_v1.0.bin` | Face-detection model, read by the worker (preset in the Docker image) |
 
 ### AI features
 

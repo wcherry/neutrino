@@ -33,13 +33,6 @@ pub struct ListFacesResponse {
     pub total: usize,
 }
 
-/// Response to a face-detection request: the enqueued job's id.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DetectFacesResponse {
-    pub job_id: String,
-}
-
 /// Update a face's mutable fields. Omitted fields are left unchanged.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
