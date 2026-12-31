@@ -45,8 +45,8 @@ Excel's own (`web/apps/web/src/lib/ooxml/xlsx/`), and a deck with its pictures, 
 master, notes and transitions as PowerPoint's own (`web/apps/web/src/lib/ooxml/pptx/`). What
 PowerPoint has no form for, such as which Drive file an element shows, is in the tags it keeps
 with each shape. [agent_docs/pptx-format.md](agent_docs/pptx-format.md) lists what maps to what.
-A `.pptx` also still carries a copy of the deck in `neutrino/model.json`, for phone apps
-released before that.
+Files saved before that also hold a copy of the document in `neutrino/model.json`; it is read,
+and left out by the next save.
 
 Documents written before this — `application/x-neutrino-doc` and friends — are still
 read and written in that format. Nothing is migrated. Diagrams and Drawing have no
