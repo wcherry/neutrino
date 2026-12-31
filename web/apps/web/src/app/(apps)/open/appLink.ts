@@ -1,7 +1,7 @@
 /**
  * The web half of the Neutrino Universal Link format.
  *
- * `https://www.getneutrino.app/open/<kind>/<file id>` opens a Drive file in whichever iOS app owns
+ * `https://www.getneutrino.app/open/<kind>/<file id>` opens a Drive file in whichever phone app owns
  * its format. On a device without that app — and in every desktop browser — the same URL lands
  * here instead, which is the entire reason these are `https` links rather than a custom
  * `neutrinonotes://` scheme.
@@ -9,7 +9,7 @@
  * This page is therefore a pure redirector: it maps the link's `kind` to the editor that already
  * exists for that format and gets out of the way.
  *
- * > The link vocabulary is duplicated in `NeutrinoAppLink.swift` in the three iOS repositories, and
+ * > The link vocabulary is duplicated in `NeutrinoAppLink.swift` in `neutrino_shared_ios`, and
  * > the path patterns are claimed in `static/apple-app-site-association`. All three have to agree:
  * > a `kind` added here without a matching AASA entry opens Safari instead of the app, and one
  * > added to the AASA without a case here lands the user on an error page.
@@ -24,13 +24,16 @@ import {
 import { OOXML_MIME } from '@/lib/officeFormats';
 import { DRIVE_PREVIEW_PARAM } from '../drive/searchParams';
 
-/** Every `/open/<kind>/…` path the apps mint. `file` means "whatever this is, open it in Drive". */
-export const APP_LINK_KINDS = ['file', 'note', 'doc', 'sheet', 'slide', 'diagram', 'drawing'] as const;
+/**
+ * Every `/open/<kind>/…` path the apps mint. `file` means "whatever this is, open it in Drive", and
+ * `photo` is a picture or a video of any format.
+ */
+export const APP_LINK_KINDS = ['file', 'photo', 'note', 'doc', 'sheet', 'slide', 'diagram', 'drawing'] as const;
 
 export type AppLinkKind = (typeof APP_LINK_KINDS)[number];
 
-/** The MIME each kind stands for. `file` is absent: it is a property of the link, not a format. */
-export const MIME_FOR_KIND: Record<Exclude<AppLinkKind, 'file'>, string> = {
+/** The MIME each kind stands for. `file` and `photo` are absent: they name no one format. */
+export const MIME_FOR_KIND: Record<Exclude<AppLinkKind, 'file' | 'photo'>, string> = {
   note: NOTE_MIME,
   doc: OOXML_MIME.docx,
   sheet: OOXML_MIME.xlsx,
@@ -64,11 +67,11 @@ export function hrefForMime(id: string, mimeType: string): string {
 /**
  * Where a `/open/<kind>/<id>` link should land, when the kind alone is enough to say.
  *
- * Returns `null` for `kind === 'file'`, which carries no format: the caller has to ask the server
+ * Returns `null` for `file` and `photo`, which carry no format: the caller has to ask the server
  * what the file actually is before it can route.
  */
 export function hrefForKind(kind: AppLinkKind, id: string): string | null {
-  if (kind === 'file') return null;
+  if (kind === 'file' || kind === 'photo') return null;
   return hrefForMime(id, MIME_FOR_KIND[kind]);
 }
 
