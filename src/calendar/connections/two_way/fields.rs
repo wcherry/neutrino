@@ -64,14 +64,19 @@ impl When {
     /// Whether this series has an occurrence at `at`, give or take what `MATCH_WINDOW` is for.
     /// `None` when its rule can't be read.
     pub fn has_occurrence(&self, at: NaiveDateTime) -> Option<bool> {
-        let Some(rule) = &self.rrule else { return Some(at == self.start) };
+        self.occurrence_near(at).map(|found| found.is_some())
+    }
+
+    /// When exactly the occurrence that a client puts at `at` starts.
+    pub fn occurrence_near(&self, at: NaiveDateTime) -> Option<Option<NaiveDateTime>> {
+        let Some(rule) = &self.rrule else { return Some((at == self.start).then_some(at)) };
         let zone: chrono_tz::Tz = self.timezone.as_deref().and_then(|z| z.parse().ok()).unwrap_or(chrono_tz::UTC);
         let local = zone.from_utc_datetime(&self.start).format("%Y%m%dT%H%M%S");
         let text = format!("DTSTART;TZID={}:{local}\nRRULE:{rule}", zone.name());
         let set = text.parse::<rrule::RRuleSet>().ok()?;
         let near = |t: NaiveDateTime| rrule::Tz::UTC.from_utc_datetime(&t);
         let found = set.after(near(at - MATCH_WINDOW)).before(near(at + MATCH_WINDOW)).all(1);
-        Some(!found.dates.is_empty())
+        Some(found.dates.first().map(|t| t.naive_utc()))
     }
 
     /// The day after an all-day event's last, which is how every provider writes its end.

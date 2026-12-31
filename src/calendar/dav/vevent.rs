@@ -334,7 +334,7 @@ pub fn parse_series(text: &str) -> Result<ParsedSeries, Invalid> {
     })
 }
 
-fn fields(v: &Component) -> Result<EventFields, Invalid> {
+pub fn fields(v: &Component) -> Result<EventFields, Invalid> {
     let start_prop = v.prop("DTSTART").ok_or_else(|| Invalid("VEVENT without DTSTART".into()))?;
     let (start, all_day) = ical::read_time(start_prop).ok_or_else(|| Invalid("Unreadable DTSTART".into()))?;
     let timezone = start_prop

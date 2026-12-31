@@ -113,6 +113,7 @@ const HOME_PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:prop>
     <c:calendar-home-set/>
+    <c:calendar-user-address-set/>
   </d:prop>
 </d:propfind>"#;
 
@@ -122,6 +123,7 @@ const CALENDARS_PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?>
     <d:resourcetype/>
     <d:displayname/>
     <c:supported-calendar-component-set/>
+    <d:current-user-privilege-set/>
   </d:prop>
 </d:propfind>"#;
 
@@ -136,6 +138,39 @@ pub struct Fetched {
     pub complete: bool,
 }
 
+/// A calendar that holds events.
+pub struct Calendar {
+    pub url: Url,
+    /// The account may change what is in it. Not so for a subscription, or one that somebody
+    /// else shares to be looked at.
+    pub writable: bool,
+}
+
+/// What an account has to say for itself.
+pub struct Account {
+    pub calendars: Vec<Calendar>,
+    /// What the account's user is called as an organiser or a guest: `mailto:` addresses, and the
+    /// path of their principal.
+    pub addresses: Vec<String>,
+}
+
+/// One stored iCalendar object: an event, or a series with its changed occurrences.
+pub struct Object {
+    /// Its path on the server.
+    pub href: Option<String>,
+    pub ics: String,
+    pub writable: bool,
+}
+
+/// What reading every calendar brought.
+pub struct Objects {
+    pub objects: Vec<Object>,
+    pub from: NaiveDateTime,
+    pub until: NaiveDateTime,
+    /// Every calendar answered.
+    pub complete: bool,
+}
+
 /// Every event in the account's event calendars, a year back and two ahead.
 pub async fn fetch_events(
     http: &reqwest::Client,
@@ -143,31 +178,47 @@ pub async fn fetch_events(
     access_token: &str,
     home: Option<Url>,
 ) -> Result<Fetched, ApiError> {
-    let calendars = find_calendars(http, caldav_url, access_token, home).await?;
+    let account = find_account(http, caldav_url, access_token, home).await?;
+    let read = fetch_objects(http, &account, access_token).await?;
+    let mut out = Fetched { events: Vec::new(), from: read.from, until: read.until, complete: read.complete };
+    for object in read.objects {
+        let events = parse_ical_blocks(std::slice::from_ref(&object.ics));
+        out.complete &= events.len() == object.ics.matches("BEGIN:VEVENT").count();
+        out.events.extend(events);
+    }
+    Ok(out)
+}
+
+/// The same, as the server has them.
+pub async fn fetch_objects(
+    http: &reqwest::Client,
+    account: &Account,
+    access_token: &str,
+) -> Result<Objects, ApiError> {
     let now = Utc::now().naive_utc();
-    let mut out = Fetched {
-        events: Vec::new(),
+    let mut out = Objects {
+        objects: Vec::new(),
         from: now - chrono::Duration::days(365),
         until: now + chrono::Duration::days(730),
-        complete: !calendars.is_empty(),
+        complete: !account.calendars.is_empty(),
     };
 
     // One calendar failing (a subscription whose source is down) doesn't lose the others; all of
     // them failing is a failed sync.
     let mut failure = None;
     let mut fetched = 0usize;
-    for calendar in &calendars {
-        match report_events(http, calendar, access_token, out.from, out.until).await {
-            Ok(blocks) => {
+    for calendar in &account.calendars {
+        match report_events(http, &calendar.url, access_token, out.from, out.until).await {
+            Ok(found) => {
                 fetched += 1;
-                for block in blocks {
-                    let events = parse_ical_blocks(std::slice::from_ref(&block));
-                    out.complete &= events.len() == block.matches("BEGIN:VEVENT").count();
-                    out.events.extend(events);
-                }
+                out.objects.extend(found.into_iter().map(|(href, ics)| Object {
+                    href,
+                    ics,
+                    writable: calendar.writable,
+                }));
             }
             Err(e) => {
-                tracing::warn!("CalDAV REPORT on {} failed: {}", calendar.path(), e.message);
+                tracing::warn!("CalDAV REPORT on {} failed: {}", calendar.url.path(), e.message);
                 out.complete = false;
                 failure = Some(e);
             }
@@ -194,21 +245,21 @@ pub fn yahoo_home(server: &str, username: &str) -> Option<Url> {
 ///
 /// A refused password is the answer whichever way they are looked for, so only other failures and
 /// an empty list are worth the second look.
-pub async fn find_calendars(
+pub async fn find_account(
     http: &reqwest::Client,
     caldav_url: &str,
     access_token: &str,
     home: Option<Url>,
-) -> Result<Vec<Url>, ApiError> {
+) -> Result<Account, ApiError> {
     let walked = walk_to_calendars(http, caldav_url, access_token).await;
     let look_again = match &walked {
-        Ok(found) => found.is_empty(),
+        Ok(found) => found.calendars.is_empty(),
         Err(e) => e.code != PASSWORD_REFUSED,
     };
     match home {
         Some(home) if look_again => {
             let listing = propfind(http, &home, "1", CALENDARS_PROPFIND, access_token).await?;
-            Ok(event_calendars(&listing, &home))
+            Ok(Account { calendars: event_calendars(&listing, &home), addresses: Vec::new() })
         }
         _ => walked,
     }
@@ -223,19 +274,24 @@ async fn walk_to_calendars(
     http: &reqwest::Client,
     caldav_url: &str,
     access_token: &str,
-) -> Result<Vec<Url>, ApiError> {
+) -> Result<Account, ApiError> {
     let base = Url::parse(caldav_url).map_err(|_| ApiError::bad_request("Invalid CalDAV URL"))?;
 
     let root = propfind(http, &base, "0", PRINCIPAL_PROPFIND, access_token).await?;
     let principal = linked_url(&root, "current-user-principal", &base).unwrap_or(base);
 
     let found = propfind(http, &principal, "0", HOME_PROPFIND, access_token).await?;
+    let mut addresses: Vec<String> = found
+        .descendant("calendar-user-address-set")
+        .map(|set| set.children_named("href").map(|h| h.text.trim().to_string()).collect())
+        .unwrap_or_default();
+    addresses.push(principal.path().to_string());
     let home = linked_url(&found, "calendar-home-set", &principal).unwrap_or(principal);
 
     let listing = propfind(http, &home, "1", CALENDARS_PROPFIND, access_token).await?;
     let calendars = event_calendars(&listing, &home);
     tracing::info!("CalDAV: {} event calendars under {}", calendars.len(), home.path());
-    Ok(calendars)
+    Ok(Account { calendars, addresses })
 }
 
 async fn propfind(
@@ -267,7 +323,7 @@ async fn report_events(
     access_token: &str,
     from: NaiveDateTime,
     until: NaiveDateTime,
-) -> Result<Vec<String>, ApiError> {
+) -> Result<Vec<(Option<String>, String)>, ApiError> {
     let start = from.format("%Y%m%dT%H%M%SZ").to_string();
     let end = until.format("%Y%m%dT%H%M%SZ").to_string();
 
@@ -305,7 +361,7 @@ async fn report_events(
             caldav_error("The calendar server could not be reached")
         })?;
     let doc = read_multistatus(resp, "REPORT", calendar_url).await?;
-    Ok(calendar_data(&doc))
+    Ok(calendar_data(&doc, calendar_url))
 }
 
 /// The parsed body of a successful WebDAV response; anything else is an error naming the status,
@@ -360,7 +416,7 @@ fn linked_url(doc: &Element, property: &str, asked: &Url) -> Option<Url> {
 
 /// The calendars in a Depth 1 listing of the calendar home that hold events. A calendar that
 /// doesn't say which components it takes is assumed to take them all, as RFC 4791 says.
-fn event_calendars(listing: &Element, home: &Url) -> Vec<Url> {
+fn event_calendars(listing: &Element, home: &Url) -> Vec<Calendar> {
     listing
         .children_named("response")
         .filter(|r| {
@@ -373,16 +429,33 @@ fn event_calendars(listing: &Element, home: &Url) -> Vec<Url> {
             });
             is_calendar && takes_events
         })
-        .filter_map(|r| home.join(r.child("href")?.text.trim()).ok())
+        .filter_map(|r| {
+            let url = home.join(r.child("href")?.text.trim()).ok()?;
+            Some(Calendar { url, writable: is_writable(r) })
+        })
         .collect()
 }
 
-/// The iCalendar text of each event in a REPORT response.
-fn calendar_data(doc: &Element) -> Vec<String> {
+/// Whether a listing says that this account may write to a calendar. One that says nothing is
+/// taken to be writable: a write it doesn't allow is refused then.
+fn is_writable(response: &Element) -> bool {
+    let granted: Vec<&str> = response
+        .descendant("current-user-privilege-set")
+        .iter()
+        .flat_map(|set| set.children_named("privilege"))
+        .flat_map(|p| p.children.iter().map(|c| c.name.as_str()))
+        .collect();
+    granted.is_empty() || granted.iter().any(|p| matches!(*p, "all" | "write" | "write-content"))
+}
+
+/// The path and iCalendar text of each event in a REPORT response.
+fn calendar_data(doc: &Element, asked: &Url) -> Vec<(Option<String>, String)> {
     doc.children_named("response")
-        .filter_map(|r| r.descendant("calendar-data"))
-        .map(|d| d.text.clone())
-        .filter(|t| !t.trim().is_empty())
+        .filter_map(|r| {
+            let href = r.child("href").and_then(|h| asked.join(h.text.trim()).ok());
+            Some((href.map(|u| u.path().to_string()), r.descendant("calendar-data")?.text.clone()))
+        })
+        .filter(|(_, ics)| !ics.trim().is_empty())
         .collect()
 }
 
@@ -507,9 +580,10 @@ fn parse_ical_event(ev: ical::parser::ical::component::IcalEvent) -> Option<CalD
     let tzid = |name: &str| find(name).and_then(tzid_of);
 
     let uid = prop("UID")?;
-    let summary = prop("SUMMARY");
-    let description = prop("DESCRIPTION");
-    let location = prop("LOCATION");
+    let text = |name: &str| prop(name).map(|v| crate::calendar::dav::ical::unescape(&v));
+    let summary = text("SUMMARY");
+    let description = text("DESCRIPTION");
+    let location = text("LOCATION");
     let rrule = prop("RRULE");
     let status = prop("STATUS");
     let cancelled = status.as_deref() == Some("CANCELLED");
@@ -667,7 +741,7 @@ mod tests {
 VERSION:2.0
 BEGIN:VEVENT
 UID:a
-SUMMARY:Dinner &amp; drinks
+SUMMARY:Dinner\, wine &amp; drinks
 DTSTART;TZID=America/Los_Angeles:20261021T180000
 DTEND;TZID=America/Los_Angeles:20261021T200000
 END:VEVENT
@@ -694,18 +768,30 @@ END:VCALENDAR
         let home = url("https://p99-caldav.icloud.com/1234567/calendars/");
         let paths: Vec<String> = event_calendars(&parse_xml(HOME).unwrap(), &home)
             .iter()
-            .map(|u| u.path().to_string())
+            .map(|c| c.url.path().to_string())
             .collect();
         // Not the home, the inbox, or the tasks-only Reminders; Work says nothing and is assumed to.
         assert_eq!(paths, ["/1234567/calendars/home/", "/1234567/calendars/work/"]);
     }
 
     #[test]
+    fn a_calendar_is_writable_unless_it_says_otherwise() {
+        let says = |set: &str| is_writable(&parse_xml(&format!("<response><prop>{set}</prop></response>")).unwrap());
+        let allows = |p: &str| format!("<current-user-privilege-set><privilege><read/></privilege><privilege><{p}/></privilege></current-user-privilege-set>");
+        assert!(says(&allows("write")) && says(&allows("all")) && says(&allows("write-content")));
+        assert!(!says(&allows("read-free-busy")));
+        // Not said, or asked for and not known.
+        assert!(says("") && says("<current-user-privilege-set/>"));
+    }
+
+    #[test]
     fn a_reports_events_are_read_unescaped_and_converted_out_of_their_zone() {
-        let events = parse_ical_blocks(&calendar_data(&parse_xml(REPORT).unwrap()));
+        let data = calendar_data(&parse_xml(REPORT).unwrap(), &url("https://p99-caldav.icloud.com/1234567/calendars/home/"));
+        assert_eq!(data[0].0.as_deref(), Some("/1234567/calendars/home/a.ics"));
+        let events = parse_ical_blocks(&[data[0].1.clone()]);
         assert_eq!(events.len(), 1);
         let ev = &events[0];
-        assert_eq!(ev.summary.as_deref(), Some("Dinner & drinks"));
+        assert_eq!(ev.summary.as_deref(), Some("Dinner, wine & drinks"));
         // 18:00 in Los Angeles in October (PDT, UTC−7) is 01:00 UTC the next day.
         assert_eq!(ev.start.to_string(), "2026-10-22 01:00:00");
         assert_eq!(ev.end.to_string(), "2026-10-22 03:00:00");

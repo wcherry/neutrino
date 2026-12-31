@@ -5,7 +5,7 @@ use crate::calendar::events::model::EventRecord;
 use crate::schema::{calendar_connections, calendar_links, events};
 use crate::shared::ApiError;
 use diesel::prelude::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable, AsChangeset)]
 #[diesel(table_name = calendar_links)]
@@ -21,6 +21,7 @@ pub struct Link {
     pub read_only: bool,
     pub local_base: Option<String>,
     pub remote_base: Option<String>,
+    pub href: Option<String>,
 }
 
 impl Link {
@@ -52,6 +53,15 @@ pub fn of_account(conn: &mut SqliteConnection, user_id: &str, provider: &str) ->
         .filter(calendar_links::provider.eq(provider))
         .select(Link::as_select())
         .load(conn)?)
+}
+
+/// Where a CalDAV account's events and series are, by their UIDs.
+pub fn hrefs(conn: &mut SqliteConnection, user_id: &str, provider: &str) -> Result<HashMap<String, String>, ApiError> {
+    Ok(of_account(conn, user_id, provider)?
+        .into_iter()
+        .filter(|l| l.series_external_id.is_none())
+        .filter_map(|l| Some((l.external_id?, l.href?)))
+        .collect())
 }
 
 pub fn drop_account(conn: &mut SqliteConnection, user_id: &str, provider: &str) -> Result<(), ApiError> {

@@ -6,7 +6,7 @@ It is off until somebody turns it on, per account, in Settings → Calendar.
 | Provider | Both ways |
 |---|---|
 | Google | yes |
-| Apple, Yahoo (CalDAV) | not yet |
+| Apple, Yahoo (CalDAV) | yes |
 | Outlook | not yet |
 
 Code: `src/calendar/connections/two_way/`. `engine.rs` decides what to do and knows no provider;
@@ -70,6 +70,33 @@ in Settings says so (`writeError`). Limits and server errors are not refusals: t
 
 `GET /calendar/calendars` has `twoWay` on each calendar. The phones let people change a synced
 event only when it is true: they never offered an edit that wouldn't reach the provider.
+
+## Apple and Yahoo
+
+A CalDAV server keeps a file per event; a series, its deleted dates and its changed occurrences are
+one file. `two_way/caldav.rs` reads the file, replaces the lines that a change is about, and writes
+it back with `If-Match`. Alarms, guests and whatever else is in it stay as they were, and times stay
+in the zone they were written in, even one that only the file explains.
+
+- **Ids.** An event is its `UID`; an occurrence is `UID#20261006T190000Z`, when it was to start. Both
+  are what one-way sync used, so turning two-way sync on finds the rows that are there. A file is
+  asked for by its path (`calendar_links.href`). One that isn't there any more is looked for in
+  every calendar before the event counts as deleted: moving an event to another calendar moves it.
+- **Reading** is all of it every time, as one-way sync does. A change that was made there comes in
+  with the 15-minute sweep or "Sync now".
+- **An occurrence that was changed and is ordinary again** is just not in the file any more
+  (`Pull::whole_series`).
+- **Moving or re-dating a series** drops the changed and deleted occurrences from its file, since
+  they are named by when they were to start, and writes them anew. What only the file knew about
+  one of them (an alarm of its own, a guest's answer for that day) goes.
+- **Which calendar.** Every calendar of the account is in one calendar here, so a new event goes to
+  the account's first one that can be written to. Changed events stay where they are.
+- **Read-only**: events in calendars that this account may only look at (`current-user-privilege-set`),
+  meetings that somebody else called, and single occurrences of a series it wasn't invited to.
+- **Guests** are told by the server, if it does that for changes made in its own apps. Neutrino
+  raises `SEQUENCE` when an event moves, so that their calendars know which version is newer.
+
+There is no further permission to ask for: an app password can always write.
 
 ## When
 

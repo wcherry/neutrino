@@ -245,6 +245,7 @@ diesel::table! {
         read_only -> Bool,
         local_base -> Nullable<Text>,
         remote_base -> Nullable<Text>,
+        href -> Nullable<Text>,
     }
 }
 
