@@ -15,6 +15,7 @@ import { requestEncryptionGate } from '@/components/E2EEUnlockGate';
 import { KeyManagementPanel } from './KeyManagementPanel';
 import { CalendarAppsSection } from './CalendarAppsSection';
 import { HolidaysSection } from './HolidaysSection';
+import { ExportSection } from './ExportSection';
 import { SavedPlacesSection } from './SavedPlacesSection';
 import { PROVIDER_LABELS, connectFailureMessage } from './connectErrors';
 import { AppleConnectModal } from './AppleConnectModal';
@@ -941,6 +942,8 @@ const qc = useQueryClient();
               </Link>
             </div>
           </section>
+
+          <ExportSection />
 
           {/* ── Danger zone ─────────────────────────────────────────── */}
           <section className={styles.section}>

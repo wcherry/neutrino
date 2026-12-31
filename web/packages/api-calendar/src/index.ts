@@ -397,6 +397,14 @@ export interface TaskPlaceResponse {
   updatedAt: string;
 }
 
+export interface CalendarExportFile {
+  name: string;
+  kind: 'calendar' | 'tasks' | 'reminders';
+  /** Events (a repeating one counts once), tasks or reminders in the file. */
+  count: number;
+  ics: string;
+}
+
 export interface ListTaskPlacesResponse {
   places: TaskPlaceResponse[];
 }
@@ -771,6 +779,11 @@ export const calendarApi = {
   // ── Saved places ────────────────────────────────────────────────────────
 
   /** The user's saved places, as ciphertext. 404 from a server older than geofencing. */
+  /** Every calendar, task list and reminder that holds anything, each as an `.ics` file. */
+  async exportCalendars(): Promise<{ files: CalendarExportFile[] }> {
+    return request<{ files: CalendarExportFile[] }>('/api/v1/calendar/export');
+  },
+
   async listTaskPlaces(): Promise<ListTaskPlacesResponse> {
     return request<ListTaskPlacesResponse>('/api/v1/calendar/task-places');
   },
