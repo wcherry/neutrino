@@ -12,7 +12,6 @@ use tracing::warn;
 
 use crate::drive::permissions::service::PermissionsService;
 use crate::drive::storage::service::StorageService;
-use crate::shared::collab_protocol::{write_var_bytes, write_varint};
 use crate::shared::{ApiError, TokenService};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +102,6 @@ pub struct LiveAccess {
     access: Access,
     checked_at: Instant,
     ticks: tokio::time::Interval,
-    told_read_only: bool,
 }
 
 impl LiveAccess {
@@ -153,7 +151,6 @@ impl LiveAccess {
             access,
             checked_at: Instant::now(),
             ticks,
-            told_read_only: false,
         })
     }
 
@@ -211,20 +208,6 @@ impl LiveAccess {
             self.recheck().await?;
         }
         Ok(self.access == Access::Write)
-    }
-
-    /// The message telling the client it may only follow, the first time that is so. It is
-    /// y-protocols' `permissionDenied`: the editor stops offering edits that would go nowhere.
-    pub fn read_only_notice(&mut self) -> Option<Vec<u8>> {
-        if self.access == Access::Write || self.told_read_only {
-            return None;
-        }
-        self.told_read_only = true;
-        let mut buf = Vec::new();
-        write_varint(&mut buf, 2); // messageAuth
-        write_varint(&mut buf, 0); // permissionDenied
-        write_var_bytes(&mut buf, b"read-only");
-        Some(buf)
     }
 }
 

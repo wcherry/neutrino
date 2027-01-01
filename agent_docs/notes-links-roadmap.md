@@ -22,7 +22,7 @@ Read this before touching anything — it corrects two claims that were floated 
 
 - **There is no "parent app" / owner-client pattern anywhere in this repo.** Docs and Sheets do not designate one client as an owner that others relay through. Do not build one.
 - **There is no shared drive-wide WebSocket today.** Notes, Sheets, and Slides each mount their *own* route (`/api/v1/notes/{id}/ws`, `/api/v1/sheets/{id}/ws`, `/api/v1/slides/{id}/ws`), but all three are thin wrappers around the same generic primitive: `src/shared/presence_room.rs` (`DashMap<String, Arc<PresenceRoom>>` keyed by file id, broadcast channel, signal-only — no content travels over it). Building phase 2 below means collapsing three routes into one; it is not "wiring into something that already exists as a shared service."
-- **Docs uses real CRDT collaboration** (Yjs, `src/docs/collab/api.rs`), a live `yrs::Doc` per room. This is a genuinely different mechanism from `PresenceRoom` and must **not** be folded into the shared file-events work. Leave Docs' socket alone.
+- **Docs uses real CRDT collaboration** (Yjs; then at `src/docs/collab/api.rs`, since #382 over the encrypted relay), a live `yrs::Doc` per room. This is a genuinely different mechanism from `PresenceRoom` and must **not** be folded into the shared file-events work. Leave Docs' socket alone.
 - **`notificationsApi` / the notifications WebSocket** (`web/packages/api-drive/src/client.ts`) is unrelated — it's the sharing/comments/suggestions feed, not a file-content-changed signal. Don't reuse it for this.
 
 If any of these turn out to be stale by the time you start, verify against the code before proceeding — don't trust this doc over `grep`.

@@ -1,12 +1,10 @@
-//! The four editor sockets (#381), over real connections: who gets in, what a follower's edits
+//! The live-editing sockets (#381), over real connections: who gets in, what a follower's edits
 //! do, and what happens when access changes while a socket is open.
 
 use super::*;
 use crate::auth::password_policy::PasswordPolicyRepository;
 use crate::auth::repository::AuthRepository;
 use crate::auth::service::AuthService;
-use crate::diagrams::collab as diagrams;
-use crate::docs::collab as docs;
 use crate::drive::encryption::repository::EncryptionRepository;
 use crate::drive::feature_flags::{gate::FeatureGate, repository::FeatureFlagsRepository};
 use crate::drive::permissions::repository::PermissionsRepository;
@@ -24,11 +22,9 @@ use diesel_migrations::MigrationHarness;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use yrs::updates::decoder::Decode;
-use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact, Update};
 
 const EVERY: Duration = Duration::from_millis(100);
-const SOCKETS: [&str; 4] = ["docs", "diagrams", "sheets", "slides"];
+const SOCKETS: [&str; 2] = ["sheets", "slides"];
 
 /// `file`, owned by `owner` and shared with `editor` and `viewer`; `stranger` has nothing.
 struct Server {
@@ -37,8 +33,6 @@ struct Server {
     tokens: Arc<TokenService>,
     access: Arc<FileAccess>,
     handle: actix_web::dev::ServerHandle,
-    docs: Arc<docs::state::CollabState>,
-    diagrams: Arc<diagrams::state::DiagramCollabState>,
 }
 
 impl Server {
@@ -108,21 +102,9 @@ impl Server {
         let relay_access = relay::state::RelayAccess::new(permissions.clone(), storage.clone());
         let access = Arc::new(FileAccess::new(permissions, storage).rechecking_every(EVERY));
 
-        let docs_rooms =
-            Arc::new(docs::state::CollabState::new().waiting(Duration::from_millis(300)));
-        let diagram_rooms =
-            Arc::new(diagrams::state::DiagramCollabState::new().waiting(Duration::from_millis(300)));
         let data = (
             web::Data::new(tokens.clone()),
             web::Data::new(access.clone()),
-            web::Data::new(docs_rooms.clone()),
-            web::Data::new(Arc::new(docs::repository::CollabRepository::new(
-                pool.clone(),
-            ))),
-            web::Data::new(diagram_rooms.clone()),
-            web::Data::new(Arc::new(
-                diagrams::repository::DiagramCollabRepository::new(pool.clone()),
-            )),
             web::Data::new(Arc::new(sheets::state::SheetPresenceState::new())),
             web::Data::new(Arc::new(slides::state::SlidePresenceState::new())),
             web::Data::new(Arc::new(relay::state::RelayState::new())),
@@ -141,12 +123,6 @@ impl Server {
                 .app_data(d.4)
                 .app_data(d.5)
                 .app_data(d.6)
-                .app_data(d.7)
-                .app_data(d.8)
-                .app_data(d.9)
-                .app_data(d.10)
-                .service(web::scope("/docs").configure(docs::api::configure))
-                .configure(diagrams::api::configure)
                 .configure(sheets::api::configure)
                 .configure(slides::api::configure)
                 .configure(relay::api::configure)
@@ -165,8 +141,6 @@ impl Server {
             tokens,
             access,
             handle,
-            docs: docs_rooms,
-            diagrams: diagram_rooms,
         }
     }
 
@@ -300,18 +274,6 @@ impl Socket {
         .expect("a frame in time")
     }
 
-    /// Close as a browser does: say so, and wait for the server to agree.
-    async fn close(mut self) {
-        let frame = [0x88, 0x82, 0, 0, 0, 0, 0x03, 0xe8]; // masked, code 1000
-        self.0.write_all(&frame).await.expect("close");
-        let _ = tokio::time::timeout(Duration::from_secs(10), async {
-            let mut rest = [0; 256];
-            while self.0.read(&mut rest).await.is_ok_and(|n| n > 0) {}
-        })
-        .await
-        .expect("the server closes too");
-    }
-
     async fn message(&mut self) -> Vec<u8> {
         match self.next().await {
             Frame::Message(m) => m,
@@ -320,39 +282,10 @@ impl Socket {
     }
 }
 
-/// `permissionDenied`, the first thing a follower hears.
-fn read_only() -> Vec<u8> {
-    let mut m = vec![2, 0, 9];
-    m.extend_from_slice(b"read-only");
-    m
-}
-
 /// A cursor message. Followers may send these, so one arriving proves what was sent before it on
 /// the same socket has been dealt with.
 fn awareness(tag: &str) -> Vec<u8> {
     [&[1, tag.len() as u8], tag.as_bytes()].concat()
-}
-
-/// An edit, as Yjs clients send it.
-fn edit(text: &str) -> Vec<u8> {
-    let doc = Doc::new();
-    let content = doc.get_or_insert_text("content");
-    let mut txn = doc.transact_mut();
-    content.insert(&mut txn, 0, text);
-    let mut m = vec![0, 2];
-    write_var_bytes(&mut m, &txn.encode_update_v1());
-    m
-}
-
-/// The text in a `SyncStep2` or update message.
-fn text_in(message: &[u8]) -> String {
-    let (payload, _) = crate::shared::collab_protocol::read_var_bytes(&message[2..]).expect("sync");
-    let doc = Doc::new();
-    let content = doc.get_or_insert_text("content");
-    let mut txn = doc.transact_mut();
-    txn.apply_update(Update::decode_v1(payload).expect("update"))
-        .expect("apply");
-    content.get_string(&txn)
 }
 
 #[test]
@@ -381,34 +314,6 @@ async fn every_socket_refuses_someone_without_access_to_the_file() {
         for user in ["owner", "editor", "viewer"] {
             s.join(app, user).await;
         }
-    }
-    s.handle.stop(false).await;
-}
-
-#[actix_web::test]
-async fn a_viewer_follows_a_document_but_cannot_change_it() {
-    let s = Server::start().await;
-    for app in ["docs", "diagrams"] {
-        let mut editor = s.join(app, "editor").await;
-        assert_eq!(text_in(&editor.message().await), "", "{app} starts empty");
-        let mut viewer = s.join(app, "viewer").await;
-        assert_eq!(viewer.message().await, read_only(), "{app} says so first");
-        assert_eq!(text_in(&viewer.message().await), "");
-
-        viewer.send(&edit("vandalism")).await;
-        viewer.send(&awareness("v")).await;
-        assert_eq!(editor.message().await, awareness("v"), "{app}: no edit before it");
-
-        editor.send(&edit("hello")).await;
-        editor.send(&holds(1)).await;
-        let mut seen = viewer.message().await;
-        if seen == awareness("v") {
-            seen = viewer.message().await; // Docs echoes a client's own messages to it
-        }
-        assert_eq!(text_in(&seen), "hello", "{app}: the viewer follows");
-
-        let mut later = s.join(app, "owner").await;
-        assert_eq!(text_in(&later.message().await), "hello", "{app}: nothing kept");
     }
     s.handle.stop(false).await;
 }
@@ -481,188 +386,10 @@ async fn unsharing_the_file_closes_every_open_socket() {
 }
 
 #[actix_web::test]
-async fn an_editor_made_a_viewer_is_told_and_stops_writing() {
-    let s = Server::start().await;
-    for app in ["docs", "diagrams"] {
-        s.set_role("editor", Some("editor"));
-        let mut owner = s.join(app, "owner").await;
-        let mut editor = s.join(app, "editor").await;
-        owner.message().await;
-        editor.message().await;
-        s.set_role("editor", Some("viewer"));
-        assert_eq!(editor.message().await, read_only(), "{app}");
-        editor.send(&edit("too late")).await;
-        editor.send(&awareness("e")).await;
-        assert_eq!(owner.message().await, awareness("e"), "{app}: no edit before it");
-    }
-    s.handle.stop(false).await;
-}
-
-/// "My copy holds this version of the file."
-fn holds(version: u8) -> Vec<u8> {
-    vec![3, version]
-}
-
-/// Put `text` in the room as an editor whose copy holds `version` of the file.
-async fn show(socket: &mut Socket, app: &str, text: &str, version: u8) {
-    socket.send(&edit(text)).await;
-    socket.send(&holds(version)).await;
-    if app == "docs" {
-        assert_eq!(text_in(&socket.message().await), text); // Docs echoes a client's own edits
-    }
-}
-
-impl Server {
-    /// Something that isn't a room writes the file: a phone, a synced folder, a restored version.
-    fn write_file(&self) {
-        diesel::update(files::table.find("file"))
-            .set(files::content_version.eq(files::content_version + 1))
-            .execute(&mut self.pool.get().unwrap())
-            .unwrap();
-    }
-
-    async fn everyone_left(&self) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while self.docs.open_rooms() + self.diagrams.open_rooms() > 0 {
-            assert!(Instant::now() < deadline, "a room outlived its sockets");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    }
-
-    /// Someone opens the file, shows it to an empty room, and leaves again.
-    async fn one_session(&self, app: &str, text: &str) {
-        let mut editor = self.join(app, "editor").await;
-        assert_eq!(text_in(&editor.message().await), "", "{app}");
-        show(&mut editor, app, text, 1).await;
-        editor.close().await;
-        self.everyone_left().await;
-    }
-}
-
-#[actix_web::test]
-async fn a_live_copy_is_kept_between_sessions_only_while_the_file_is_unchanged() {
-    let s = Server::start().await;
-    for app in ["docs", "diagrams"] {
-        s.set_version(1);
-        s.one_session(app, "unsaved").await;
-        let mut again = s.join(app, "editor").await;
-        assert_eq!(text_in(&again.message().await), "unsaved", "{app}");
-        again.close().await;
-        s.everyone_left().await;
-
-        s.write_file();
-        let mut after = s.join(app, "editor").await;
-        assert_eq!(text_in(&after.message().await), "", "{app}: the file wins");
-        after.close().await;
-        s.everyone_left().await;
-    }
-    s.handle.stop(false).await;
-}
-
-#[actix_web::test]
-async fn a_live_copy_nobody_vouched_for_is_not_kept() {
-    let s = Server::start().await;
-    for app in ["docs", "diagrams"] {
-        let mut editor = s.join(app, "editor").await;
-        editor.message().await;
-        editor.send(&edit("from an older web app")).await;
-        editor.close().await;
-        s.everyone_left().await;
-        let mut after = s.join(app, "editor").await;
-        assert_eq!(text_in(&after.message().await), "", "{app}");
-        after.close().await;
-        s.everyone_left().await;
-    }
-    s.handle.stop(false).await;
-}
-
-#[actix_web::test]
-async fn a_file_changed_elsewhere_replaces_the_room_that_is_open_on_it() {
-    let s = Server::start().await;
-    for app in ["docs", "diagrams"] {
-        s.set_version(1);
-        let mut old = s.join(app, "editor").await;
-        old.message().await;
-        show(&mut old, app, "old", 1).await;
-        s.write_file();
-
-        let mut new = s.join(app, "owner").await;
-        assert_eq!(text_in(&new.message().await), "", "{app}: starts from the file");
-        assert_eq!(old.message().await, [3], "{app}: asked first");
-        assert_eq!(old.next().await, Frame::Closed(4409), "{app}");
-
-        // The one that left last must not store the old copy over the new room's.
-        show(&mut new, app, "new", 2).await;
-        new.close().await;
-        s.everyone_left().await;
-        let mut again = s.join(app, "owner").await;
-        assert_eq!(text_in(&again.message().await), "new", "{app}");
-        again.close().await;
-        s.everyone_left().await;
-    }
-    s.handle.stop(false).await;
-}
-
-#[actix_web::test]
-async fn an_editors_own_save_keeps_the_room() {
-    let s = Server::start().await;
-    for app in ["docs", "diagrams"] {
-        s.set_version(1);
-        let mut writer = s.join(app, "editor").await;
-        writer.message().await;
-        show(&mut writer, app, "mine", 1).await;
-        s.write_file(); // the writer's autosave
-
-        let joining = s.join(app, "owner");
-        let answering = async {
-            assert_eq!(writer.message().await, [3], "{app}: asked");
-            writer.send(&holds(2)).await;
-        };
-        let (mut joined, ()) = tokio::join!(joining, answering);
-        assert_eq!(text_in(&joined.message().await), "mine", "{app}");
-        drop((joined, writer));
-        s.everyone_left().await;
-    }
-    s.handle.stop(false).await;
-}
-
-#[actix_web::test]
-async fn a_viewer_cannot_vouch_for_a_room() {
-    let s = Server::start().await;
-    for app in ["docs", "diagrams"] {
-        s.set_version(1);
-        let mut editor = s.join(app, "editor").await;
-        editor.message().await;
-        show(&mut editor, app, "old", 1).await;
-        let mut viewer = s.join(app, "viewer").await;
-        s.write_file();
-        viewer.send(&holds(2)).await;
-        let mut new = s.join(app, "owner").await;
-        assert_eq!(text_in(&new.message().await), "", "{app}");
-        drop((editor, viewer, new));
-        s.everyone_left().await;
-    }
-    s.handle.stop(false).await;
-}
-
-#[actix_web::test]
-async fn giving_up_while_joining_leaves_no_one_behind() {
-    let s = Server::start().await;
-    let rooms = s.docs.clone();
-    let store = Arc::new(docs::repository::CollabRepository::new(s.pool.clone()));
-    let joining = rooms.join("file", &store, vec![3], || async {
-        std::future::pending::<Result<i32, ()>>().await
-    });
-    assert!(tokio::time::timeout(Duration::from_millis(20), joining).await.is_err());
-    s.everyone_left().await;
-    s.handle.stop(false).await;
-}
-
-#[actix_web::test]
 async fn a_failing_database_does_not_end_a_session_until_it_has_failed_for_a_while() {
     let s = Server::start().await;
     let req = TestRequest::get()
-        .uri(&format!("/docs/file/ws?token={}", s.token("editor")))
+        .uri(&format!("/sheets/file/ws?token={}", s.token("editor")))
         .to_http_request();
     let mut live = LiveAccess::open(&req, "file", &s.tokens, &s.access)
         .await
