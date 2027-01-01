@@ -190,9 +190,11 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Apps you connect.</strong> If you connect an app such as Claude to your account,
-          it can read the calendars you tick, and what it reads goes to the company behind it
-          (Anthropic, for Claude) under your agreement with them. We keep a list of what it asked
-          for, for 90 days, which you can see in Settings. You can disconnect it there at any time.
+          it can read the calendars, reminders, task lists and names of files and folders you choose,
+          and change or delete events, reminders and tasks if you allow that. It can&apos;t open your
+          files. What it reads goes to the company behind it (Anthropic, for Claude) under your
+          agreement with them. We keep a list of what it did, for 90 days, which you can see in
+          Settings. You can disconnect it there at any time.
         </li>
         <li>
           <strong>Maps and place search.</strong> Maps load tiles from OpenStreetMap, and searching

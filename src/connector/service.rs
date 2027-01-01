@@ -28,8 +28,16 @@ use crate::shared::{ApiError, AuthenticatedUser, DbPool};
 pub const CLIENT_ID: &str = "neutrino-connector";
 /// Who `audit_events.actor_id` is.
 pub const ACTOR: &str = "connector";
-/// What a connection may be given today.
-pub const PERMISSIONS: [Permission; 1] = [Permission::CalendarRead];
+/// What a connection may be given. Never what is in files: that is end-to-end encrypted.
+pub const PERMISSIONS: [Permission; 7] = [
+    Permission::CalendarRead,
+    Permission::CalendarWrite,
+    Permission::CalendarDelete,
+    Permission::TasksRead,
+    Permission::TasksWrite,
+    Permission::TasksDelete,
+    Permission::DriveList,
+];
 
 const CODE: &str = "ntcc";
 const ACCESS: &str = "ntc";
