@@ -75,6 +75,7 @@ wrote it.
 - Any editor can save, and conflicts merge, so the single writer goes away.
 
 ### PR 5: Removal
+Done; see "What it replaced" in `agent_docs/diagrams-live-editing.md`.
 - Remove the old sockets, rooms and `yrs`, and drop `doc_yjs_state` and `diagram_yjs_state`.
 - Restore the privacy page wording.
 

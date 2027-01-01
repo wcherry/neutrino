@@ -8,7 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
-import { readVarint } from '@neutrino/collab-core';
+import { readVarint } from '@/lib/varint';
 
 vi.mock('@neutrino/api-core', () => ({
   openSocket: (path: string) =>

@@ -368,6 +368,8 @@ async fn main() -> std::io::Result<()> {
         drive::storage::thumbnails::drain_inline_thumbnails(&pool, &store)
     };
 
+    let had_readable_copies = shared::readable_copies::erase(&pool);
+
     run_migrations(&pool).unwrap_or_else(|e| {
         error!("Database migrations: {}", e);
         std::process::exit(1);
@@ -375,11 +377,11 @@ async fn main() -> std::io::Result<()> {
 
     info!("All database migrations applied");
 
-    // Only worth doing on the boot that actually emptied the column: dropping
-    // it frees those pages inside the file, and nothing but a vacuum hands
-    // them back to the filesystem.
-    if thumbnails.moved > 0 || thumbnails.failed > 0 {
-        drive::storage::thumbnails::reclaim_space(&pool);
+    // Only on the boot that removed something: dropping it frees those pages
+    // inside the file, and nothing but a vacuum hands them back to the
+    // filesystem and clears what they held.
+    if thumbnails.moved > 0 || thumbnails.failed > 0 || had_readable_copies {
+        shared::readable_copies::vacuum(&pool);
     }
 
     // ── Shared token service ──────────────────────────────────────────────────
@@ -1072,14 +1074,9 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
-    // ── Docs service ─────────────────────────────────────────────────────────
+    // ── Live editing ─────────────────────────────────────────────────────────
 
     use crate::shared::drive_client::DriveClient;
-    use docs::collab::repository::CollabRepository;
-    use docs::collab::state::CollabState;
-
-    let docs_collab_repo = web::Data::new(Arc::new(CollabRepository::new(pool.clone())));
-    let docs_collab_state = web::Data::new(Arc::new(CollabState::new()));
     // The encrypted relay (live Lists): Drive's own access rules decide who may join a file.
     let relay_state = web::Data::new(Arc::new(relay::state::RelayState::new()));
     let relay_repo = web::Data::new(Arc::new(relay::repository::RelayRepository::new(pool.clone())));
@@ -1088,16 +1085,8 @@ async fn main() -> std::io::Result<()> {
         drive_storage_service.clone(),
     )));
 
-    // The same rules for the Docs, Diagrams, Sheets and Slides sockets.
-    let live_file_access = web::Data::new(Arc::new(shared::live_access::FileAccess::new(
-        drive_permissions_service.clone(),
-        drive_storage_service.clone(),
-    )));
-
     // ── Shared file events (WS "this file changed" relay) ───────────────────────
-    // Was three copies of this exact primitive (notes/sheets/slides presence);
-    // this is the one shared instance. Notes is the only caller so far — see
-    // agent_docs/notes-links-roadmap.md Phase 2.
+    // Notes is the only caller. See agent_docs/notes-links-roadmap.md Phase 2.
 
     let drive_client_for_file_events = Arc::new(DriveClient::new(
         drive_storage_service.clone(),
@@ -1313,9 +1302,6 @@ async fn main() -> std::io::Result<()> {
         ai_service: sheets_ai_service,
     });
 
-    let sheets_presence_state = web::Data::new(Arc::new(
-        sheets::presence::state::SheetPresenceState::new(),
-    ));
 
     // Drawings have no service of their own: a drawing is a Drive file with
     // `application/x-neutrino-drawing` as its mime type, served entirely by the
@@ -1338,14 +1324,9 @@ async fn main() -> std::io::Result<()> {
         ai_service: slides_ai_service,
     });
 
-    let slides_presence_state = web::Data::new(Arc::new(
-        slides::presence::state::SlidePresenceState::new(),
-    ));
 
     // ── Diagrams service ──────────────────────────────────────────────────────
 
-    use diagrams::collab::repository::DiagramCollabRepository;
-    use diagrams::collab::state::DiagramCollabState;
     use diagrams::diagrams::repository::DiagramsRepository;
     use diagrams::diagrams::service::DiagramsService;
 
@@ -1361,8 +1342,6 @@ async fn main() -> std::io::Result<()> {
     ));
     let diagrams_state =
         web::Data::new(diagrams::diagrams::api::DiagramsApiState { diagrams_service });
-    let diagrams_collab_repo = web::Data::new(Arc::new(DiagramCollabRepository::new(pool.clone())));
-    let diagrams_collab_state = web::Data::new(Arc::new(DiagramCollabState::new()));
 
     let diagrams_ai_service =
         Arc::new(diagrams::ai::service::DiagramsAIService::new(ai_client.clone()));
@@ -1532,7 +1511,6 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(calendar::attachments::api::AttachmentsApiDoc::openapi());
         doc.merge(calendar::connections::api::ConnectionsApiDoc::openapi());
         doc.merge(calendar::tasks::api::TasksApiDoc::openapi());
-        doc.merge(docs::collab::api::CollabApiDoc::openapi());
         doc.merge(relay::api::RelayApiDoc::openapi());
         doc.merge(drive::access_requests::api::AccessRequestsApiDoc::openapi());
         doc.merge(drive::admin::api::AdminApiDoc::openapi());
@@ -1569,12 +1547,9 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(photos::ai::api::PhotosAIApiDoc::openapi());
         doc.merge(sheets::named_ranges::api::NamedRangesApiDoc::openapi());
         doc.merge(sheets::ai::api::SheetsAIApiDoc::openapi());
-        doc.merge(sheets::presence::api::SheetsPresenceApiDoc::openapi());
         doc.merge(slides::slides::api::SlidesApiDoc::openapi());
         doc.merge(slides::ai::api::SlidesAIApiDoc::openapi());
-        doc.merge(slides::presence::api::SlidesPresenceApiDoc::openapi());
         doc.merge(diagrams::diagrams::api::DiagramsApiDoc::openapi());
-        doc.merge(diagrams::collab::api::DiagramsCollabApiDoc::openapi());
         doc.merge(diagrams::private_library::api::PrivateLibraryApiDoc::openapi());
         doc.merge(diagrams::ai::api::DiagramsAIApiDoc::openapi());
         doc.merge(oauth::api::OauthApiDoc::openapi());
@@ -1644,13 +1619,10 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .app_data(client_ip_data.clone())
             .app_data(dav_state.clone())
             // Docs
-            .app_data(docs_collab_repo.clone())
-            .app_data(docs_collab_state.clone())
             // Relay
             .app_data(relay_state.clone())
             .app_data(relay_repo.clone())
             .app_data(relay_access.clone())
-            .app_data(live_file_access.clone())
             // Drive
             .app_data(drive_storage_state.clone())
             .app_data(drive_fs_state.clone())
@@ -1694,15 +1666,11 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             // Sheets
             .app_data(sheets_named_ranges_state.clone())
             .app_data(sheets_ai_state.clone())
-            .app_data(sheets_presence_state.clone())
             // Slides
             .app_data(slides_state.clone())
             .app_data(slides_ai_state.clone())
-            .app_data(slides_presence_state.clone())
             // Diagrams
             .app_data(diagrams_state.clone())
-            .app_data(diagrams_collab_repo.clone())
-            .app_data(diagrams_collab_state.clone())
             .app_data(diagrams_ai_state.clone())
             .app_data(private_lib_state.clone())
             // Themes
@@ -1760,7 +1728,6 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     .configure(search::api::configure)
                     .configure(calendar::configure)
                     .configure(push::api::configure)
-                    .configure(docs::configure)
                     .configure(relay::api::configure)
                     .configure(drive::configure)
                     // Drive public sharing. The folder-link guest routes go first: their literal
@@ -1817,11 +1784,9 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     // Sheets
                     .configure(sheets::named_ranges::api::configure)
                     .configure(sheets::ai::api::configure)
-                    .configure(sheets::presence::api::configure)
                     // Slides
                     .configure(slides::slides::api::configure)
                     .configure(slides::ai::api::configure)
-                    .configure(slides::presence::api::configure)
                     // Diagrams
                     .configure(diagrams::configure),
             )

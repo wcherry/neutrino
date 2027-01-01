@@ -4,8 +4,7 @@
 //! goes straight to the generic drive file endpoints, with
 //! the `.xlsx` mime type (see `drive::storage::native_types`) marking a file as
 //! a spreadsheet — a spreadsheet *is* an OOXML workbook. What remains is what drive has no notion of:
-//! named ranges, the AI features, and the editor presence socket.
+//! named ranges and the AI features.
 
 pub mod ai;
 pub mod named_ranges;
-pub mod presence;

@@ -23,7 +23,7 @@ enum ParsedMessage {
 }
 
 fn parse_message(data: &[u8]) -> ParsedMessage {
-    let Some((msg_type, c1)) = crate::shared::collab_protocol::read_varint(data) else {
+    let Some((msg_type, c1)) = super::varint::read_varint(data) else {
         return ParsedMessage::Other;
     };
     match msg_type {
@@ -135,13 +135,13 @@ pub async fn file_events_ws(
                             match parse_message(&bytes) {
                                 ParsedMessage::Awareness(awareness_bytes) => {
                                     let mut msg = Vec::new();
-                                    crate::shared::collab_protocol::write_varint(&mut msg, 1);
+                                    super::varint::write_varint(&mut msg, 1);
                                     msg.extend_from_slice(&awareness_bytes);
                                     let _ = room_clone.tx.send(msg);
                                 }
                                 ParsedMessage::FileUpdated(update_bytes) => {
                                     let mut msg = Vec::new();
-                                    crate::shared::collab_protocol::write_varint(&mut msg, 2);
+                                    super::varint::write_varint(&mut msg, 2);
                                     msg.extend_from_slice(&update_bytes);
                                     let _ = room_clone.tx.send(msg);
                                 }

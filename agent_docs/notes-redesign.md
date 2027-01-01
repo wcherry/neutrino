@@ -420,7 +420,7 @@ pub async fn update_backlinks(
 
 ### 3. **Concurrent Edits → Generalize `PresenceRoom` into a Shared Drive-Wide Service**
 **Correction (2026-08-08):** Verified against the actual codebase — Docs and Sheets do **not** use a "parent app" pattern; no such concept exists anywhere in this repo. What they actually do:
-- **Docs** runs real CRDT collaboration (Yjs) at `src/docs/collab/api.rs` — a live `yrs::Doc` per room, genuinely different from anything notes needs.
+- **Docs** runs real CRDT collaboration (Yjs; then at `src/docs/collab/api.rs`, since #382 over the encrypted relay) — a live `yrs::Doc` per room, genuinely different from anything notes needs.
 - **Sheets** uses the exact same mechanism notes already has: a signal-only, last-write-wins socket backed by the generic `PresenceRoom` primitive (`src/shared/presence_room.rs`), one instance per app at `/api/v1/{app}/{id}/ws`.
 
 There is currently no single shared, drive-wide socket — each app mounts its own endpoint on top of the same reusable `PresenceRoom` type. **Decision: generalize this into one real shared service** rather than continuing the per-app-socket pattern, since we're already building a type-agnostic links layer.
