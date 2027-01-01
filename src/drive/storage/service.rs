@@ -4,7 +4,7 @@ use crate::drive::permissions::service::PermissionsService;
 use crate::drive::storage::{
     dto::{
         parse_import_timestamp, FileMetadataResponse, FileOrderField, FileVersionResponse,
-        ImportMetadataRequest, ListFilesResponse, ListVersionsResponse, QuotaResponse,
+        ImportMetadataRequest, ImportedFile, ListFilesResponse, ListVersionsResponse, QuotaResponse,
         VersionOrderField,
     },
     model::{
@@ -19,6 +19,7 @@ use crate::shared::{
     OrderDirection,
 };
 use chrono::Utc;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -975,6 +976,21 @@ impl StorageService {
     /// Up to 50 of `user_id`'s encrypted files whose thumbnail is still a picture anyone can open.
     pub fn readable_thumbnails(&self, user_id: &str) -> Result<Vec<String>, ApiError> {
         self.repo.files_with_readable_thumbnail(user_id, 50)
+    }
+
+    /// Which of `sources` `user_id` has uploaded already. One file each, and one that isn't in the
+    /// trash where there is a choice.
+    pub fn find_imports(&self, user_id: &str, sources: &[String]) -> Result<Vec<ImportedFile>, ApiError> {
+        if sources.len() > 500 {
+            return Err(ApiError::bad_request("Ask about 500 import sources at most"));
+        }
+        let mut found: HashMap<String, ImportedFile> = HashMap::new();
+        for (import_source, file_id, trashed) in self.repo.files_imported_from(user_id, sources)? {
+            if found.get(&import_source).is_none_or(|f| f.trashed && !trashed) {
+                found.insert(import_source.clone(), ImportedFile { import_source, file_id, trashed });
+            }
+        }
+        Ok(found.into_values().collect())
     }
 
     /// Change what a file says it is, after its content was rewritten as
@@ -2334,6 +2350,52 @@ mod tests {
         assert!(row.updated_at > created);
         assert_eq!(row.import_source.as_deref(), Some("photo-sync:ABC/L0/001"));
         assert!(row.imported_at.is_some());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn an_import_is_found_by_where_it_came_from() {
+        let (service, _repo, _perms, pool, base) = test_service_with_permissions();
+        for user in ["user-1", "user-2"] {
+            user_with_rotated_keyring(&pool, user);
+        }
+        let upload = |user: &'static str, source: &'static str, key: bool| {
+            let service = &service;
+            async move {
+                let extras = UploadExtras {
+                    import_source: Some(source.to_string()),
+                    file_key: if key { sealed(2) } else { None },
+                    ..Default::default()
+                };
+                upload_with(service, &test_user_named(user), extras).await.expect("upload").id
+            }
+        };
+        let binned = upload("user-1", "photo-sync:both", true).await;
+        let kept = upload("user-1", "photo-sync:both", true).await;
+        let trashed = upload("user-1", "photo-sync:trashed", true).await;
+        for id in [&binned, &trashed] {
+            use crate::schema::files::dsl as f;
+            diesel::update(f::files.filter(f::id.eq(id)))
+                .set(f::deleted_at.eq(Some(Utc::now().naive_utc())))
+                .execute(&mut pool.get().unwrap())
+                .unwrap();
+        }
+        upload("user-1", "photo-sync:no-key", false).await;
+        upload("user-2", "photo-sync:theirs", true).await;
+
+        let ask = |names: &[&str]| {
+            let sources: Vec<_> = names.iter().map(|n| format!("photo-sync:{n}")).collect();
+            let mut found: Vec<_> = service.find_imports("user-1", &sources).unwrap()
+                .into_iter().map(|f| (f.import_source, f.file_id, f.trashed)).collect();
+            found.sort();
+            found
+        };
+        assert_eq!(ask(&["both", "trashed", "no-key", "theirs", "new"]), vec![
+            ("photo-sync:both".to_string(), kept, false),
+            ("photo-sync:trashed".to_string(), trashed, true),
+        ]);
+        assert!(ask(&[]).is_empty());
+        assert!(service.find_imports("user-1", &vec![String::new(); 501]).is_err());
         let _ = std::fs::remove_dir_all(base);
     }
 

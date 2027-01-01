@@ -170,6 +170,7 @@ async function toSvgInSlices(
     ...options,
     filter: (node) => node.parentNode !== container && keep(node),
   });
+  await slicer.yield();
   const doc = new DOMParser().parseFromString(
     decodeURIComponent(shell.slice(shell.indexOf(',') + 1)),
     'image/svg+xml',
@@ -219,6 +220,7 @@ export async function renderElementPreview(
   // Otherwise this carries on in the task that has just evaluated the library.
   await yieldToMain();
   const below = options.height ? elementsBelow(element, height) : null;
+  await yieldToMain();
   const render = {
     width,
     height,

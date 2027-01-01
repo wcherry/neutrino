@@ -24,6 +24,7 @@ vi.mock('@neutrino/auth', () => ({
 vi.mock('@neutrino/api-admin', () => ({
   adminApi: {
     getProcesses: vi.fn(() => Promise.resolve([])),
+    getBackups: vi.fn(() => Promise.resolve({ configured: false, everyHours: 24, lastSuccess: null, lastError: null })),
     getDisk: vi.fn(() =>
       Promise.resolve({ totalBytes: 0, usedBytes: 0, freeBytes: 0, paths: [] })
     ),
@@ -261,6 +262,7 @@ describe('AdminPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /disk space/i }));
     await waitFor(() => {
       expect(screen.getByText(/disk usage/i)).toBeInTheDocument();
+      expect(screen.getByText(/Backups are off/)).toBeInTheDocument();
     });
   });
 

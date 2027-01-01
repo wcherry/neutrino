@@ -1,9 +1,14 @@
+# Publishes the container image: every push to `main` as `latest` and its own version, and every
+# version tag (`v1.2.3`) as that tag. A version tag also makes a draft release with the binaries,
+# which someone has to look over and publish.
 name: Build and Publish Images
 
 on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
@@ -26,75 +31,144 @@ jobs:
     permissions:
       contents: read
 
-  build-and-push:
-    needs: tests
+  # Resolved once so the image tag and the version stamped into
+  # `web/version.txt` are the same string.
+  version:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      image: ${{ steps.version.outputs.image }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - id: version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ -n "$TAG" ]; then version="${TAG#v}"; else version="$BASE_VERSION.$(( GITHUB_RUN_NUMBER - BASE_NUMBER ))"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$(echo "$OWNER" | tr 'A-Z' 'a-z')/neutrino" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+  # Each kind of processor on its own runner: emulating one would take hours.
+  build:
+    needs: [tests, version]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, platform: linux/amd64, runner: ubuntu-latest }
+          - { arch: aarch64, platform: linux/arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Resolved once so the image tag and the version stamped into
-      # `web/version.txt` are the same string.
-      - name: Resolve app version
-        id: version
-        run: echo "version=${BASE_VERSION}.$(( GITHUB_RUN_NUMBER - BASE_NUMBER ))" >> "$GITHUB_OUTPUT"
+      # Pushed without a tag; `publish` puts both under one.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            APP_VERSION=${{ needs.version.outputs.version }}
+            BUILD_COMMIT=${{ github.sha }}
+          outputs: type=image,name=${{ needs.version.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+      - run: |
+          mkdir -p digests
+          echo "${{ steps.build.outputs.digest }}" > "digests/${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/
 
+      - name: Pack the release download
+        if: github.ref_type == 'tag'
+        run: scripts/package-release.sh "${{ needs.version.outputs.image }}@${{ steps.build.outputs.digest }}" "neutrino-linux-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: neutrino-linux-${{ matrix.arch }}
+          path: neutrino-linux-${{ matrix.arch }}.tar.gz
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/neutrino
+          images: ${{ needs.version.outputs.image }}
+          flavor: latest=false
           tags: |
             type=ref,event=branch
-            type=sha
-            type=raw,value=${{ steps.version.outputs.version }}
+            type=ref,event=tag
+            type=sha,enable={{is_default_branch}}
+            type=raw,value=${{ needs.version.outputs.version }},enable={{is_default_branch}}
             type=raw,value=latest,enable={{is_default_branch}}
-      - name: Build and push
-        uses: docker/build-push-action@v6
+      - name: Tag both platforms as one image
+        env:
+          IMAGE: ${{ needs.version.outputs.image }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: docker buildx imagetools create $(printf -- '-t %s ' $TAGS) $(sed "s|^|$IMAGE@|" digests/*)
+
+  # A draft, for someone to check and publish. Only a published release is what
+  # `releases/latest/download/…` in the self-host guide points at.
+  release:
+    if: github.ref_type == 'tag'
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          context: .
-          file: Dockerfile
-          push: true
-          build-args: |
-            APP_VERSION=${{ steps.version.outputs.version }}
-            BUILD_COMMIT=${{ github.sha }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          pattern: neutrino-linux-*
+          merge-multiple: true
+      - run: sha256sum neutrino-linux-*.tar.gz > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes neutrino-linux-*.tar.gz SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
   # GHCR has no retention policy of its own, so every build would stay forever.
-  # Keeps the 5 most recent images and deletes everything older. One image is
-  # one build: an index carrying its tags (main, sha-…, the version, latest),
-  # plus untagged child manifests for the platform image and the provenance
+  # Keeps the 5 most recent images and every tagged release, and deletes the rest.
+  # One image is one build: an index carrying its tags (main, sha-…, the version,
+  # latest), plus untagged child manifests for each platform and its provenance
   # attestation. This action treats each image and its children as one unit,
   # which is why it is used instead of actions/delete-package-versions.
   # A version count there would delete the children of images we keep.
   cleanup:
-    needs: build-and-push
+    needs: publish
     runs-on: ubuntu-latest
     permissions:
       packages: write
     steps:
-      - name: Delete all but the 5 newest images
+      - name: Delete all but the 5 newest images and the releases
         uses: dataaxiom/ghcr-cleanup-action@v1.3.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           owner: ${{ github.repository_owner }}
           package: neutrino
           keep-n-tagged: 5
+          exclude-tags: v*
           delete-untagged: true
           delete-ghost-images: true
           delete-partial-images: true

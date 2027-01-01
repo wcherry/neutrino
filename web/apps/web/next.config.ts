@@ -189,6 +189,9 @@ const nextConfig: NextConfig = {
     config.resolve.alias = {
       ...(config.resolve.alias ?? {}),
       'libsodium-wrappers$': libsodiumWrappersCjs,
+      // The build with TensorFlow.js inside. By another name because the package's own types declare
+      // WebGPU's over the browser's for the whole app; `lib/people/face-api.d.ts` has what is used.
+      'face-api$': path.resolve(configDir, 'node_modules/@vladmandic/face-api/dist/face-api.esm.js'),
     };
 
     // Keep .mjs files in node_modules loadable as regular JS modules.

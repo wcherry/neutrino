@@ -64,6 +64,11 @@ export default function PrivacyPage() {
         the web app or an up-to-date app made it. We can read the ones older apps made until you
         next use the web app, which encrypts them.
       </p>
+      <p>
+        <strong>The people in your photos</strong> are found on your own device, if you ask Photos to. Who is in which
+        photo, what their faces look like and the names you give them are end-to-end encrypted. If you named people
+        before this changed, we may still hold a readable copy of that. We are deleting those copies.
+      </p>
       <p>Even with end-to-end encryption, our servers can see:</p>
       <ul>
         <li>file and folder sizes, types, and when they were created, changed and opened;</li>
@@ -108,9 +113,9 @@ export default function PrivacyPage() {
 
       <h3>Connected calendar accounts</h3>
       <p>
-        If you connect a Google, Microsoft Outlook or Apple iCloud calendar, we store the access
+        If you connect a Google, Microsoft Outlook, Apple iCloud or Yahoo calendar, we store the access
         credentials that let the Service read and update that calendar for you: an OAuth token
-        for Google and Microsoft, or the app-specific password you enter for Apple. We copy your
+        for Google and Microsoft, or the app password you enter for Apple or Yahoo. We copy your
         events into your Neutrino calendar and refresh them periodically while the account is
         connected. Disconnecting the account in Settings deletes the stored credentials.
       </p>

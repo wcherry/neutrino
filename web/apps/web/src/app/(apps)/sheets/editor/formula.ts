@@ -314,6 +314,12 @@ type Token =
     | { type: 'LTE' } | { type: 'GTE' };
 
 /**
+ * Something the engine can't calculate, as opposed to a mistake in the sheet.
+ * Not an `Error`: a subclass of one can't be told from it in the phones' bundle (ES5).
+ */
+class Unsupported {}
+
+/**
  * Attempt to read a cell reference (e.g. "C4", "$AB$12") starting at position i
  * in string s. Returns { cell, end } on success or null if no cell ref found.
  */
@@ -340,7 +346,7 @@ function tokenize(s: string): Token[] {
     let i = 0;
     while (i < s.length) {
         const ch = s[i];
-        if (ch === ' ')  { i++; continue; }
+        if (/\s/.test(ch)) { i++; continue; }
         if (ch === '+')  { tokens.push({ type: 'PLUS' });      i++; continue; }
         if (ch === '-')  { tokens.push({ type: 'MINUS' });     i++; continue; }
         if (ch === '*')  { tokens.push({ type: 'STAR' });      i++; continue; }
@@ -396,10 +402,9 @@ function tokenize(s: string): Token[] {
                 }
             }
             // Not a valid quoted sheet ref — skip the character
-            i++;
-            continue;
+            throw new Unsupported();
         }
-        if (/\d/.test(ch)) {
+        if (/\d/.test(ch) || (ch === '.' && /\d/.test(s[i + 1] ?? ''))) {
             let j = i;
             while (j < s.length && /[\d.]/.test(s[j])) j++;
             tokens.push({ type: 'NUMBER', value: parseFloat(s.slice(i, j)) });
@@ -424,8 +429,7 @@ function tokenize(s: string): Token[] {
                 tokens.push({ type: 'CELL', value: colPart + rowPart });
                 i = k; continue;
             }
-            // Not a valid cell ref — skip $
-            i++; continue;
+            throw new Unsupported();
         }
         if (/[A-Za-z_]/.test(ch)) {
             let j = i;
@@ -503,11 +507,11 @@ function tokenize(s: string): Token[] {
                 tokens.push({ type: 'CELL', value: (s.slice(i, j) + s.slice(j, k)).toUpperCase() });
                 i = k; continue;
             }
-            // Plain identifier treated as a cell name
-            tokens.push({ type: 'CELL', value: name });
-            i = end; continue;
+            // A named range, or half of a whole-column one (A:A).
+            throw new Unsupported();
         }
-        i++;
+        // An operator this engine has no rule for: ^, %, {…}. Leaving it out would give a wrong number.
+        throw new Unsupported();
     }
     return tokens;
 }
@@ -521,6 +525,8 @@ export interface SheetRef {
 
 class FormulaParser {
     private pos = 0;
+    /** Set when a function was asked for that isn't here. */
+    unsupported = false;
     /**
      * The merged data map: starts as the active sheet's data, extended on demand
      * with cross-sheet cell entries keyed as \x01SheetName\x01CellId.
@@ -584,6 +590,14 @@ class FormulaParser {
 
     // Operator precedence (lowest → highest):
     //   comparison → string-concat (&) → add/sub → mul/div → unary → primary
+
+    /** The whole formula. What is left over after an expression makes it one this can't read. */
+    evaluate(): FormulaValue {
+        const value = this.parseExpr();
+        while (this.peek()?.type === 'RPAREN') this.consume();
+        if (this.peek()) throw new Unsupported();
+        return value;
+    }
 
     parseExpr(): FormulaValue {
         let left = this.parseConcat();
@@ -798,8 +812,8 @@ class FormulaParser {
             }
             case 'COUNT':  return allNums(...args).length;
             case 'COUNTA': return args.flatMap(a => strs(a)).filter(v => v !== '').length;
-            case 'MAX': { const ns = allNums(...args); return ns.length ? Math.max(...ns) : 0; }
-            case 'MIN': { const ns = allNums(...args); return ns.length ? Math.min(...ns) : 0; }
+            case 'MAX': { const ns = allNums(...args); return ns.length ? ns.reduce((a, b) => Math.max(a, b)) : 0; }
+            case 'MIN': { const ns = allNums(...args); return ns.length ? ns.reduce((a, b) => Math.min(a, b)) : 0; }
             case 'ROUND': {
                 const dp = num(args[1] ?? 0), f = Math.pow(10, dp);
                 return Math.round(num(args[0]) * f) / f;
@@ -1310,7 +1324,9 @@ class FormulaParser {
                 return '#NUM!';
             }
 
-            default: return 0;
+            default:
+                this.unsupported = true;
+                return '#NAME?';
         }
     }
 }
@@ -1325,13 +1341,16 @@ class FormulaParser {
  * @param allSheets Optional list of all sheets (name + data) used to resolve
  *                  cross-sheet references like `Beta!C4` or `'Net Worth'!A1:B3`.
  *                  When omitted, cross-sheet references return `#REF!`.
+ * @returns `unsupported` when the formula uses something this engine doesn't
+ *          have. A result saved by another program is then better than `value`:
+ *          see `recomputed`.
  */
 export function computeCell(
     raw: string,
     data: Map<string, CellProps>,
     allSheets?: SheetRef[],
     selfId?: string,
-): { value: string; deps: string[] } {
+): { value: string; deps: string[]; unsupported?: boolean } {
     if(raw==undefined) return {value: "", deps: []};
     const deps = precedentsOf(raw);
     if (!raw.startsWith('=')) return { value: groupedNumberValue(raw) ?? raw, deps };
@@ -1344,11 +1363,27 @@ export function computeCell(
     }
     try {
         const tokens = tokenize(raw.slice(1).trim());
-        const result = new FormulaParser(tokens, data, allSheets).parseExpr();
-        return { value: String(result), deps };
-    } catch {
+        const parser = new FormulaParser(tokens, data, allSheets);
+        const value = String(parser.evaluate());
+        return parser.unsupported ? { value, deps, unsupported: true } : { value, deps };
+    } catch (error) {
+        if (error instanceof Unsupported) return { value: '#NAME?', deps, unsupported: true };
         return { value: raw, deps };
     }
+}
+
+/**
+ * What a cell should show for a result. A formula that uses something this
+ * engine doesn't have keeps the value it was saved with, by Excel for one: that
+ * may be out of date, but `#NAME?` would throw it away for good.
+ */
+export function savedOr(result: { value: string; unsupported?: boolean }, cell: CellProps): string {
+    return result.unsupported && cell.value ? cell.value : result.value;
+}
+
+/** The value of a formula cell, calculated again. */
+export function recomputed(cell: CellProps, data: Map<string, CellProps>, allSheets?: SheetRef[], selfId?: string): string {
+    return savedOr(computeCell(cell.raw ?? '', data, allSheets, selfId), cell);
 }
 
 /** The value of a formula that depends on itself, directly or through other cells. */
@@ -1392,42 +1427,36 @@ export function formulaReachesCell(cellId: string, deps: string[], data: Map<str
         if (visited.has(id)) continue;
         visited.add(id);
         const raw = data.get(id)?.raw;
-        if (raw?.startsWith('=')) stack.push(...precedentsOf(raw));
+        if (raw?.startsWith('=')) for (const read of precedentsOf(raw)) stack.push(read);
     }
     return false;
 }
 
 /**
- * Every formula cell that sits on a cycle (including one that names itself),
- * found in one pass over the graph (Tarjan's strongly connected components),
- * from each cell's `deps`. Rebuilding a whole sheet uses this instead of
- * `formulaReachesCell` per cell, which walks a formula's whole chain of
- * precedents and so costs n² on a long chain.
+ * The order to calculate `formulas` in: each one after every formula it reads.
+ * The ones on a cycle (including one that names itself) are in `onCycle` too.
+ *
+ * Tarjan's strongly connected components, which come out in just that order.
+ * One pass over the graph, where `formulaReachesCell` per cell walks a
+ * formula's whole chain of precedents and so costs n² on a long chain.
  */
-export function cellsOnCycles(cells: Map<string, CellProps>, formulaIds: Iterable<string>): Set<string> {
-    const onCycle = new Set<string>();
-    const index = new Map<string, number>();
-    const low = new Map<string, number>();
-    const onStack = new Set<string>();
-    const stack: string[] = [];
+export function calculationOrder<T>(formulas: Iterable<T>, reads: (formula: T) => T[]): { order: T[]; onCycle: Set<T> } {
+    const order: T[] = [];
+    const onCycle = new Set<T>();
+    const index = new Map<T, number>();
+    const low = new Map<T, number>();
+    const onStack = new Set<T>();
+    const stack: T[] = [];
     let next = 0;
-    // Formulas over the same cells share one `deps` list (`precedentsOf`), so it is filtered once.
-    const formulasIn = new Map<string[], string[]>();
-    const edges = (id: string) => {
-        const deps = cells.get(id)?.deps ?? [];
-        let out = formulasIn.get(deps);
-        if (!out) formulasIn.set(deps, out = deps.filter(d => cells.get(d)?.raw?.startsWith('=')));
-        return out;
-    };
 
-    for (const root of formulaIds) {
+    for (const root of formulas) {
         if (index.has(root)) continue;
         // Iterative DFS: each frame is a node and how far through its edges it is.
-        const frames: { id: string; out: string[]; i: number }[] = [];
-        const open = (id: string) => {
+        const frames: { id: T; out: T[]; i: number }[] = [];
+        const open = (id: T) => {
             index.set(id, next); low.set(id, next); next++;
             stack.push(id); onStack.add(id);
-            frames.push({ id, out: edges(id), i: 0 });
+            frames.push({ id, out: reads(id), i: 0 });
         };
         open(root);
         while (frames.length) {
@@ -1444,49 +1473,148 @@ export function cellsOnCycles(cells: Map<string, CellProps>, formulaIds: Iterabl
                 low.set(parent, Math.min(low.get(parent)!, low.get(frame.id)!));
             }
             if (low.get(frame.id) !== index.get(frame.id)) continue;
-            const component: string[] = [];
-            let member: string;
+            const component: T[] = [];
+            let member: T;
             do {
                 member = stack.pop()!;
                 onStack.delete(member);
                 component.push(member);
+                order.push(member);
             } while (member !== frame.id);
             if (component.length > 1 || frame.out.includes(frame.id)) {
                 for (const id of component) onCycle.add(id);
             }
         }
     }
-    return onCycle;
+    return { order, onCycle };
 }
 
+/** `calculationOrder` for one sheet, from each cell's `deps`. */
+export function sheetCalculationOrder(cells: Map<string, CellProps>, formulaIds: Iterable<string>) {
+    // Formulas over the same cells share one `deps` list (`precedentsOf`), so it is filtered once.
+    const formulasIn = new Map<string[], string[]>();
+    return calculationOrder(formulaIds, id => {
+        const deps = cells.get(id)?.deps ?? [];
+        let out = formulasIn.get(deps);
+        if (!out) formulasIn.set(deps, out = deps.filter(d => cells.get(d)?.raw?.startsWith('=')));
+        return out;
+    });
+}
+
+/** Records that `id` reads `deps` now, instead of `oldDeps`. Mutates `cells`. */
+export function relink(id: string, oldDeps: string[], deps: string[], cells: Map<string, CellProps>): void {
+    if (oldDeps === deps) return;
+    const before = new Set(oldDeps), after = new Set(deps);
+    for (const dep of before) {
+        const cell = after.has(dep) ? undefined : cells.get(dep);
+        if (cell) cells.set(dep, { ...cell, dependents: cell.dependents?.filter(d => d !== id) });
+    }
+    for (const dep of after) {
+        const cell = cells.get(dep) ?? { id: dep, raw: '', value: '', edit: false };
+        if (before.has(dep) || cell.dependents?.includes(id)) continue;
+        cells.set(dep, { ...cell, dependents: [...(cell.dependents ?? []), id] });
+    }
+}
+
+/**
+ * Puts `raw` in a cell with its value and its links. Whatever reads it is left
+ * for `recalculate`, once everything that changes together is in. Mutates `cells`.
+ */
+export function writeCell(id: string, raw: string, cells: Map<string, CellProps>, allSheets?: SheetRef[], more?: Partial<CellProps>): void {
+    const existing = cells.get(id) ?? { id, edit: false };
+    const { value, deps } = computeCell(raw, cells, allSheets, id);
+    relink(id, existing.deps ?? [], deps, cells);
+    // Read again: a formula that names itself was linked to itself just now.
+    cells.set(id, { ...existing, ...more, dependents: cells.get(id)?.dependents, raw, value, deps, edit: false });
+}
+
+/** Calculates everything that depends on a cell that changed. */
 export function propagateDeps(
     changedId: string,
     data: Map<string, CellProps>,
     visited: Set<string>,
     allSheets?: SheetRef[],
 ): void {
-    // Measured here rather than inside `walkDeps`, which recurses: one measure
-    // per edit is the number `D3` budgets ("edit one cell that hundreds of
-    // formulas depend on"), where one per visited node would be thousands of
-    // entries adding up to more than the wall time they describe.
-    measurePhaseSync('sheet:recalc', () => walkDeps(changedId, data, visited, allSheets));
+    // One measure per edit is the number `D3` budgets ("edit one cell that
+    // hundreds of formulas depend on").
+    measurePhaseSync('sheet:recalc', () => {
+        for (const id of dependentsInOrder([changedId], data, visited)) {
+            const cell = data.get(id)!;
+            data.set(id, { ...cell, value: recomputed(cell, data, allSheets) });
+        }
+    });
 }
 
-function walkDeps(
-    changedId: string,
-    data: Map<string, CellProps>,
-    visited: Set<string>,
-    allSheets?: SheetRef[],
-): void {
-    const cell = data.get(changedId);
-    if (!cell?.dependents?.length) return;
-    for (const depId of cell.dependents) {
-        if (visited.has(depId)) continue;
-        visited.add(depId);
-        const depCell = data.get(depId);
-        if (!depCell) continue;
-        const { value } = computeCell(depCell.raw ?? '', data, allSheets);
-        data.set(depId, { ...depCell, value });
-        walkDeps(depId, data, visited, allSheets);
+/**
+ * Calculates everything that depends on cells that changed together, and those
+ * of them that are formulas, which may read one another.
+ */
+export function recalculate(changedIds: Iterable<string>, data: Map<string, CellProps>, allSheets?: SheetRef[]): void {
+    const changed = new Set(changedIds);
+    measurePhaseSync('sheet:recalc', () => {
+        for (const id of dependentsInOrder(changed, data, new Set())) {
+            const cell = data.get(id)!;
+            if (!cell.raw?.startsWith('=')) continue;
+            data.set(id, { ...cell, value: recomputed(cell, data, allSheets, changed.has(id) ? id : undefined) });
+        }
+        settleOffsets(data, allSheets);
+    });
+}
+
+/** Whether a formula reads cells its text doesn't name, so that nothing links it to them. */
+export const readsByOffset = (raw: string) => raw.startsWith('=') && /\bOFFSET\s*\(/i.test(raw);
+
+/**
+ * Calculates every OFFSET again, and what depends on the ones that come out
+ * differently. For after anything that changes values: any of them may have
+ * pointed at a cell that changed, or been worked out before it was.
+ */
+export function settleOffsets(data: Map<string, CellProps>, allSheets?: SheetRef[]): void {
+    const ids: string[] = [];
+    for (const [id, { raw }] of data) if (raw && readsByOffset(raw)) ids.push(id);
+    // One can point at another, which takes another round. The limit is for those that never settle.
+    for (let round = 0, isSettled = false; !isSettled && round <= ids.length && round < 100; round++) {
+        isSettled = true;
+        for (const id of ids) {
+            const cell = data.get(id)!;
+            // With its id, one that depends on itself stays an error.
+            const value = recomputed(cell, data, allSheets, cell.value === CIRCULAR_REFERENCE ? id : undefined);
+            if (value === cell.value) continue;
+            data.set(id, { ...cell, value });
+            propagateDeps(id, data, new Set([id]), allSheets);
+            isSettled = false;
+        }
     }
+}
+
+/**
+ * The cells that depend on `changedIds`, each after everything among them that
+ * it reads. A cell reached two ways (D1 = B1+C1, where both read A1) has to
+ * wait for both, or it is worked out from one new value and one old one.
+ *
+ * `visited` is what to leave out. A changed cell that isn't in it is included.
+ */
+function dependentsInOrder(changedIds: Iterable<string>, data: Map<string, CellProps>, visited: Set<string>): string[] {
+    const finished: string[] = [];
+    for (const start of changedIds) {
+        const isIncluded = !visited.has(start);
+        visited.add(start);
+        // Iterative: a chain of formulas can be longer than the call stack is deep.
+        const frames = [{ id: start, readBy: data.get(start)?.dependents ?? [], i: 0, isIncluded }];
+        while (frames.length) {
+            const frame = frames[frames.length - 1];
+            if (frame.i === frame.readBy.length) {
+                frames.pop();
+                if (frame.isIncluded) finished.push(frame.id);
+                continue;
+            }
+            const id = frame.readBy[frame.i++];
+            if (visited.has(id)) continue;
+            visited.add(id);
+            const cell = data.get(id);
+            if (cell) frames.push({ id, readBy: cell.dependents ?? [], i: 0, isIncluded: true });
+        }
+    }
+    // A cell finishes after everything that reads it, so backwards is the order wanted.
+    return finished.reverse();
 }

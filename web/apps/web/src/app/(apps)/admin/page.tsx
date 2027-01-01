@@ -24,6 +24,7 @@ import { CreateUserDialog, ResetPasswordDialog, UserQuotaDialog } from './UserDi
 import { MENU_SEPARATOR, RowActionsMenu } from './RowActionsMenu';
 import type { RowActionEntry } from './RowActionsMenu';
 import { PasswordPolicySection } from './PasswordPolicySection';
+import { BackupStatus } from './BackupStatus';
 import { WorkQueueTab } from './WorkQueueTab';
 import { OrganisationTab } from './OrganisationTab';
 import { FontsTab } from './FontsTab';
@@ -234,6 +235,7 @@ function DiskTab() {
           </div>
         </>
       )}
+      <BackupStatus />
     </div>
   );
 }

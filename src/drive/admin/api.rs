@@ -4,6 +4,7 @@ use std::sync::Arc;
 use utoipa::OpenApi;
 
 use super::service::{AdminDashboardService, DiskUsageInfo, ProcessInfo};
+use crate::backup::{BackupStatus, Schedule};
 use crate::drive::service_registry::ServiceRegistry;
 use crate::shared::{AdminUser, ApiError};
 
@@ -11,6 +12,7 @@ use crate::shared::{AdminUser, ApiError};
 
 pub struct AdminDashboardState {
     pub service: Arc<AdminDashboardService>,
+    pub backups: Schedule,
     pub service_registry: Arc<ServiceRegistry>,
 }
 
@@ -81,6 +83,30 @@ async fn get_disk_usage(
     Ok(HttpResponse::Ok().json(info))
 }
 
+/// Report whether backups are scheduled, and how the last one went. Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/backups",
+    responses(
+        (status = 200, description = "How backups are set up, and when the last one was made", body = BackupStatus),
+        (status = 401, description = "Missing or invalid authentication token"),
+        (status = 403, description = "Authenticated user is not an admin"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "admin"
+)]
+#[get("/backups")]
+async fn get_backups(
+    state: web::Data<AdminDashboardState>,
+    _admin: AdminUser,
+) -> Result<HttpResponse, ApiError> {
+    let backups = state.backups.clone();
+    let status = web::block(move || backups.status())
+        .await
+        .map_err(|_| ApiError::internal("Task error"))?;
+    Ok(HttpResponse::Ok().json(status))
+}
+
 /// List the companion services registered with this server. Admin only.
 ///
 /// The same registry the internal `/api/v1/internal/services` endpoints write to, surfaced for
@@ -147,6 +173,7 @@ async fn update_service_flags(
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(get_processes)
         .service(get_disk_usage)
+        .service(get_backups)
         .service(list_services)
         .service(update_service_flags);
 }
@@ -158,6 +185,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     paths(
         get_processes,
         get_disk_usage,
+        get_backups,
         list_services,
         update_service_flags,
     ),
@@ -165,6 +193,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         ProcessInfo,
         crate::drive::admin::service::PathUsage,
         DiskUsageInfo,
+        BackupStatus,
         UpdateServiceFlagsRequest,
         crate::drive::service_registry::ServiceInfo,
     )),
@@ -233,6 +262,12 @@ mod tests {
         let svc = Arc::new(AdminDashboardService::new(".".to_string()));
         web::Data::new(AdminDashboardState {
             service: svc,
+            backups: Schedule::new(
+                crate::backup::Install { database: "none.db".into(), storage: "none".into() },
+                None,
+                24,
+                7,
+            ),
             service_registry: registry,
         })
     }

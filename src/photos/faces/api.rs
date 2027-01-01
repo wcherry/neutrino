@@ -1,6 +1,6 @@
 use crate::photos::faces::{
     dto::{
-        DetectFacesResponse, FaceResponse, ListFacesResponse, SaveFaceRequest, UpdateFaceRequest,
+        DetectFacesResponse, FaceResponse, ListFacesResponse, UpdateFaceRequest,
     },
     service::FacesService,
 };
@@ -8,7 +8,6 @@ use crate::shared::auth::AuthenticatedUser;
 use crate::shared::ApiError;
 use actix_web::{delete, get, post, put, web, HttpResponse};
 use std::sync::Arc;
-use tracing::debug;
 use utoipa::OpenApi;
 
 pub struct FacesApiState {
@@ -40,35 +39,6 @@ pub async fn list_faces(
     let photo_id = path.into_inner();
     let result = state.faces_service.list_faces(&photo_id, &user.user_id)?;
     Ok(web::Json(result))
-}
-
-/// Save one detected face for a photo. Worker endpoint.
-///
-/// Called once per face after a detection job runs, carrying the bounding box and the embedding
-/// that clustering later groups people by. No user auth — this is a service-to-service call.
-#[utoipa::path(
-    post,
-    path = "/api/v1/photos/{photoId}/faces",
-    params(("photoId" = String, Path, description = "Photo ID")),
-    request_body = SaveFaceRequest,
-    responses(
-        (status = 201, description = "Face saved", body = FaceResponse),
-        (status = 400, description = "Invalid request"),
-        (status = 404, description = "Photo not found"),
-    ),
-    tag = "faces"
-)]
-#[post("/photos/{photoId}/faces")]
-pub async fn save_face(
-    state: web::Data<FacesApiState>,
-    path: web::Path<String>,
-    body: web::Json<SaveFaceRequest>,
-) -> Result<HttpResponse, ApiError> {
-    let photo_id = path.into_inner();
-    let body = body.into_inner();
-    debug!("SAVE_FACE: {:?}", &body);
-    let face: FaceResponse = state.faces_service.save_face(&photo_id, body)?;
-    Ok(HttpResponse::Created().json(face))
 }
 
 /// Request face detection for a photo.
@@ -191,7 +161,6 @@ pub fn configure_faces(cfg: &mut web::ServiceConfig) {
     cfg.service(list_all_faces)
         .service(detect_faces)
         .service(list_faces)
-        .service(save_face)
         .service(update_face)
         .service(delete_face);
 }
@@ -200,7 +169,6 @@ pub fn configure_faces(cfg: &mut web::ServiceConfig) {
 #[openapi(
     paths(
         list_faces,
-        save_face,
         detect_faces,
         list_all_faces,
         update_face,
@@ -210,13 +178,13 @@ pub fn configure_faces(cfg: &mut web::ServiceConfig) {
         crate::photos::faces::dto::FaceBoundingBox,
         FaceResponse,
         ListFacesResponse,
-        SaveFaceRequest,
+       
         UpdateFaceRequest,
         DetectFacesResponse,
     )),
     tags((
         name = "faces",
-        description = "Individual faces detected inside photos: their bounding boxes, the embedding used to group them, and which person each is assigned to. Detection runs as a background worker job that posts its results back here, and a user can correct a box, reassign a face or delete a false positive by hand."
+        description = "Individual faces detected inside photos: their bounding boxes, the embedding used to group them, and which person each is assigned to. From before the web found faces on the device (see the `people` tag), which brings these over once. A user can correct a box, reassign a face or delete a false positive by hand."
     )),
     security(("bearer_auth" = []))
 )]

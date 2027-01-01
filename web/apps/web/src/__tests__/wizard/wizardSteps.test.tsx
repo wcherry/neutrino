@@ -20,6 +20,7 @@ const m = vi.hoisted(() => ({
   connectGoogle: vi.fn(),
   connectOutlook: vi.fn(),
   connectApple: vi.fn(),
+  connectYahoo: vi.fn(),
   toastError: vi.fn(),
 }));
 
@@ -48,6 +49,7 @@ vi.mock('@/lib/api', () => ({
     connectGoogle: m.connectGoogle,
     connectOutlook: m.connectOutlook,
     connectApple: m.connectApple,
+    connectYahoo: m.connectYahoo,
   },
 }));
 vi.mock('@neutrino/ui', async (importOriginal) => ({
@@ -300,7 +302,7 @@ describe('Calendar', () => {
     expect(await screen.findByText('Google Calendar')).toBeTruthy();
     expect(screen.getByText('Outlook / Microsoft 365')).toBeTruthy();
     expect(screen.getByText('Apple Calendar (iCloud)')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: /^Connect / })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /^Connect / })).toHaveLength(4);
     expect(screen.getByText('Have an .ics file instead? Drop it on the calendar any time.')).toBeTruthy();
   });
 
@@ -309,7 +311,7 @@ describe('Calendar', () => {
     const { state } = mountStep(<CalendarStep />);
     expect(await screen.findByText('ada@gmail.com')).toBeTruthy();
     expect(screen.getByText('Connected')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: /^Connect / })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /^Connect / })).toHaveLength(3);
     await waitFor(() => expect(state.done).toBe(1));
   });
 
@@ -346,6 +348,31 @@ describe('Calendar', () => {
       password: 'abcd-efgh-ijkl-mnop',
     });
     await waitFor(() => expect(state.done).toBe(1));
+  });
+});
+
+describe('Calendar: Yahoo', () => {
+  it('asks for an app password, says where to make one, and counts as done', async () => {
+    m.connectYahoo.mockResolvedValue({ id: 'c3', provider: 'yahoo', email: 'ada@yahoo.com' });
+    const { state } = mountStep(<CalendarStep />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Yahoo Calendar' }));
+    expect(screen.getByRole('link', { name: 'Yahoo Account Security' }).getAttribute('href')).toBe('https://login.yahoo.com/account/security');
+    fireEvent.change(screen.getByLabelText('Yahoo email'), { target: { value: ' ada@yahoo.com ' } });
+    fireEvent.change(screen.getByLabelText('App password'), { target: { value: 'abcd efgh' } });
+    await act(async () => { fireEvent.submit(document.getElementById('yahoo-connect-form')!); });
+    expect(m.connectYahoo.mock.calls[0][0]).toEqual({ username: 'ada@yahoo.com', password: 'abcd efgh' });
+    await waitFor(() => expect(state.done).toBe(1));
+  });
+
+  it("keeps the dialog open and shows Yahoo's refusal", async () => {
+    m.connectYahoo.mockRejectedValue(new Error('It has to be an app password'));
+    mountStep(<CalendarStep />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Yahoo Calendar' }));
+    fireEvent.change(screen.getByLabelText('Yahoo email'), { target: { value: 'ada@yahoo.com' } });
+    fireEvent.change(screen.getByLabelText('App password'), { target: { value: 'normal' } });
+    await act(async () => { fireEvent.submit(document.getElementById('yahoo-connect-form')!); });
+    expect(m.toastError).toHaveBeenCalledWith('Could not connect Yahoo Calendar: It has to be an app password');
+    expect(screen.getByLabelText('App password')).toBeTruthy();
   });
 });
 

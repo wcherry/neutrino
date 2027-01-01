@@ -14,6 +14,7 @@ export {
   driveAutosaveEncryptedContent,
   driveCreateEncryptedVersion,
   driveAutosaveEncryptedBytes,
+  driveAutosaveCiphertext,
   driveSetThumbnail,
   driveCreateEncryptedVersionBytes,
   driveReplaceEncryptedBytes,

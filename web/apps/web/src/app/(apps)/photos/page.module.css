@@ -316,47 +316,28 @@
   transition: background-color 0.15s;
 }
 
+.personCard,
+.personAlbum {
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+
+.personAlbum {
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
 .personCard:hover {
   background-color: var(--color-bg-subtle);
 }
 
-.personFaceStrip {
+.personPortrait {
   width: 100%;
   aspect-ratio: 1;
   border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--color-surface-subtle, var(--color-neutral-100));
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  grid-template-rows: repeat(2, 1fr);
-}
-
-.personFaceThumb {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.personFaceThumbPlaceholder {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--color-surface-subtle, var(--color-neutral-100));
-  color: var(--color-text-tertiary);
-}
-
-.personAvatarPlaceholder {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-tertiary);
-  grid-column: 1 / -1;
-  grid-row: 1 / -1;
 }
 
 .personName {
@@ -639,4 +620,18 @@
 /* A wrapper that only gives a guided tour one element to point at (`data-tour`); it draws nothing. */
 .tourGroup {
   display: contents;
+}
+
+.scanLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.scanNote {
+  max-width: 48ch;
+  font-size: var(--font-size-sm);
 }

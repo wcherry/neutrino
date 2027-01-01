@@ -28,13 +28,16 @@ import { rangeAddress, numToAlpha, alphaToNum, navigateCell, parseCellId, getRan
 import { useHistory, type HistorySideEffect } from './hooks/useHistory';
 import { useClipboard } from './hooks/useClipboard';
 import { useSheets } from './hooks/useSheets';
+import { discardUnsent } from '@/lib/offlineFiles';
+import { useKeptOffline } from '@/hooks/useKeptOffline';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { usePersistence } from './hooks/usePersistence';
 import { useExport } from './hooks/useExport';
 import { useCellEditing } from './hooks/useCellEditing';
 import { useConditionalFormatting } from './hooks/useConditionalFormatting';
 import { useTableRegions } from './hooks/useTableRegions';
-import { computeStructuralShift, rebuildFormulaGraph, shiftReferencesFromOtherSheet } from './structuralShift';
+import { computeStructuralShift, shiftReferencesFromOtherSheet } from './structuralShift';
+import { rebuildFormulaGraph } from './recalculate';
 import {
     selectHeader, extendHeaderSelection, headerRuns, headerSelectionLabel,
     headerSelectionCellBounds, headerSelectionCells,
@@ -44,7 +47,7 @@ import type { TableStyle } from './styles/tableStyles';
 import { ConditionalFormattingDialog } from './ConditionalFormattingDialog';
 import { useSpellCheck } from '@/hooks/useSpellCheck';
 import { firstMisspelledWord, spellSuggestionsFor, useNspell } from '@/hooks/useNspell';
-import { computeCell, propagateDeps, type SheetRef } from './formula';
+import { recalculate, writeCell, type SheetRef } from './formula';
 import type { CellStyle } from './types';
 
 import { StyleToolbar } from './StyleToolbar';
@@ -399,7 +402,7 @@ export function SheetEditor() {
     });
     useEffect(() => { broadcastCellsRef.current = broadcastCells; }, [broadcastCells]);
 
-    const isViewer = persist.yourRole === 'viewer';
+    const isViewer = !['owner', 'editor'].includes(persist.yourRole);
     // No edits until the stored workbook is in (issue #265): a cell typed into the
     // empty grid the editor mounts with is replaced by the load a moment later, so
     // the grid is locked as it is for a viewer until then. The menu keeps the role
@@ -428,30 +431,17 @@ export function SheetEditor() {
         const allSheets = getAllSheets();
         setData(prev => {
             const next = new Map(prev);
-            const changedIds = new Set<string>();
             for (const item of cells) {
-                changedIds.add(item.id);
-                if (!item.raw) {
-                    next.delete(item.id);
-                } else {
-                    const existing = next.get(item.id) ?? { id: item.id, edit: false };
-                    const { value, deps } = computeCell(item.raw, next, allSheets, item.id);
-                    next.set(item.id, {
-                        ...existing,
-                        raw: item.raw,
-                        value,
-                        deps,
-                        edit: false,
-                        cellStyle: item.cellStyle as CellStyle | undefined,
-                        colSpan: item.colSpan,
-                        rowSpan: item.rowSpan,
-                        mergeAnchor: item.mergeAnchor,
-                    });
-                }
+                // An emptied cell stays while formulas read it, or they would not hear of its next value.
+                writeCell(item.id, item.raw ?? '', next, allSheets, {
+                    cellStyle: item.cellStyle as CellStyle | undefined,
+                    colSpan: item.colSpan,
+                    rowSpan: item.rowSpan,
+                    mergeAnchor: item.mergeAnchor,
+                });
+                if (!item.raw && !next.get(item.id)?.dependents?.length) next.delete(item.id);
             }
-            for (const id of changedIds) {
-                if (next.has(id)) propagateDeps(id, next, changedIds, allSheets);
-            }
+            recalculate(cells.map(item => item.id).filter(id => next.has(id)), next, allSheets);
             return next;
         });
     };
@@ -839,9 +829,8 @@ export function SheetEditor() {
             const existing = next.get(cellId) ?? { id: cellId, value: '', raw: '', edit: false };
             // Replace only the misspelled word within the cell, preserving surrounding text.
             const newRaw = (existing.raw ?? '').replace(spellWord, word);
-            const { value, deps } = computeCell(newRaw, next, allSheets, cellId);
-            next.set(cellId, { ...existing, raw: newRaw, value, deps, edit: false });
-            propagateDeps(cellId, next, new Set([cellId]), allSheets);
+            writeCell(cellId, newRaw, next, allSheets);
+            recalculate([cellId], next, allSheets);
             return next;
         });
         dirtyRef.current = true;
@@ -1126,13 +1115,9 @@ export function SheetEditor() {
             history.pushToUndo(new Map(prev));
             const next = new Map(prev);
             for (const cellId of cells) {
-                const existing = next.get(cellId);
-                if (existing) {
-                    const { value, deps } = computeCell('', next, allSheets);
-                    next.set(cellId, { ...existing, raw: '', value, deps, edit: false });
-                    propagateDeps(cellId, next, new Set([cellId]), allSheets);
-                }
+                if (next.has(cellId)) writeCell(cellId, '', next, allSheets);
             }
+            recalculate([...cells].filter(id => next.has(id)), next, allSheets);
             return next;
         });
         dirtyRef.current = true;
@@ -1357,14 +1342,8 @@ export function SheetEditor() {
                 const coord = target.axis === 'col' ? alphaToNum(m[1]) : parseInt(m[2]);
                 if (cleared.has(coord)) toClear.push(id);
             }
-            for (const id of toClear) {
-                const cell = next.get(id)!;
-                const { value, deps } = computeCell('', next, allSheets);
-                next.set(id, { ...cell, raw: '', value, deps, edit: false });
-            }
-            for (const id of toClear) {
-                propagateDeps(id, next, new Set([id]), allSheets);
-            }
+            for (const id of toClear) writeCell(id, '', next, allSheets);
+            recalculate(toClear, next, allSheets);
             return next;
         });
         dirtyRef.current = true;
@@ -1388,10 +1367,8 @@ export function SheetEditor() {
         setData(prev => {
             history.pushToUndo(new Map(prev));
             const next = new Map(prev);
-            const existing = next.get(cellId) ?? { id: cellId, edit: false };
-            const { value, deps } = computeCell(newRaw, next, allSheets, cellId);
-            next.set(cellId, { ...existing, raw: newRaw, value, deps, edit: false });
-            propagateDeps(cellId, next, new Set([cellId]), allSheets);
+            writeCell(cellId, newRaw, next, allSheets);
+            recalculate([cellId], next, allSheets);
             return next;
         });
         dirtyRef.current = true;
@@ -1404,13 +1381,9 @@ export function SheetEditor() {
             history.pushToUndo(new Map(prev));
             const next = new Map(prev);
             for (const [cellId, newRaw] of replacements) {
-                const existing = next.get(cellId) ?? { id: cellId, edit: false };
-                const { value, deps } = computeCell(newRaw, next, allSheets, cellId);
-                next.set(cellId, { ...existing, raw: newRaw, value, deps, edit: false });
+                writeCell(cellId, newRaw, next, allSheets);
             }
-            for (const cellId of replacements.keys()) {
-                propagateDeps(cellId, next, new Set([cellId]), allSheets);
-            }
+            recalculate(replacements.keys(), next, allSheets);
             return next;
         });
         dirtyRef.current = true;
@@ -1432,6 +1405,8 @@ export function SheetEditor() {
     }, []);
 
     // ── Manual save / version creation ──────────────────────────────────────
+    const keptOffline = useKeptOffline(sheetId, persist.awaitDek);
+
     const handleManualSave = useCallback(async () => {
         await persist.manualSave();
         queryClient.invalidateQueries({ queryKey: ['versions', sheetId] });
@@ -1807,6 +1782,7 @@ export function SheetEditor() {
                     onSave={handleManualSave}
                     onToggleHistory={() => panels.toggle('history')}
                     setHamburgerDialog={setHamburgerDialog}
+                    offline={keptOffline}
                     setHamburgerDeleteConfirm={setHamburgerDeleteConfirm}
                     isViewer={isViewer}
                     onUndo={history.undo}
@@ -2192,6 +2168,7 @@ export function SheetEditor() {
                 guard={persist.versionGuard}
                 noun="spreadsheet"
                 onSave={() => { void persist.save(); }}
+                onReload={() => discardUnsent(sheetId)}
             />
         </div>
     );

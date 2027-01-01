@@ -43,7 +43,7 @@ function parseFormulaRefs(raw: string): FormulaRefHighlight[] {
     }
     return Array.from(seen.values());
 }
-import { computeCell, propagateDeps, functionsList, type SheetRef } from '../formula';
+import { computeCell, propagateDeps, settleOffsets, functionsList, type SheetRef } from '../formula';
 import { columnCompletion } from '../autocomplete';
 import { insertCellRef, isFormulaPickActive } from '../formulaBarCellPick';
 import { applyPatch, buildReversePatch } from '../cellPatch';
@@ -267,8 +267,9 @@ export function useCellEditing({
                 }
                 next.set(currentCell.id, { ...latestCell, raw: rawToCommit, edit: false, value, deps: newDeps });
                 propagateDeps(currentCell.id, next, new Set([currentCell.id]), allSheets);
+                settleOffsets(next, allSheets);
 
-                // Collect all cells touched by propagateDeps into changedIds.
+                // Collect all cells touched by the recalculation into changedIds.
                 for (const [k, v] of next) {
                     if (!base.has(k) || base.get(k) !== v) changedIds.add(k);
                 }
@@ -323,6 +324,7 @@ export function useCellEditing({
                         const { value: correctValue } = computeCell(committedCell.raw, result, allSheets, currentCell.id);
                         result.set(currentCell.id, { ...committedCell, value: correctValue });
                         propagateDeps(currentCell.id, result, new Set([currentCell.id]), allSheets);
+                        settleOffsets(result, allSheets);
                     }
                 }
 

@@ -47,6 +47,8 @@ pub struct UpdatePhotoRequest {
 pub struct PhotoResponse {
     pub id: String,
     pub file_id: String,
+    /// The Drive folder the file is in, or null at the top level. `GET /drive/folders` names them.
+    pub folder_id: Option<String>,
     pub file_name: String,
     pub mime_type: String,
     pub size_bytes: i64,

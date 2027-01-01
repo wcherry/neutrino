@@ -6,6 +6,7 @@
  * - Sealing and opening file bytes. The cipher is the one `@neutrino/e2e-crypto` uses on the main
  *   thread, unchanged — this moves where it runs, not what it writes.
  * - Packing a document as `.docx`, which every autosave of a doc does.
+ * - Dropping deleted content from a live document's state before it is saved.
  * - Spell-checking. Building the dictionary took ~250 ms at 4× CPU the moment an editor opened, and
  *   every check after that ran inside a keystroke. Here the dictionary is built once per tab, off
  *   the page, and words are checked in batches.
@@ -57,6 +58,11 @@ async function handle(req: EditorWorkerRequest): Promise<{ value: unknown; trans
     case 'docx.write': {
       const { writeDocx } = await import('@/lib/ooxml/docx/write');
       const out = await writeDocx(req.args.model, req.args.opts);
+      return { value: out, transfer: [out.buffer] };
+    }
+    case 'live.clean': {
+      const { cleanUpdate } = await import('@/lib/cleanUpdate');
+      const out = cleanUpdate(req.args.state);
       return { value: out, transfer: [out.buffer] };
     }
     case 'spell.load':

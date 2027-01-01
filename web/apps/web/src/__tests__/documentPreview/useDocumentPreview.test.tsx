@@ -114,4 +114,29 @@ describe('useDocumentPreview', () => {
     await settle();
     expect(driveSetThumbnail).not.toHaveBeenCalled();
   });
+
+  // Last: it leaves the last input ahead of the real clock.
+  it('waits until the user has stopped typing, but not for ever', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const { preview, render } = setup();
+      window.dispatchEvent(new Event('input'));
+      preview().saved('page-1 edited', true);
+      await vi.advanceTimersByTimeAsync(900);
+      window.dispatchEvent(new Event('input'));
+      await vi.advanceTimersByTimeAsync(900);
+      expect(render).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(render).toHaveBeenCalledTimes(1);
+
+      preview().saved('page-1 edited again', true);
+      for (let i = 0; i < 70; i += 1) {
+        window.dispatchEvent(new Event('input'));
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      expect(render).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

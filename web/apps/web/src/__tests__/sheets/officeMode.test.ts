@@ -9,7 +9,7 @@
  * usePersistence.ts (not SheetEditor.tsx) is where the plan places the
  * metadata/content query + save-path integration for office mode.
  *
- * A spreadsheet is an `.xlsx`, so `storageApi.getFileMetadata` is what
+ * A spreadsheet is an `.xlsx`, so `storageApi.getFileInfo` is what
  * identifies it: if the metadata says xlsx, the raw bytes are downloaded and
  * parsed (via the `xlsx` package's `XLSX.read`, the same library already used
  * for import/export in SheetEditor.tsx/useExport.ts) and the parsed cells are
@@ -53,7 +53,7 @@ vi.mock('@/lib/api', () => ({
   driveCreateEncryptedVersion: vi.fn(() => Promise.resolve()),
   driveAutosaveEncryptedContent: vi.fn(() => Promise.resolve()),
   storageApi: {
-    getFileMetadata: (...args: unknown[]) => mockGetFileMetadata(...args),
+    getFileInfo: (...args: unknown[]) => mockGetFileMetadata(...args),
     downloadFile: (...args: unknown[]) => mockDownloadFile(...args),
   },
 }));
@@ -89,7 +89,7 @@ vi.mock('@/hooks/useEncryptedDocumentContent', () => ({
 // `xlsx` today — this mock (and the assertion built on it) targets where the
 // plan places the detection/parse responsibility; if the eventual
 // implementation instead parses in SheetEditor.tsx after receiving raw bytes
-// from the hook, this specific assertion (not the getFileMetadata
+// from the hook, this specific assertion (not the getFileInfo
 // fallback-call assertions) would need to move accordingly.
 const mockReadXlsx = vi.fn((..._args: unknown[]) => Promise.resolve({
   sheets: [{ name: 'Sheet1', cells: {} }],
@@ -142,7 +142,7 @@ beforeEach(() => {
 });
 
 describe('usePersistence — resolving and loading the file (issue #43)', () => {
-  it('identifies the spreadsheet through storageApi.getFileMetadata', async () => {
+  it('identifies the spreadsheet through storageApi.getFileInfo', async () => {
     mockGetFileMetadata.mockResolvedValue({ id: 'test-sheet-id', name: 'budget.xlsx', mimeType: XLSX_MIME });
     mockReadBytes.mockResolvedValue(workbookBytes('fake xlsx bytes'));
 

@@ -16,11 +16,11 @@ handed to `run-perf.sh` unchanged, so the two forms below are the same command.
 ```bash
 cargo perf                            # full suite, 5 repeats + a discarded warm-up
 cargo perf --skip-build               # reuse the :test images
-cargo perf --grep "D3"                # one scenario
+PERF_ONLY=D3 cargo perf                 # one scenario
 cargo perf --grep "@smoke"            # the quick lane
 
 PERF_SCALE=smoke PERF_REPEATS=1 cargo perf --skip-build   # does it still work?
-PERF_TRACE=1 cargo perf --grep "D3"                       # + a Chrome trace
+PERF_ONLY=D3 PERF_TRACE=1 cargo perf                     # + a Chrome trace
 PERF_SCALE=full cargo perf                                # the design doc's sizes
 ```
 
@@ -28,7 +28,7 @@ Or the script directly, which is what `cargo perf` runs:
 
 ```bash
 cd e2e
-./scripts/run-perf.sh --grep "D3"
+PERF_ONLY=D3 ./scripts/run-perf.sh
 ```
 
 Artifacts land under `$RUN_DIR/perf/`:
@@ -50,6 +50,7 @@ Artifacts land under `$RUN_DIR/perf/`:
 | `PERF_TOLERANCE` | `0.2` | How far over baseline a metric may drift |
 | `PERF_UNSTABLE_CV` | `0.15` | Above this coefficient of variation a metric is quarantined |
 | `PERF_MACHINE` | derived | Pins the baseline key; set it on a CI runner |
+| `PERF_ONLY` | unset | Scenario ids to run, such as `D2,D7`; the rest are skipped |
 | `PERF_TRACE` | unset | `1` emits a Chrome trace for the last repeat of each scenario |
 
 The scale name, throttle rate and machine class are all part of the baseline key, so a `smoke` run

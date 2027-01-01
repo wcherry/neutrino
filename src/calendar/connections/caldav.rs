@@ -1,6 +1,6 @@
-//! Apple iCloud CalDAV client.
+//! CalDAV client for the providers that offer nothing better: Apple iCloud and Yahoo.
 //!
-//! Uses HTTP Basic auth against iCloud's CalDAV server.
+//! Uses HTTP Basic auth, with an app password the user makes in their account's settings.
 //! Stores the base64-encoded "username:password" in the connection's access_token field.
 use crate::calendar::events::availability::Availability;
 use crate::shared::ApiError;
@@ -11,7 +11,8 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use url::Url;
 
-pub const DEFAULT_CALDAV_URL: &str = "https://caldav.icloud.com";
+pub const ICLOUD_URL: &str = "https://caldav.icloud.com";
+pub const YAHOO_URL: &str = "https://caldav.calendar.yahoo.com";
 
 /// Encode credentials into the token stored in `access_token`.
 pub fn encode_credentials(username: &str, password: &str) -> String {
@@ -19,7 +20,6 @@ pub fn encode_credentials(username: &str, password: &str) -> String {
 }
 
 /// Decode stored credentials back to (username, password).
-#[allow(dead_code)]
 pub fn decode_credentials(token: &str) -> Option<(String, String)> {
     let decoded = String::from_utf8(B64.decode(token).ok()?).ok()?;
     let (user, pass) = decoded.split_once(':')?;
@@ -125,18 +125,105 @@ const CALENDARS_PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   </d:prop>
 </d:propfind>"#;
 
+/// What a sync read.
+pub struct Fetched {
+    pub events: Vec<CalDavEvent>,
+    /// The times asked for. An event outside them isn't in `events` and still exists.
+    pub from: NaiveDateTime,
+    pub until: NaiveDateTime,
+    /// Every calendar answered and every event in the answers was understood, so an event that
+    /// should be in `events` and isn't has been deleted.
+    pub complete: bool,
+}
+
 /// Every event in the account's event calendars, a year back and two ahead.
+pub async fn fetch_events(
+    http: &reqwest::Client,
+    caldav_url: &str,
+    access_token: &str,
+    home: Option<Url>,
+) -> Result<Fetched, ApiError> {
+    let calendars = find_calendars(http, caldav_url, access_token, home).await?;
+    let now = Utc::now().naive_utc();
+    let mut out = Fetched {
+        events: Vec::new(),
+        from: now - chrono::Duration::days(365),
+        until: now + chrono::Duration::days(730),
+        complete: !calendars.is_empty(),
+    };
+
+    // One calendar failing (a subscription whose source is down) doesn't lose the others; all of
+    // them failing is a failed sync.
+    let mut failure = None;
+    let mut fetched = 0usize;
+    for calendar in &calendars {
+        match report_events(http, calendar, access_token, out.from, out.until).await {
+            Ok(blocks) => {
+                fetched += 1;
+                for block in blocks {
+                    let events = parse_ical_blocks(std::slice::from_ref(&block));
+                    out.complete &= events.len() == block.matches("BEGIN:VEVENT").count();
+                    out.events.extend(events);
+                }
+            }
+            Err(e) => {
+                tracing::warn!("CalDAV REPORT on {} failed: {}", calendar.path(), e.message);
+                out.complete = false;
+                failure = Some(e);
+            }
+        }
+    }
+    match failure {
+        Some(e) if fetched == 0 => Err(e),
+        _ => Ok(out),
+    }
+}
+
+/// Yahoo's calendar home for `username`. It names the home itself when asked; this is where to
+/// look when it doesn't.
+pub fn yahoo_home(server: &str, username: &str) -> Option<Url> {
+    let mut url = Url::parse(server).ok()?;
+    url.path_segments_mut()
+        .ok()?
+        .clear()
+        .extend(["dav", username, "Calendar", ""]);
+    Some(url)
+}
+
+/// The account's event calendars: found by walking from `caldav_url`, or else in `home`.
 ///
+/// A refused password is the answer whichever way they are looked for, so only other failures and
+/// an empty list are worth the second look.
+pub async fn find_calendars(
+    http: &reqwest::Client,
+    caldav_url: &str,
+    access_token: &str,
+    home: Option<Url>,
+) -> Result<Vec<Url>, ApiError> {
+    let walked = walk_to_calendars(http, caldav_url, access_token).await;
+    let look_again = match &walked {
+        Ok(found) => found.is_empty(),
+        Err(e) => e.code != PASSWORD_REFUSED,
+    };
+    match home {
+        Some(home) if look_again => {
+            let listing = propfind(http, &home, "1", CALENDARS_PROPFIND, access_token).await?;
+            Ok(event_calendars(&listing, &home))
+        }
+        _ => walked,
+    }
+}
+
 /// CalDAV is a walk, not one request: the server root names the user's principal, the principal
 /// names the calendar home (on iCloud, a different host), and the home lists the calendars. Events
 /// are asked of each calendar in turn — the home itself is not a calendar, and iCloud answers a
 /// REPORT on it with 403. A server that leaves out a step is taken at its word that the URL in
 /// hand is already the next one, so a URL pointing straight at a principal or home still works.
-pub async fn fetch_events(
+async fn walk_to_calendars(
     http: &reqwest::Client,
     caldav_url: &str,
     access_token: &str,
-) -> Result<Vec<CalDavEvent>, ApiError> {
+) -> Result<Vec<Url>, ApiError> {
     let base = Url::parse(caldav_url).map_err(|_| ApiError::bad_request("Invalid CalDAV URL"))?;
 
     let root = propfind(http, &base, "0", PRINCIPAL_PROPFIND, access_token).await?;
@@ -148,28 +235,7 @@ pub async fn fetch_events(
     let listing = propfind(http, &home, "1", CALENDARS_PROPFIND, access_token).await?;
     let calendars = event_calendars(&listing, &home);
     tracing::info!("CalDAV: {} event calendars under {}", calendars.len(), home.path());
-
-    // One calendar failing (a subscription whose source is down) doesn't lose the others; all of
-    // them failing is a failed sync.
-    let mut events = Vec::new();
-    let mut failure = None;
-    let mut fetched = 0usize;
-    for calendar in &calendars {
-        match report_events(http, calendar, access_token).await {
-            Ok(blocks) => {
-                fetched += 1;
-                events.extend(parse_ical_blocks(&blocks));
-            }
-            Err(e) => {
-                tracing::warn!("CalDAV REPORT on {} failed: {}", calendar.path(), e.message);
-                failure = Some(e);
-            }
-        }
-    }
-    match failure {
-        Some(e) if fetched == 0 => Err(e),
-        _ => Ok(events),
-    }
+    Ok(calendars)
 }
 
 async fn propfind(
@@ -199,14 +265,11 @@ async fn report_events(
     http: &reqwest::Client,
     calendar_url: &Url,
     access_token: &str,
+    from: NaiveDateTime,
+    until: NaiveDateTime,
 ) -> Result<Vec<String>, ApiError> {
-    let now = Utc::now();
-    let start = (now - chrono::Duration::days(365))
-        .format("%Y%m%dT%H%M%SZ")
-        .to_string();
-    let end = (now + chrono::Duration::days(730))
-        .format("%Y%m%dT%H%M%SZ")
-        .to_string();
+    let start = from.format("%Y%m%dT%H%M%SZ").to_string();
+    let end = until.format("%Y%m%dT%H%M%SZ").to_string();
 
     let xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
@@ -263,7 +326,9 @@ async fn read_multistatus(
             body.chars().take(500).collect::<String>()
         );
         return Err(match status.as_u16() {
-            401 => caldav_error(
+            401 => ApiError::new(
+                502,
+                PASSWORD_REFUSED,
                 "The calendar server no longer accepts the saved password; reconnect the account",
             ),
             code => caldav_error(format!("The calendar server refused the request (HTTP {code})")),
@@ -274,6 +339,9 @@ async fn read_multistatus(
         caldav_error("The calendar server sent a response that could not be read")
     })
 }
+
+/// The code of a 401 from the calendar server, which connecting tells apart from any other failure.
+pub const PASSWORD_REFUSED: &str = "CALDAV_PASSWORD_REFUSED";
 
 fn caldav_error(message: impl Into<String>) -> ApiError {
     ApiError::new(502, "CALDAV_ERROR", message)

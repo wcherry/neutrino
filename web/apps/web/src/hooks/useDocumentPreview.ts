@@ -10,7 +10,7 @@
  * autosave loop does not upload a JPEG every three seconds.
  *
  * Rendering is the editor's (`render`, see `lib/documentPreview.ts`) and runs
- * when the browser is idle, one at a time: a signature that changes again
+ * once typing pauses and the browser is idle, one at a time: a signature that changes again
  * while a render is in flight is picked up by one more render after it, never
  * by two at once. A preview is a nicety — every failure is logged and dropped,
  * and the signature is rolled back so the next save tries again.
@@ -51,6 +51,21 @@ function whenIdle(run: () => void): void {
   }
 }
 
+/** How long the user has to have stopped typing or clicking, and the longest that can put a picture off. */
+const QUIET_MS = 1_000;
+const MAX_PUT_OFF_MS = 30_000;
+
+let lastInput = -Infinity;
+const noteInput = () => { lastInput = performance.now(); };
+
+/** An autosave lands while the user is still writing, and copying the page would hold up their keys. */
+function whenQuiet(run: () => void, since = performance.now()): void {
+  const now = performance.now();
+  const wait = lastInput + QUIET_MS - now;
+  if (wait <= 0 || now - since >= MAX_PUT_OFF_MS) whenIdle(run);
+  else setTimeout(() => whenQuiet(run, since), wait);
+}
+
 export function useDocumentPreview(
   fileId: string | null | undefined,
   options: DocumentPreviewOptions,
@@ -61,6 +76,16 @@ export function useDocumentPreview(
     renderRef.current = options.render;
     canEditRef.current = options.canEdit ?? true;
   });
+
+  useEffect(() => {
+    const options = { capture: true, passive: true };
+    window.addEventListener('input', noteInput, options);
+    window.addEventListener('pointerdown', noteInput, options);
+    return () => {
+      window.removeEventListener('input', noteInput, options);
+      window.removeEventListener('pointerdown', noteInput, options);
+    };
+  }, []);
 
   // What the stored preview shows; null until the editor says.
   const shownRef = useRef<string | null>(null);
@@ -80,7 +105,7 @@ export function useDocumentPreview(
       // Claimed up front so a save landing mid-render does not queue a
       // second render of the same page.
       shownRef.current = signature;
-      whenIdle(async () => {
+      whenQuiet(async () => {
         try {
           const image = await renderRef.current();
           if (!image) {

@@ -130,7 +130,7 @@ Deleting a file for good removes its whole directory and its history with it.
 
 | Client | Status |
 |--------|--------|
-| Web (installable PWA, works offline) | Shipped |
+| Web (installable PWA; Docs, Sheets and Notes edit offline) | Shipped |
 | macOS desktop — menu-bar app with a Finder File Provider extension | Shipped |
 | iOS — Notes, Docs | Shipped |
 | iOS — Drive | In development |
@@ -345,6 +345,4 @@ is at [`/self-host`](web/apps/web/src/app/self-host/page.tsx) in the running app
 
 ## Licence
 
-The site and the docs describe Neutrino as MIT licensed, but **no `LICENSE` file is
-committed yet** and GitHub reports no licence for the repository. Add one before
-relying on that claim.
+[MIT](LICENSE).

@@ -20,6 +20,11 @@ pub struct Config {
 
     // Drive storage
     pub storage_path: String,
+    /// Where scheduled backups and copies made before an upgrade go. Neither happens without it.
+    pub backup_dir: Option<std::path::PathBuf>,
+    /// Hours between scheduled backups; 0 for none.
+    pub backup_interval_hours: u64,
+    pub backup_keep: usize,
     pub max_upload_bytes: u64,
     /// How often to sweep upload staging files that never committed.
     pub temp_sweep_interval_secs: u64,
@@ -323,6 +328,9 @@ impl Config {
             jwt_refresh_expiry_secs,
             database_url,
             storage_path,
+            backup_dir: crate::backup::backup_dir(),
+            backup_interval_hours: crate::backup::env_number("BACKUP_INTERVAL_HOURS", 24)?,
+            backup_keep: crate::backup::env_number("BACKUP_KEEP", crate::backup::DEFAULT_KEEP as u64)?.max(1) as usize,
             max_upload_bytes,
             temp_sweep_interval_secs,
             temp_max_age_secs,

@@ -68,6 +68,7 @@ function baseProps(overrides: Partial<Props> = {}): Props {
         formatDisabled: false,
         isMerged: false,
         onMergeCells: vi.fn(),
+        offline: { kept: false, busy: false, toggle: vi.fn() },
         ...overrides,
     } as Props;
 }

@@ -63,6 +63,7 @@ type PlannedProps = {
     formatDisabled?: boolean;
     isMerged: boolean;
     onMergeCells: () => void;
+    offline: { kept: boolean; busy: boolean; toggle: () => Promise<void> };
 
     onInsertChart?: () => void;
 };
@@ -94,6 +95,7 @@ function baseProps(overrides: Partial<PlannedProps> = {}): PlannedProps {
         formatDisabled: false,
         isMerged: false,
         onMergeCells: vi.fn(),
+        offline: { kept: false, busy: false, toggle: vi.fn() },
 
         onInsertChart: undefined,
         ...overrides,

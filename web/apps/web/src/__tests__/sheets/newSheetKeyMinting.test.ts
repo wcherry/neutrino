@@ -21,7 +21,7 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const DEK = new Uint8Array(32).fill(9);
 
-const getFileMetadata = vi.fn();
+const getFileInfo = vi.fn();
 const readBytes = vi.fn();
 const driveAutosaveEncryptedBytes = vi.fn();
 const toastWarning = vi.fn();
@@ -47,7 +47,7 @@ vi.mock('@/lib/api', () => ({
   driveCreateEncryptedVersionBytes: vi.fn(),
   extractSheetText: () => '',
   storageApi: {
-    getFileMetadata: (...a: unknown[]) => getFileMetadata(...a),
+    getFileInfo: (...a: unknown[]) => getFileInfo(...a),
     downloadFile: vi.fn(),
   },
   filesystemApi: { updateFile: vi.fn() },
@@ -127,7 +127,7 @@ beforeEach(() => {
   // Locked by default; the tests below that hold a key mint one.
   mintedDek = null;
   mint = Promise.resolve();
-  getFileMetadata.mockResolvedValue({ id: 'file-1', name: 'Untitled spreadsheet.xlsx', mimeType: XLSX_MIME });
+  getFileInfo.mockResolvedValue({ id: 'file-1', name: 'Untitled spreadsheet.xlsx', mimeType: XLSX_MIME });
   // What `driveReadBytes` reports for a file whose body was never written.
   readBytes.mockResolvedValue(new Uint8Array(0));
 });

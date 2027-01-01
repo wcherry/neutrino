@@ -41,6 +41,12 @@ pub struct FolderResponse {
     pub updated_at: NaiveDateTime,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListFoldersResponse {
+    pub folders: Vec<FolderResponse>,
+}
+
 impl From<FolderRecord> for FolderResponse {
     fn from(f: FolderRecord) -> Self {
         FolderResponse {
