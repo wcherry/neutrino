@@ -10,7 +10,7 @@ use crate::relay::protocol::{
     ClientMessage, MAX_AWARENESS_B64, MAX_PENDING, MAX_UPDATE_B64, ServerMessage, WireUpdate,
     is_base64,
 };
-use crate::relay::repository::{Catchup, RelayRepository};
+use crate::relay::repository::{Catchup, RelayRepository, Started};
 use crate::relay::state::{Access, Broadcast, RelayAccess, RelayState, Room};
 use crate::shared::TokenService;
 
@@ -73,7 +73,7 @@ pub async fn relay_ws(
     };
     let user_id = claims.sub;
 
-    // One answer for "no file", "not a list" and "not yours", as the file endpoints give.
+    // One answer for "no file", "not a relayed kind" and "not yours", as the file endpoints give.
     let checker = access.get_ref().clone();
     let (u, f) = (user_id.clone(), file_id.clone());
     let initial = match web::block(move || checker.check(&u, &f)).await? {
@@ -98,6 +98,7 @@ pub async fn relay_ws(
         user_id,
         access: initial,
         checked_at: Instant::now(),
+        epoch: 0,
         delivered: None,
         session,
         state: state.get_ref().clone(),
@@ -113,6 +114,9 @@ struct Connection {
     user_id: String,
     access: Access,
     checked_at: Instant,
+    /// The epoch the client last said `hello` with: 0 until then, which is the epoch of every file
+    /// that has no others.
+    epoch: i64,
     /// The newest update this socket has delivered from the log or from another socket, once the
     /// client has said `hello`. Broadcasts at or below it are already with the client.
     delivered: Option<i64>,
@@ -195,9 +199,44 @@ impl Connection {
                 .await;
         };
         match msg {
-            ClientMessage::Hello { since } => {
+            ClientMessage::Hello { since, epoch } => {
                 let since = since.max(0);
-                let reply = match self.db(move |r, f| r.since(f, since)).await {
+                self.epoch = epoch;
+                self.delivered = None;
+                if epoch > 0 && self.may_write().await? {
+                    // Under the lock updates are numbered under, so that no socket hears an update
+                    // of the new epoch before it hears that the old one is over.
+                    let room = room.clone();
+                    let started = self
+                        .db(move |r, f| {
+                            let _order = room.order.lock().unwrap_or_else(|p| p.into_inner());
+                            let started = r.start_epoch(f, epoch)?;
+                            if started == Started::New {
+                                let _ = room.tx.send(Broadcast {
+                                    from_conn: conn_id,
+                                    seq: None,
+                                    epoch,
+                                    text: None,
+                                });
+                            }
+                            Ok(started)
+                        })
+                        .await;
+                    match started {
+                        Ok(Started::New | Started::Already) => {}
+                        Ok(Started::NotYet) => {
+                            return self
+                                .send(&ServerMessage::error(
+                                    "BAD_EPOCH",
+                                    "The file has no such version",
+                                    None,
+                                ))
+                                .await;
+                        }
+                        Err(e) => return self.internal(e, None).await,
+                    }
+                }
+                let reply = match self.db(move |r, f| r.since(f, epoch, since)).await {
                     Ok(Catchup::Updates { updates, head }) => {
                         self.delivered = Some(head);
                         ServerMessage::Sync {
@@ -212,6 +251,7 @@ impl Connection {
                         compacted_through,
                         head,
                     },
+                    Ok(Catchup::Superseded { epoch }) => ServerMessage::Epoch { epoch },
                     Err(e) => return self.internal(e, None).await,
                 };
                 self.send(&reply).await
@@ -253,10 +293,12 @@ impl Connection {
                 // lock is held for as long, so neither may sit on an async worker.
                 let room = room.clone();
                 let user = self.user_id.clone();
+                let epoch = self.epoch;
                 let appended = self
                     .db(move |r, f| {
                         let _order = room.order.lock().unwrap_or_else(|p| p.into_inner());
-                        r.append(f, &user, data.as_bytes()).map(|seq| {
+                        let seq = r.append(f, epoch, &user, data.as_bytes())?;
+                        if let Some(seq) = seq {
                             let text = ServerMessage::Update(WireUpdate {
                                 seq,
                                 from: user.clone(),
@@ -266,14 +308,16 @@ impl Connection {
                             let _ = room.tx.send(Broadcast {
                                 from_conn: conn_id,
                                 seq: Some(seq),
-                                text: text.into(),
+                                epoch,
+                                text: Some(text.into()),
                             });
-                            seq
-                        })
+                        }
+                        Ok(seq)
                     })
                     .await;
                 match appended {
-                    Ok(seq) => self.send(&ServerMessage::Ack { id, seq }).await,
+                    Ok(Some(seq)) => self.send(&ServerMessage::Ack { id, seq }).await,
+                    Ok(None) => self.wrong_epoch(Some(id)).await,
                     Err(e) => self.internal(e, Some(id)).await,
                 }
             }
@@ -287,8 +331,10 @@ impl Connection {
                         ))
                         .await;
                 }
-                match self.db(move |r, f| r.compact(f, through)).await {
-                    Ok(through) => self.send(&ServerMessage::Compacted { through }).await,
+                let epoch = self.epoch;
+                match self.db(move |r, f| r.compact(f, epoch, through)).await {
+                    Ok(Some(through)) => self.send(&ServerMessage::Compacted { through }).await,
+                    Ok(None) => self.wrong_epoch(None).await,
                     Err(e) => self.internal(e, None).await,
                 }
             }
@@ -311,7 +357,8 @@ impl Connection {
                 let _ = room.tx.send(Broadcast {
                     from_conn: conn_id,
                     seq: None,
-                    text: text.into(),
+                    epoch: self.epoch,
+                    text: Some(text.into()),
                 });
                 Ok(())
             }
@@ -343,10 +390,37 @@ impl Connection {
         .await
     }
 
-    /// Pass another socket's message on, unless this client has not said `hello` yet (it will get
-    /// the update from the log) or already has it.
+    /// The log is on another epoch than this client. A new `hello` tells it which, or, if the file
+    /// was rewritten and the client has the new content, starts that one.
+    async fn wrong_epoch(&mut self, id: Option<String>) -> Result<(), End> {
+        self.send(&ServerMessage::error(
+            "WRONG_EPOCH",
+            "The live copy has changed; say hello again",
+            id,
+        ))
+        .await
+    }
+
+    /// Tell the client its copy has been replaced, and send it nothing more until it says `hello`.
+    async fn superseded(&mut self, epoch: i64) -> Result<(), End> {
+        self.delivered = None;
+        self.send(&ServerMessage::Epoch { epoch }).await
+    }
+
+    /// Pass another socket's message on, unless it belongs to another epoch, this client has not
+    /// said `hello` yet (it will get the update from the log) or it already has it.
     async fn forward(&mut self, b: Broadcast, conn_id: u64) -> Result<(), End> {
         if b.from_conn == conn_id {
+            return Ok(());
+        }
+        let Some(text) = b.text else {
+            // Someone who has not said `hello` is told when they do.
+            return match self.delivered {
+                Some(_) if self.epoch < b.epoch => self.superseded(b.epoch).await,
+                _ => Ok(()),
+            };
+        };
+        if b.epoch != self.epoch {
             return Ok(());
         }
         match (b.seq, self.delivered) {
@@ -356,7 +430,7 @@ impl Connection {
             (None, _) => {}
         }
         self.session
-            .text(b.text.to_string())
+            .text(text.to_string())
             .await
             .map_err(|_| End::Gone)
     }
@@ -366,7 +440,8 @@ impl Connection {
         let Some(since) = self.delivered else {
             return Ok(());
         };
-        match self.db(move |r, f| r.since(f, since)).await {
+        let epoch = self.epoch;
+        match self.db(move |r, f| r.since(f, epoch, since)).await {
             Ok(Catchup::Updates { updates, .. }) => {
                 for u in updates {
                     self.delivered = Some(u.seq);
@@ -385,6 +460,7 @@ impl Connection {
                 })
                 .await
             }
+            Ok(Catchup::Superseded { epoch }) => self.superseded(epoch).await,
             Err(e) => self.internal(e, None).await,
         }
     }

@@ -1,6 +1,6 @@
 # Plan: Docs and Diagrams on the encrypted relay (#382)
 
-Status: approved 2026-12-29. Part 1 is done; parts 2 to 4 are to do. Builds on #381 (PR #411).
+Status: approved 2026-12-29. Parts 1 and 2 are done; parts 3 and 4 are to do. Builds on #381 (PR #411).
 
 ## Goal
 The server only ever receives and stores ciphertext for live document content, and no old readable
@@ -46,8 +46,12 @@ files and don't use live editing.
 - Add an **epoch** to the relay log: which starting copy its updates build on. Additive; Lists is
   unchanged. A file rewritten elsewhere starts a new epoch, and sockets on the old one are told to
   reload. Without this, updates would refer to text the new file doesn't have.
+  The epoch is the file version the live state started from; the rules clients must follow are in
+  `agent_docs/lists-app.md`, "Epochs".
 - Remove a file's relay rows when its account is purged (`worker/src/purge.rs`); they are left
-  behind today.
+  behind today. The same goes for deleting a file for good and emptying the trash, which also left
+  the readable `doc_yjs_state` and `diagram_yjs_state` rows. Migration `00168` clears those already
+  left behind.
 
 ### PR 3: Diagrams (web)
 - Hold shapes, connectors and pages as separate live fields, as Lists does with items, so edits to

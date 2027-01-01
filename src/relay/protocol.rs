@@ -2,7 +2,10 @@
 //! bytes the client encrypted with the file's key; the server neither decodes nor inspects them.
 //!
 //! Client → server:
-//! - `{"t":"hello","since":N}`: start (or resume) after update N. Answered with `sync` or `gap`.
+//! - `{"t":"hello","since":N,"epoch":E}`: start (or resume) after update N. Answered with `sync`,
+//!   `gap` or `epoch`. `epoch` is the file version the sender's live state was started from, and
+//!   may be left out (0) for a kind of file only ever written through live editing, as lists are.
+//!   An editor whose epoch is newer than the log's starts the log again from it.
 //! - `{"t":"update","id":"c1","data":"…"}`: append an update. Answered with `ack` (its number);
 //!   every other socket on the file receives it as `update`.
 //! - `{"t":"compact","through":N}`: the sender has saved a snapshot holding every update up to N,
@@ -14,6 +17,9 @@
 //! - `{"t":"sync","updates":[{"seq":1,"from":"user","data":"…"}],"head":H}`
 //! - `{"t":"gap","compactedThrough":C,"head":H}`: the updates after `since` are partly gone;
 //!   reload the snapshot (it holds them) and say `hello` again from its number.
+//! - `{"t":"epoch","epoch":E}`: the file was rewritten outside live editing, and the live state
+//!   everyone builds on now started from version E. Nothing more arrives for the old one: load the
+//!   file again, then say `hello`.
 //! - `{"t":"ack","id":"c1","seq":S}`
 //! - `{"t":"update","seq":S,"from":"user","data":"…"}`
 //! - `{"t":"compacted","through":C}`
@@ -22,8 +28,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The largest single update accepted, in base64 characters (about 1 MiB of ciphertext). A list
-/// edit is a few hundred bytes; this only stops a client using the log as bulk storage.
+/// The largest single update accepted, in base64 characters (about 1 MiB of ciphertext). An
+/// ordinary edit is a few hundred bytes; this only stops a client using the log as bulk storage.
 pub const MAX_UPDATE_B64: usize = 1_400_000;
 /// The largest awareness payload, in base64 characters.
 pub const MAX_AWARENESS_B64: usize = 16_384;
@@ -34,10 +40,21 @@ pub const MAX_PENDING: i64 = 5_000;
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(tag = "t", rename_all = "camelCase")]
 pub enum ClientMessage {
-    Hello { since: i64 },
-    Update { id: String, data: String },
-    Compact { through: i64 },
-    Awareness { data: String },
+    Hello {
+        since: i64,
+        #[serde(default)]
+        epoch: i64,
+    },
+    Update {
+        id: String,
+        data: String,
+    },
+    Compact {
+        through: i64,
+    },
+    Awareness {
+        data: String,
+    },
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq, Clone)]
@@ -58,6 +75,9 @@ pub enum ServerMessage {
     Gap {
         compacted_through: i64,
         head: i64,
+    },
+    Epoch {
+        epoch: i64,
     },
     Ack {
         id: String,
@@ -110,7 +130,11 @@ mod tests {
         let parse = |s: &str| serde_json::from_str::<ClientMessage>(s).unwrap();
         assert_eq!(
             parse(r#"{"t":"hello","since":4}"#),
-            ClientMessage::Hello { since: 4 }
+            ClientMessage::Hello { since: 4, epoch: 0 }
+        );
+        assert_eq!(
+            parse(r#"{"t":"hello","since":4,"epoch":7}"#),
+            ClientMessage::Hello { since: 4, epoch: 7 }
         );
         assert_eq!(
             parse(r#"{"t":"update","id":"a","data":"AAAA"}"#),
@@ -144,6 +168,10 @@ mod tests {
             })
             .to_text(),
             r#"{"t":"update","seq":2,"from":"u","data":"AA=="}"#
+        );
+        assert_eq!(
+            ServerMessage::Epoch { epoch: 7 }.to_text(),
+            r#"{"t":"epoch","epoch":7}"#
         );
         assert_eq!(
             ServerMessage::error("FORBIDDEN", "Edit access required", None).to_text(),

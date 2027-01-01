@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
 use crate::drive::permissions::service::PermissionsService;
-use crate::drive::storage::native_types::LIST;
+use crate::drive::storage::native_types::{DIAGRAM, DOCX, DOTX, LIST};
 use crate::drive::storage::service::StorageService;
 use crate::shared::live_access::FileAccess;
 use crate::shared::ApiError;
@@ -20,7 +20,10 @@ pub struct Broadcast {
     /// The update's number, for messages that carry one: a socket that falls behind the channel
     /// catches up from the log after the last one it delivered.
     pub seq: Option<i64>,
-    pub text: Arc<str>,
+    /// The epoch the message belongs to. Only sockets on the same one can make sense of it.
+    pub epoch: i64,
+    /// `None` says that `epoch` has just started, and every other one is over.
+    pub text: Option<Arc<str>>,
 }
 
 pub struct Room {
@@ -73,9 +76,10 @@ impl RelayState {
     }
 }
 
-/// The file kinds the relay serves. A list is the only one so far; another app joins by being
-/// added here and following the snapshot rules in agent_docs/lists-app.md.
-const RELAYED_MIME_TYPES: &[&str] = &[LIST];
+/// The file kinds the relay serves: lists, diagrams (which can also be saved as an SVG) and
+/// documents. Another app joins by being added here and following the snapshot and epoch rules in
+/// agent_docs/lists-app.md.
+const RELAYED_MIME_TYPES: &[&str] = &[LIST, DIAGRAM, "image/svg+xml", DOCX, DOTX];
 
 /// Answers "may this user use the relay for this file, and how?" from Drive's own rules, so
 /// sharing and unsharing a file governs its live channel exactly as it governs its body.

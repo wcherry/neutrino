@@ -131,7 +131,7 @@ version guard's conflict is dropped before the merge, so if the merge fails the 
 again and merges again. Only the user's own edits mark the list dirty, so an open list does not
 save on every keystroke someone else makes.
 
-### The relay (`src/relay/`, migration `00164`)
+### The relay (`src/relay/`, migrations `00164` and `00168`)
 
 `GET /api/v1/relay/{fileId}?token=<jwt>` upgrades to a WebSocket of JSON text frames. Every
 `data` field is base64 of `encryptFile(kind ‖ payload, fileKey)`, the existing v0 secretstream
@@ -141,13 +141,13 @@ change to read these frames. They must use this envelope when they edit lists.
 
 | Client → server | Answer |
 |---|---|
-| `{"t":"hello","since":N}` | `sync` (every update after N, and `head`) or `gap` |
+| `{"t":"hello","since":N,"epoch":E}` | `sync` (every update after N, and `head`), `gap` or `epoch`. Lists leave `epoch` out |
 | `{"t":"update","id":"c1","data":…}` | `ack` with its `seq`; the other sockets get `update` |
 | `{"t":"compact","through":N}` | `compacted`; updates ≤ N are deleted |
 | `{"t":"awareness","data":…}` | relayed to the other sockets as `awareness` with `conn` and `from`; never stored |
 
 The server's `relay_updates` table stores `(file_id, seq, sender_id, ciphertext)`, and
-`relay_heads` stores `(last_seq, compacted_through)` per file. Updates are numbered and broadcast
+`relay_heads` stores `(last_seq, compacted_through, epoch)` per file. Updates are numbered and broadcast
 under one per-file lock, so every socket sees them in log order. A socket that falls behind the
 broadcast channel is resent from the log. Every database call runs on the blocking pool, the
 per-file lock included, so a write waiting on SQLite's busy timeout never stalls an async worker.
@@ -158,8 +158,9 @@ leave a hole that should have been a `gap`.
   read-only. A socket re-reads access every minute, and before a write if its last check is more
   than 5 s old. Losing access closes the socket with code 1008, which the client takes as final.
   A check that fails (a database error) is not a refusal: it answers 503 at connect, and closes an
-  open socket with 1011, and the client reconnects. Only `application/x-neutrino-list`
-  files are relayed. Another kind joins through `RELAYED_MIME_TYPES` in `src/relay/state.rs`.
+  open socket with 1011, and the client reconnects. Lists, diagrams (SVG ones too) and Word
+  documents and templates are relayed; only Lists uses it so far (issue #382). Another kind joins
+  through `RELAYED_MIME_TYPES` in `src/relay/state.rs`.
 - **Limits**: 1 MiB per update and 16 KiB per presence message. Writes are refused (`LOG_FULL`)
   at 5,000 updates that have not been compacted, until a client compacts.
 - **Gaps**: a `hello` from below `compacted_through` gets `gap`. The client reloads the body,
@@ -168,13 +169,35 @@ leave a hole that should have been a `gap`.
   reconnects with backoff.
 - **Errors**: `INTERNAL` (the server could not read or store) is temporary. The client keeps the
   update, reconnects with a backoff that a sync does not reset, and resends the outbox once synced.
-  `LOG_FULL` keeps the update until `compacted`. Any other refusal of an update is final.
+  `LOG_FULL` keeps the update until `compacted`. `WRONG_EPOCH` means "say `hello` again" (below). Any other refusal of an update is final.
 - **Compaction** is client-side, because only clients can read state. A client compacts through
   `seq` after every successful save, since the body it just saved holds every update up to `seq`.
 
-Rows of a deleted file are inert, because every socket checks access to a live file first. Like
-`doc_yjs_state`, they are not yet removed when a file is purged; that cleanup belongs with the
-purge, for all of these tables.
+A file deleted for good takes its rows with it (`delete_live_rows` in
+`src/drive/filesystem/repository.rs`), and so does a purged account (`worker/src/purge.rs`).
+
+#### Epochs
+
+Lists are only ever written through live editing. A document or diagram can also be rewritten by a
+phone, a synced folder, Word, or restoring a version. Updates made to the old content mean nothing
+on top of the new one, so each log belongs to an **epoch**: the file's `contentVersion` when its
+live state was started from the plain content. Everybody who opens the same rewritten file works out
+the same number, with nothing to agree on first.
+
+- A client saves its epoch and the `contentVersion` it expects its save to get (the current one plus
+  one, as every content write adds one) inside the encrypted body. On opening, a body whose recorded
+  version isn't the file's was written by something else, or has no live state: the client starts a
+  fresh one, and its epoch is the file's version. Otherwise it carries on with the recorded epoch.
+- An editor's `hello` with a later epoch than the log's empties the log, starts it from 1 again, and
+  sends `{"t":"epoch","epoch":E}` to the sockets on the old one. They get nothing more until they
+  have loaded the file again and said `hello`. The epoch can't be later than the file's version
+  (`BAD_EPOCH`), and never goes back.
+- A viewer's `hello` with a later epoch starts nothing. The viewer gets an empty `sync`, and hears
+  updates once an editor starts that epoch.
+- An update or `compact` from a socket on another epoch is refused with `WRONG_EPOCH`. Presence is
+  only passed between sockets on the same one.
+- Updates of the old epoch that no saved body holds are dropped with it. The browser that made them
+  still has them, and its next save is refused as stale, so the client must handle them there.
 
 ### The client (`apps/web/src/lib/relayClient.ts`)
 
