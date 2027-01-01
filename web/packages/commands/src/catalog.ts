@@ -101,6 +101,8 @@ export const COMMANDS = [
 
   // ── Slides ────────────────────────────────────────────────────────────────
   { id: 'slides.save', title: 'Save', app: 'slides', defaultKeys: ['Mod+S'], whileTyping: 'run' },
+  { id: 'slides.undo', title: 'Undo', app: 'slides', defaultKeys: UNDO },
+  { id: 'slides.redo', title: 'Redo', app: 'slides', defaultKeys: REDO },
   { id: 'slides.element.delete', title: 'Delete the selected element', app: 'slides', defaultKeys: DELETE },
   { id: 'slides.present.next', title: 'Next slide (presenting)', app: 'slides', defaultKeys: ['ArrowRight', 'ArrowDown', 'Space'], palette: false },
   { id: 'slides.present.previous', title: 'Previous slide (presenting)', app: 'slides', defaultKeys: ['ArrowLeft', 'ArrowUp'], palette: false },

@@ -17,6 +17,8 @@ import styles from './MenuBar.module.css';
 
 const SHORTCUTS = [
   { action: 'Save',                       keys: ['Ctrl', 'S'] },
+  { action: 'Undo',                       keys: ['Ctrl', 'Z'] },
+  { action: 'Redo',                       keys: ['Ctrl', 'Shift', 'Z'] },
   { action: 'Delete selected element',    keys: ['Delete'] },
   { action: 'Next slide (presenting)',    keys: ['→'] },
   { action: 'Previous slide (presenting)', keys: ['←'] },
@@ -98,6 +100,11 @@ export interface HamburgerMenuProps {
   onShare: () => void;
   // Office mode (issue #43) — true when this file is a raw .pptx being edited
   // in place rather than a native Neutrino presentation.
+  // Edit
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
   // Slide operations
   onNewSlide: () => void;
   onDuplicateSlide: () => void;
@@ -146,6 +153,10 @@ export function HamburgerMenu({
   onExportTemplate,
   onExportPdf,
   onShare,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
   onNewSlide,
   onDuplicateSlide,
   onDeleteSlide,
@@ -204,6 +215,14 @@ export function HamburgerMenu({
         },
         { kind: 'separator' },
         { kind: 'action', label: 'Share…',                              action: () => onShare() },
+      ],
+    },
+    {
+      kind: 'submenu',
+      label: 'Edit',
+      items: [
+        { kind: 'action', label: 'Undo', shortcut: 'Ctrl+Z', disabled: !canUndo, action: () => onUndo() },
+        { kind: 'action', label: 'Redo', shortcut: 'Ctrl+Shift+Z', disabled: !canRedo, action: () => onRedo() },
       ],
     },
     {
