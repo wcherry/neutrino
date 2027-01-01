@@ -175,8 +175,8 @@ export default function PrivacyPage() {
           images you link from other websites, load from those sites.
         </li>
         <li>
-          <strong>Software libraries.</strong> Some features load code or shape libraries from
-          unpkg.com and GitHub, which see your IP address when they do.
+          <strong>Shape libraries.</strong> Diagrams can load shape libraries from GitHub, which sees
+          your IP address when it does.
         </li>
       </ul>
       <p>

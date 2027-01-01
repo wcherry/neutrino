@@ -4,7 +4,7 @@ import { isHeic, toRenderableImageBlob } from '@/lib/heic';
 const heicTo = vi.fn(async (_opts: { blob: Blob; type: string }) =>
   new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }),
 );
-vi.mock('heic-to', () => ({ heicTo: (opts: { blob: Blob; type: string }) => heicTo(opts) }));
+vi.mock('heic-to/csp', () => ({ heicTo: (opts: { blob: Blob; type: string }) => heicTo(opts) }));
 
 /** Builds an ISO-BMFF `ftyp` box with the given major + compatible brands. */
 function ftypBlob(brands: string[], type = ''): Blob {

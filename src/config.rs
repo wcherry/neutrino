@@ -49,6 +49,10 @@ pub struct Config {
 
     pub web_dir: String,
 
+    /// Other sites whose pages may use the API (`CORS_ALLOWED_ORIGINS`, separated by commas).
+    /// The server's own pages and every Neutrino app work without it.
+    pub cors_allowed_origins: Vec<String>,
+
     /// Whether anyone may create an account (`PUBLIC_SIGNUP=open`, the default)
     /// or only someone holding an invite (`PUBLIC_SIGNUP=closed`). Admin-created
     /// accounts are unaffected.
@@ -286,6 +290,13 @@ impl Config {
 
         let web_dir = env::var("WEB_DIR").unwrap_or_else(|_| "web/apps/web/out".to_string());
 
+        let cors_allowed_origins = env::var("CORS_ALLOWED_ORIGINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|o| o.trim().to_string())
+            .filter(|o| !o.is_empty())
+            .collect();
+
         let public_signup_open = parse_public_signup(env::var("PUBLIC_SIGNUP").ok().as_deref())?;
 
         // Every path here has a default, so a variable that is missing — or
@@ -321,6 +332,7 @@ impl Config {
             public_url,
             internal_url,
             web_dir,
+            cors_allowed_origins,
             public_signup_open,
             email_verification: env::var("EMAIL_VERIFICATION").ok(),
         })

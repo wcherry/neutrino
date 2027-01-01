@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "postbuild": "node scripts/stamp-sw-build-id.mjs && node scripts/check-route-budgets.mjs",
+    "postbuild": "node scripts/stamp-sw-build-id.mjs && node scripts/join-inline-scripts.mjs && node scripts/check-route-budgets.mjs",
     "check:budgets": "node scripts/check-route-budgets.mjs",
     "start": "next start",
     "lint": "next lint",

@@ -56,7 +56,7 @@ vi.mock('../../app/(apps)/drive/PreviewModal.module.css', () => ({
 const heicTo = vi.fn(
   async (_opts: { blob: Blob; type: string }) => new Blob([bytes([0x89, 0x50])], { type: 'image/png' }),
 );
-vi.mock('heic-to', () => ({ heicTo: (opts: { blob: Blob; type: string }) => heicTo(opts) }));
+vi.mock('heic-to/csp', () => ({ heicTo: (opts: { blob: Blob; type: string }) => heicTo(opts) }));
 
 import { PreviewModal } from '../../app/(apps)/drive/PreviewModal';
 import type { FileItem } from '@/lib/api';

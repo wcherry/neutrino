@@ -16,6 +16,7 @@ pub mod logger;
 pub mod mail;
 pub mod pagination;
 pub mod presence_room;
+pub mod security_headers;
 
 pub use ai::{AiClient, AiCredentials};
 pub use api_error::ApiError;

@@ -102,11 +102,11 @@ test.describe('Pasting a Drawing selection', () => {
     // Nothing is inserted until a choice is made — the clipboard's own HTML image included.
     await expect(pictures(editor)).toHaveCount(0);
 
-    const saved = autosave(page);
     await page.getByTestId('paste-as-live-canvas-btn').click();
     const embed = editor.getByTestId('drawing-embed');
     await expect(embed.locator('canvas')).toBeVisible({ timeout: 15_000 });
-    await saved;
+    // Not the next save to go by: opening the document makes one of its own.
+    await expect(page.getByText('All changes saved')).toBeVisible({ timeout: 15_000 });
 
     await page.reload();
     await expect(page.locator('.ProseMirror').getByTestId('drawing-embed').locator('canvas'))

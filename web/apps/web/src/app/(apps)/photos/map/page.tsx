@@ -5,6 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Heading, Spinner } from '@neutrino/ui';
 import { MapPin } from 'lucide-react';
 import { photosApi, type MapPhotoItem } from '@/lib/api';
+import 'leaflet/dist/leaflet.css';
+import { bundleMarkers } from '@/lib/leafletIcons';
 import styles from './page.module.css';
 
 function formatDate(iso: string | null): string {
@@ -27,13 +29,7 @@ function PhotoMap({ items }: { items: MapPhotoItem[] }) {
     import('leaflet').then((L) => {
       if (!mapRef.current) return;
 
-      // Fix default icon paths for leaflet in Next.js
-      delete (L.Icon.Default.prototype as any)._getIconUrl;
-      L.Icon.Default.mergeOptions({
-        iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-        iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-        shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-      });
+      bundleMarkers(L);
 
       if (leafletMapRef.current) {
         leafletMapRef.current.remove();
@@ -51,15 +47,20 @@ function PhotoMap({ items }: { items: MapPhotoItem[] }) {
 
       items.forEach((item) => {
         const thumbSrc = `/api/v1/photos/${item.id}/thumbnail`;
-        const popupHtml = `
-          <div class="${styles.popup}">
-            <img src="${thumbSrc}" class="${styles.popupThumb}" alt="" onerror="this.style.display='none'" />
-            <div class="${styles.popupDate}">${formatDate(item.captureDate)}</div>
-          </div>
-        `;
+        const popup = document.createElement('div');
+        popup.className = styles.popup;
+        const thumb = document.createElement('img');
+        thumb.className = styles.popupThumb;
+        thumb.alt = '';
+        thumb.onerror = () => { thumb.style.display = 'none'; };
+        thumb.src = thumbSrc;
+        const date = document.createElement('div');
+        date.className = styles.popupDate;
+        date.textContent = formatDate(item.captureDate);
+        popup.append(thumb, date);
         L.marker([item.latitude, item.longitude])
           .addTo(map)
-          .bindPopup(popupHtml);
+          .bindPopup(popup);
         bounds.push([item.latitude, item.longitude]);
       });
 
@@ -90,12 +91,6 @@ export default function PhotoMapPage() {
 
   return (
     <div className={styles.page}>
-      {/* Leaflet CSS */}
-      <link
-        rel="stylesheet"
-        href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        crossOrigin=""
-      />
       <div className={styles.header}>
         <MapPin size={20} />
         <Heading level={1} size="xl">Photo Map</Heading>

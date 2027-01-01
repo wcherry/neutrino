@@ -74,7 +74,8 @@ export async function isHeic(blob: Blob): Promise<boolean> {
  * to a canvas. Throws if the file cannot be decoded.
  */
 export async function heicToPng(blob: Blob): Promise<Blob> {
-  const { heicTo } = await import('heic-to');
+  // The build that needs no `eval`, which the content policy doesn't allow.
+  const { heicTo } = await import('heic-to/csp');
   return heicTo({ blob, type: 'image/png' });
 }
 
