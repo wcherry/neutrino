@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Heading, Badge, SearchInput } from '@neutrino/ui';
 import { useUser } from '@neutrino/auth';
-import { loadKeyPair } from '@neutrino/e2e-crypto';
+import { loadKeyPair, subscribeToLockState } from '@neutrino/e2e-crypto';
 import { IndexEngine, type SearchResult } from '@neutrino/search';
 import { docTypeLabel, MIN_SEARCH_LENGTH } from '@/hooks/useClientSearch';
 import { useSearchIndexUpdates } from '@/hooks/useSearchIndexUpdates';
@@ -64,6 +64,14 @@ export default function SearchPage() {
   useSearchIndexUpdates(() => {
     if (queryRef.current.trim()) void handleSearch(queryRef.current);
   });
+
+  // Something typed before the keyring was unlocked found nothing; look again once it is.
+  useEffect(
+    () => subscribeToLockState(() => {
+      if (queryRef.current.trim()) void handleSearch(queryRef.current);
+    }),
+    [handleSearch],
+  );
 
   return (
     <div className={styles.page}>

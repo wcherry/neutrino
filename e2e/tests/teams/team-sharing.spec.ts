@@ -92,7 +92,9 @@ test.describe('What a team shares with its members', () => {
 
     // Members find it in the palette once their preferences are read again.
     await page.goto('/drive');
+    await expect(page.getByRole('button', { name: 'Search and commands' })).toBeVisible({ timeout: 15_000 });
     await page.keyboard.press('ControlOrMeta+k');
+    await expect(page.getByRole('combobox', { name: 'Search files and commands' })).toBeFocused();
     await page.keyboard.type('incident');
     await expect(page.getByRole('option', { name: /New incident report/ })).toBeVisible({ timeout: 10_000 });
   });

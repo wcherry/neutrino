@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, waitFor, act } from '@testing-library/react';
+import { render, waitFor, act, fireEvent } from '@testing-library/react';
 import React from 'react';
 
 import { createDocument, createRect } from '../../app/(apps)/drawing/editor/document/factory';
@@ -74,10 +74,11 @@ vi.mock('@neutrino/e2e-crypto', () => ({
 
 let dekNow: Uint8Array | null = DEK;
 let isNewEncryption = false;
+let dekResolved = true;
 vi.mock('@/hooks/useEncryptedDocumentContent', () => ({
   useEncryptedDocumentContent: () => ({
     dekRef: { get current() { return dekNow; } },
-    dekResolved: true,
+    dekResolved,
     isNewEncryption,
     awaitDek: () => Promise.resolve(dekNow),
     autosave: vi.fn(),
@@ -180,6 +181,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   dekNow = DEK;
   isNewEncryption = false;
+  dekResolved = true;
   getDrawing.mockResolvedValue({
     id: DRAWING_ID,
     title: 'Sketch',
@@ -271,6 +273,44 @@ describe('loading a drawing', () => {
     await findByText(/could not be decrypted/i);
     await new Promise((r) => setTimeout(r, 200));
     expect(autosaveEncryptedContent).not.toHaveBeenCalled();
+  });
+
+  /**
+   * A reload mounts the editor before the keyring is unlocked. A blank canvas opened then could be
+   * saved over the real drawing as soon as the key arrived.
+   */
+  it('opens nothing while locked, and the drawing once unlocked', async () => {
+    const { DrawingEditor } = await import('../../app/(apps)/drawing/editor/DrawingEditor');
+    dekNow = null;
+    const { rerender, findByText, findByTestId, queryByTestId } = render(<DrawingEditor />);
+    await findByText(/unlock your encryption key/i);
+    expect(queryByTestId('canvas')).toBeNull();
+
+    dekResolved = false;
+    rerender(<DrawingEditor />);
+    dekNow = DEK;
+    dekResolved = true;
+    rerender(<DrawingEditor />);
+    await findByTestId('canvas');
+    expect(readBytes).toHaveBeenCalledWith(DRAWING_ID);
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(autosaveEncryptedContent).not.toHaveBeenCalled();
+  });
+
+  it('keeps a rename when the key is resolved again', async () => {
+    const { DrawingEditor } = await import('../../app/(apps)/drawing/editor/DrawingEditor');
+    const { rerender, findByLabelText, getByLabelText } = render(<DrawingEditor />);
+    const title = await findByLabelText('Drawing title');
+    fireEvent.change(title, { target: { value: 'Renamed' } });
+
+    dekResolved = false;
+    rerender(<DrawingEditor />);
+    dekResolved = true;
+    rerender(<DrawingEditor />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+
+    expect(getByLabelText('Drawing title')).toHaveProperty('value', 'Renamed');
+    expect(getDrawing).toHaveBeenCalledTimes(1);
   });
 });
 

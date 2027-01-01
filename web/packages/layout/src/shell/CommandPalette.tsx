@@ -80,6 +80,7 @@ export function CommandPalette({
     if (!open) return;
     const before = document.activeElement as HTMLElement | null;
     setQuery('');
+    if (inputRef.current) inputRef.current.value = '';
     setActive(0);
     onSearch?.('');
     const t = setTimeout(() => inputRef.current?.focus(), 0);
@@ -185,7 +186,9 @@ export function CommandPalette({
           <input
             ref={inputRef}
             className={styles.input}
-            value={query}
+            // The field keeps its own text. While the page is still loading React can put off a state
+            // change, and a controlled field is set back to the old value meanwhile, losing letters.
+            defaultValue=""
             placeholder="Search files, or type a command"
             aria-label="Search files and commands"
             role="combobox"

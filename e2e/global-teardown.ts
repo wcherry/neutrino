@@ -23,9 +23,9 @@ function readRunDir(): string {
 function saveServiceLogs(runDir: string): void {
   console.log('Saving service logs...');
   for (const svc of SERVICES) {
-    // Not `${svc}.log`: that is the service's own log, written into this directory by the
-    // container's user, and on Linux the runner may not write to it.
-    const logFile = path.join(runDir, 'service-logs', `${svc}.docker.log`);
+    // Not in `service-logs`: that directory belongs to the container's user, and on Linux the
+    // runner may not write to it.
+    const logFile = path.join(runDir, `${svc}.docker.log`);
     try {
       execSync(
         `docker compose -f "${COMPOSE_FILE}" logs --no-color "${svc}" > "${logFile}" 2>&1`,
