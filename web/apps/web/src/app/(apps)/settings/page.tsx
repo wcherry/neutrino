@@ -14,7 +14,6 @@ import { getKeyringState, adoptKeyPair } from '@neutrino/auth';
 import { requestEncryptionGate } from '@/components/E2EEUnlockGate';
 import { KeyManagementPanel } from './KeyManagementPanel';
 import { CalendarAppsSection } from './CalendarAppsSection';
-import { AccessTokensSection } from './AccessTokensSection';
 import { HolidaysSection } from './HolidaysSection';
 import { SavedPlacesSection } from './SavedPlacesSection';
 import { PROVIDER_LABELS, connectFailureMessage } from './connectErrors';
@@ -36,6 +35,9 @@ import { SidebarSettings } from './SidebarSettings';
 import { ToolbarSettings } from './ToolbarSettings';
 import { InheritedNote, useLocked } from './InheritedNote';
 import styles from './page.module.css';
+import dynamic from 'next/dynamic';
+
+const AccessTokensSection = dynamic(() => import('./AccessTokensSection').then((m) => m.AccessTokensSection), { ssr: false });
 
 // ---------------------------------------------------------------------------
 // Constants

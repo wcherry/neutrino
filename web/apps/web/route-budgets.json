@@ -1,9 +1,9 @@
 {
-  "$comment": "Raw (uncompressed) first-load JS per route, in KB, checked after every build by scripts/check-route-budgets.mjs. Each is the size when the budget was set plus about 5%; /sign-in is held at the P4 target (agent_docs/ui-performance-roadmap.md). Raising one is a decision: do it in the change that needs it and say why.",
+  "$comment": "Raw (uncompressed) first-load JS per route, in KB, checked after every build by scripts/check-route-budgets.mjs. Each is the size when the budget was set plus about 5%; the P4 target for /sign-in was 600 (agent_docs/ui-performance-roadmap.md). Raising one is a decision: do it in the change that needs it and say why.",
   "routes": {
     "/": 520,
-    "/sign-in": 600,
-    "/register": 730,
+    "/sign-in": 540,
+    "/register": 640,
     "/share": 600,
     "/self-host": 510,
     "/drive": 1250,
@@ -21,10 +21,10 @@
     "/photos": 1010,
     "/photos/editor": 1090,
     "/diagrams": 1210,
-    "/diagrams/editor": 1485,
+    "/diagrams/editor": 1380,
     "/drawing": 1200,
-    "/drawing/editor": 1330,
+    "/drawing/editor": 1310,
     "/calendar": 1170,
-    "/settings": 1170
+    "/settings": 1130
   }
 }
