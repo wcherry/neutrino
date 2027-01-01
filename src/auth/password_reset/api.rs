@@ -4,11 +4,12 @@
 
 use std::sync::Arc;
 
-use actix_web::{post, web, HttpResponse};
+use actix_web::{post, web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
 use super::service::PasswordResetService;
+use crate::auth::signup_guard::client_ip::ClientIpSource;
 use crate::shared::ApiError;
 
 pub struct PasswordResetApiState {
@@ -115,18 +116,25 @@ pub async fn check_reset(
         (status = 403, description = "ACCOUNT_DISABLED"),
         (status = 404, description = "RESET_NOT_FOUND"),
         (status = 410, description = "RESET_REVOKED, RESET_USED or RESET_EXPIRED"),
+        (status = 429, description = "TOO_MANY_ATTEMPTS: too many wrong passwords or codes; the message says how long to wait"),
     ),
     tag = "auth"
 )]
 #[post("/password/reset")]
 pub async fn reset_password(
     state: web::Data<PasswordResetApiState>,
+    client_ip: web::Data<ClientIpSource>,
+    req: HttpRequest,
     body: web::Json<ResetPasswordRequest>,
 ) -> Result<HttpResponse, ApiError> {
     let body = body.into_inner();
-    let user = state
-        .resets
-        .reset(&body.token, &body.new_password, body.totp_code.as_deref())?;
+    let from = client_ip.for_sign_in(&req);
+    let user = state.resets.reset(
+        &body.token,
+        &body.new_password,
+        body.totp_code.as_deref(),
+        from.as_deref(),
+    )?;
     state.resets.send_changed_notice(&user).await;
     Ok(HttpResponse::NoContent().finish())
 }

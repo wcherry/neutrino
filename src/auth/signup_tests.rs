@@ -548,6 +548,7 @@ async fn logging_in_after_sign_up_sends_no_further_mail() {
             None,
             None,
             None,
+            None,
         )
         .unwrap();
     settle().await;
@@ -615,6 +616,7 @@ async fn an_existing_user_never_gets_a_welcome_email() {
                 password: "password123".into(),
                 totp_code: None,
             },
+            None,
             None,
             None,
             None,
@@ -767,6 +769,7 @@ async fn an_existing_user_is_never_marked_for_the_welcome_wizard() {
                 password: "password123".into(),
                 totp_code: None,
             },
+            None,
             None,
             None,
             None,

@@ -25,7 +25,7 @@ shrink further.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CLIENT_IP_HEADER` | peer | Where the client IP comes from. `peer` (TCP address), `x-forwarded-for` (last entry — the one your proxy appended), or a header name such as `cf-connecting-ip`. **Set this if the server is behind a proxy**, or every sign-up shares the proxy's IP. Never set it if the server is exposed directly: the header would be forgeable. The server logs a warning on the first sign-up that looks proxied while this is unset. |
+| `CLIENT_IP_HEADER` | peer | Where the client IP comes from. `peer` (TCP address), `x-forwarded-for` (last entry — the one your proxy appended), or a header name such as `cf-connecting-ip`. **Set this if the server is behind a proxy**, or every sign-up shares the proxy's IP. Never set it if the server is exposed directly: the header would be forgeable. The server logs a warning on the first request that looks proxied while this is unset. Sign-in limits use it too (`sign-in-limits.md`). |
 | `SIGNUP_IP_HOURLY_LIMIT` | 3 | Sign-ups per IP per hour. `0` = unlimited. |
 | `SIGNUP_IP_DAILY_LIMIT` | 10 | Sign-ups per IP per day. |
 | `SIGNUP_GLOBAL_HOURLY_LIMIT` | 60 | Sign-ups across the server per hour. |

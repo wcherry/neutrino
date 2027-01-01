@@ -239,6 +239,7 @@ impl PasswordResetService {
         token: &str,
         new_password: &str,
         totp_code: Option<&str>,
+        from: Option<&str>,
     ) -> Result<User, ApiError> {
         let (record, user) = self.validate(token)?;
 
@@ -251,9 +252,11 @@ impl PasswordResetService {
                 .totp_secret
                 .as_deref()
                 .ok_or_else(|| ApiError::internal("TOTP configuration error"))?;
+            let attempt = self.auth.attempt(&user.email, from)?;
             if !verify_totp(secret, code) {
                 return Err(ApiError::unauthorized("Invalid two-factor code"));
             }
+            attempt.succeeded();
         }
 
         let password_hash = self.auth.prepare_reset_password(&user, new_password)?;

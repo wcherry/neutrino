@@ -29,7 +29,7 @@ that opens `{server}/forgot-password` in the browser.
 
 Errors on `check`/`reset`: 404 `RESET_NOT_FOUND`, 410 `RESET_REVOKED` / `RESET_USED` /
 `RESET_EXPIRED`, 403 `ACCOUNT_DISABLED`, plus the usual 400/401 from the password policy and the
-two-factor check.
+two-factor check, and 429 `TOO_MANY_ATTEMPTS` after several wrong codes (`sign-in-limits.md`).
 
 ## Encryption
 

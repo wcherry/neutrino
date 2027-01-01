@@ -139,11 +139,25 @@ export const authApi = {
     );
   },
 
+  /**
+   * Sign in. Rejects with `TWO_FACTOR_REQUIRED` when the password was right and
+   * the account also needs a code: call again with `totpCode`.
+   */
   async login(body: LoginRequest): Promise<AuthTokens> {
-    const tokens = await request<AuthTokens>('/api/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
+    const tokens = await request<AuthTokens & { requiresTwoFactor?: boolean }>(
+      '/api/v1/auth/login',
+      { method: 'POST', body: JSON.stringify(body) },
+      // A refusal is about what was typed, not an old session to refresh and
+      // try again with, which would count as a second wrong try.
+      { auth: 'none' },
+    );
+    if (tokens.requiresTwoFactor || !tokens.accessToken) {
+      throw new ApiClientError(
+        401,
+        'TWO_FACTOR_REQUIRED',
+        'Enter the code from your authenticator app.',
+      );
+    }
     if (typeof window !== 'undefined') {
       localStorage.setItem('access_token', tokens.accessToken);
       localStorage.setItem('refresh_token', tokens.refreshToken);

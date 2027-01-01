@@ -39,6 +39,16 @@ pub fn verify_totp(secret: &str, code: &str) -> bool {
     totp.check_current(code).unwrap_or(false)
 }
 
+/// The code an authenticator shows now.
+#[cfg(test)]
+pub fn current_code(secret: &str) -> String {
+    let bytes = Secret::Encoded(secret.to_string()).to_bytes().unwrap();
+    TOTP::new(Algorithm::SHA1, 6, 1, 30, bytes, None, "user".into())
+        .unwrap()
+        .generate_current()
+        .unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

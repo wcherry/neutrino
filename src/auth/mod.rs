@@ -1,6 +1,7 @@
 pub mod access_tokens;
 pub mod api;
 pub mod app_passwords;
+pub mod attempts;
 pub mod dto;
 pub mod email_verification;
 pub mod invites;

@@ -22,6 +22,8 @@ export interface SignupPolicy {
 export interface LoginRequest {
   email: string;
   password: string;
+  /** The code from the authenticator app, once the server has asked for it. */
+  totpCode?: string;
 }
 
 /**
