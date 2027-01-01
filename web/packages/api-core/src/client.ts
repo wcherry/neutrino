@@ -250,6 +250,8 @@ export type RequestConfig = {
   auth?: 'auto' | 'none';
   responseType?: 'json' | 'blob' | 'text' | 'none';
   onUploadProgress?: (percent: number) => void;
+  /** Sees a successful answer's headers. Not with `onUploadProgress`. */
+  onHeaders?: (headers: Headers) => void;
 };
 
 function requestWithXhr<T>(path: string, options: RequestInit, config: RequestConfig): Promise<T> {
@@ -375,6 +377,7 @@ export async function request<T>(
     );
   }
 
+  config.onHeaders?.(res.headers);
   if (res.status === 204 || config.responseType === 'none') {
     return undefined as unknown as T;
   }

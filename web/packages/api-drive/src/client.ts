@@ -906,7 +906,6 @@ export async function downloadAndDecryptFile(
   const doc = await measurePhase('crypto:decrypt', async () =>
     decryptFile(cipherBytes, dek),
   );
-  console.log("downloadAndDecryptFile",doc);
   return doc;
 }
 

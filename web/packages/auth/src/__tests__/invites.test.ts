@@ -12,6 +12,7 @@ vi.mock('@neutrino/api-core', () => ({
   refreshTokens: vi.fn(),
   sessionCookieHeader: () => ({}),
   storeTokens: (t: { accessToken: string }) => localStorage.setItem('access_token', t.accessToken),
+  createImageLoader: () => (src: string) => src,
   refreshTokensOnce: vi.fn(),
   ApiClientError: class extends Error {},
 }));

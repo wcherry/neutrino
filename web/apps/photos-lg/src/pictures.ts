@@ -136,8 +136,7 @@ export class Pictures implements Slides {
     if (ready || !item.cover) return ready ?? null;
     let blob = await this.disk.picture<Blob>('covers', item.fileId);
     if (!blob) {
-      const { bytes } = await this.session.fetch(item.cover.replace(/^\/api\/v1/, ''));
-      blob = new Blob([bytes as BlobPart]);
+      blob = new Blob([(await this.session.cover(item.fileId, item.cover)) as BlobPart]);
       void this.disk.keep('covers', item.fileId, blob, blob.size);
       if (++this.stored % TRIM_EVERY === 0) void this.trim();
     }

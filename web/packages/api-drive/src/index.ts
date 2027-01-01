@@ -177,3 +177,4 @@ export {
   type LinkSession,
   type SealLinkKeysResult,
 } from './linkFolders';
+export { loadStoredImage, readStoredImage, readThumbnail } from './thumbnails';

@@ -1,5 +1,10 @@
 import { embedDiagramSource } from '@neutrino/api-diagrams';
 import type { DiagramDocument, DiagramPage, DiagramShape, DiagramConnector } from '../../types';
+import type { RasterSize } from './ExportDialog';
+
+export const RASTER_SIZE_SCALE: Record<RasterSize, number> = {
+  xl: 6, large: 4, medium: 2, small: 1,
+};
 
 function addDotGridToSVG(clone: SVGSVGElement, x: number, y: number, w: number, h: number): void {
   const ns = 'http://www.w3.org/2000/svg';

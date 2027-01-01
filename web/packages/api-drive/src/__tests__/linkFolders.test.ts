@@ -15,6 +15,7 @@ vi.mock('@neutrino/api-core', () => ({
   BASE_URL: '',
   buildQuery: () => '',
   contentVersionQuery: () => '',
+  createImageLoader: () => (src: string) => src,
 }));
 
 vi.mock('@neutrino/e2e-crypto', () => ({
