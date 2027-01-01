@@ -8,8 +8,8 @@ use actix_cors::Cors;
 use actix_web::body::MessageBody;
 use actix_web::dev::{ServiceRequest, ServiceResponse};
 use actix_web::http::header::{
-    HeaderName, HeaderValue, CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY,
-    REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    HeaderName, HeaderValue, CONTENT_SECURITY_POLICY, REFERRER_POLICY,
+    STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use actix_web::middleware::Next;
 use actix_web::{post, web, Error, HttpResponse};
@@ -18,10 +18,7 @@ use sha2::{Digest, Sha256};
 
 use crate::shared::ApiError;
 
-/// Whether browsers block what [`page_policy`] doesn't allow, or only report it.
-const ENFORCE_PAGE_POLICY: bool = false;
-
-/// What already holds for every page. `page_policy` repeats it.
+/// For answers that are neither a page of the app nor the API's.
 const FRAMING_POLICY: &str = "frame-ancestors 'self'; base-uri 'self'";
 
 /// An API answer opened as a page of its own: a shared file, a picture. It may show itself, and run
@@ -82,17 +79,13 @@ fn page_policy(html: &str) -> String {
 /// Changes whenever the policy does. A browser keeps the headers it has when told a page is
 /// unchanged, so this is part of what "unchanged" means (`branding::inject`).
 pub fn page_policy_version() -> String {
-    format!("{ENFORCE_PAGE_POLICY}{}", page_policy(""))
+    page_policy("")
 }
 
 /// Sets the policy for `html`, which is what is about to be sent.
 pub fn protect_page(res: &mut HttpResponse<impl MessageBody>, html: &str) {
-    let Ok(policy) = HeaderValue::from_str(&page_policy(html)) else { return };
-    if ENFORCE_PAGE_POLICY {
+    if let Ok(policy) = HeaderValue::from_str(&page_policy(html)) {
         res.headers_mut().insert(CONTENT_SECURITY_POLICY, policy);
-    } else {
-        res.headers_mut().insert(CONTENT_SECURITY_POLICY_REPORT_ONLY, policy);
-        res.headers_mut().insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(FRAMING_POLICY));
     }
 }
 
@@ -290,8 +283,7 @@ mod tests {
         };
 
         let res = get("/", ("accept", "*/*")).await;
-        assert_eq!(of(&res, "content-security-policy").as_deref(), Some(FRAMING_POLICY));
-        assert!(of(&res, "content-security-policy-report-only").unwrap().starts_with("script-src 'self'"));
+        assert!(of(&res, "content-security-policy").unwrap().starts_with("script-src 'self'"));
         for (name, value) in [
             ("x-content-type-options", "nosniff"),
             ("referrer-policy", "strict-origin-when-cross-origin"),

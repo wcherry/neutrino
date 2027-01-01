@@ -4,8 +4,8 @@ Code: `src/shared/security_headers.rs`, applied to every answer in `src/main.rs`
 
 | Header | Value | Where |
 |---|---|---|
-| `Content-Security-Policy-Report-Only` | the page policy below | pages |
-| `Content-Security-Policy` | `frame-ancestors 'self'; base-uri 'self'` | pages, `/swagger-ui`, `/dav` |
+| `Content-Security-Policy` | the page policy below | pages |
+| `Content-Security-Policy` | `frame-ancestors 'self'; base-uri 'self'` | `/swagger-ui`, `/dav` |
 | `Content-Security-Policy` | show itself, run nothing | `/api/…` |
 | `X-Frame-Options` | `SAMEORIGIN` | all |
 | `X-Content-Type-Options` | `nosniff` | all |
@@ -29,10 +29,10 @@ and "insert from a URL" downloads from wherever it points. The policy is therefo
 sending data out; it is one to foreign code running at all. Inline styles are allowed, because the
 editors depend on them.
 
-**It only reports for now.** Browsers send what it would have blocked to `POST /api/v1/csp-report`,
-and the server logs each different problem once: `content policy: script-src-elem blocked
-https://… on /docs`. Only the first part of the page's address and the blocked host are kept, since
-a full address can be a share link. To enforce it, set `ENFORCE_PAGE_POLICY` to `true`.
+Browsers block what it doesn't allow and send a report to `POST /api/v1/csp-report`. The server
+logs each different problem once: `content policy: script-src-elem blocked https://… on /docs`. Only
+the first part of the page's address and the blocked host are kept, since a full address can be a
+share link.
 
 ### When adding something
 
