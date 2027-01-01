@@ -19,6 +19,8 @@
  * that has no counterpart there is a change that loses data.
  */
 
+import { packLiveState } from '@/lib/ooxmlContainer';
+import type { LiveStamp } from '@/lib/liveStamp';
 import type { PageSetup } from '@neutrino/api-docs';
 import type { LayoutMeta } from '@/lib/docBody';
 import type { HeaderFooterSlots, HeaderFooterVariant } from '@/lib/docHeaderFooter';
@@ -618,6 +620,8 @@ export interface WriteDocxOptions {
   images?: Map<string, Uint8Array>;
   /** Fixed timestamp for revision marks, so a write is deterministic in tests. */
   revisionDate?: string;
+  /** The live state to store in the package. Left out of a copy that is given away. */
+  live?: LiveStamp;
 }
 
 // ── Entry point ──────────────────────────────────────────────────────────────
@@ -792,7 +796,8 @@ export async function writeDocx(model: DocModel, opts: WriteDocxOptions): Promis
   });
 
   const buffer = await d.Packer.toBuffer(document);
-  return attachExtras(new Uint8Array(buffer), ctx.extras.extras);
+  const pkg = await attachExtras(new Uint8Array(buffer), ctx.extras.extras);
+  return opts.live ? packLiveState(pkg, opts.live) : pkg;
 }
 
 /**

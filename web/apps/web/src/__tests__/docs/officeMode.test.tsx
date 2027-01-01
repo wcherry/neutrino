@@ -129,10 +129,6 @@ vi.mock('@/hooks/useNspell', () => ({ useNspell: () => null }));
 vi.mock('@/hooks/useAiSettings', () => ({
   useAiSettings: () => ({ getProviderOptions: () => ({ provider: 'openai', apiKey: '' }) }),
 }));
-vi.mock('@/hooks/usePresence', () => ({
-  usePresence: () => ({ remoteUsers: [], isConnected: false, syncReady: false, isLocalWriter: true }),
-}));
-
 vi.mock('@neutrino/auth', () => ({
   authApi: { getProfile: vi.fn(() => Promise.resolve({ name: 'Test' })) },
   useAuth: () => ({ user: null, isLoading: false }),
@@ -155,6 +151,7 @@ vi.mock('@neutrino/sheet-embed', () => ({
 const mockReadNeutrinoModel = vi.fn<[], Promise<string | null>>(() => Promise.resolve(null));
 vi.mock('@/lib/ooxmlContainer', () => ({
   readNeutrinoModel: () => mockReadNeutrinoModel(),
+  readLiveState: () => Promise.resolve(null),
   looksLikeOoxml: () => true,
 }));
 

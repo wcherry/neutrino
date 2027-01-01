@@ -60,8 +60,12 @@ Done; the design is in `agent_docs/diagrams-live-editing.md`.
 - Merge on a version conflict instead of asking the user to reload.
 - The body keeps its current JSON or SVG form, plus the encrypted-at-rest live state.
 
-### PR 4: Docs (web), then removal
-- `usePresence` moves to `RelayClient`; cursors are encrypted too.
+### PR 4: Docs (web)
+Done; the design is in `agent_docs/diagrams-live-editing.md`, "Documents". Two things differ from the
+plan below: the live state is a loose part of the package rather than a custom XML part, which leaves
+other programs' custom XML alone, and the file's version, not a hash, shows that another program
+wrote it.
+- Docs moves to the relay through `useLiveFile`; cursors are encrypted too.
 - The live state is saved **inside the `.docx`**, in its own custom XML part, so the text and its
   live state are always written together. Before saving, deleted text is stripped from that state,
   so a shared or downloaded file doesn't carry it. A hash of the body shows whether another program
@@ -69,6 +73,8 @@ Done; the design is in `agent_docs/diagrams-live-editing.md`.
 - A file with no live state (from a phone or Word) is turned into one the same way in every
   browser, so two people opening it together don't see it twice.
 - Any editor can save, and conflicts merge, so the single writer goes away.
+
+### PR 5: Removal
 - Remove the old sockets, rooms and `yrs`, and drop `doc_yjs_state` and `diagram_yjs_state`.
 - Restore the privacy page wording.
 
@@ -76,7 +82,7 @@ Done; the design is in `agent_docs/diagrams-live-editing.md`.
 - After PR 1 the server's copy is only ever used when it matches the file, so the edits that exist
   only there are those whose last save failed.
 - The final migration can't tell whether such edits exist, because it can't read encrypted files.
-  So PR 4 ships in two releases: the first stops using the tables; the second deletes them, after
+  So the first release (PR 3 and 4) stops using the tables, and a second (PR 5) deletes them, after
   a report of how many rows match a file's current version and are newer than its last save.
 - SQLite keeps deleted data in free pages. The second release needs `secure_delete` or a `VACUUM`,
   and old backups still hold readable text until they expire. The release notes must say so.

@@ -87,10 +87,6 @@ vi.mock('@/hooks/useNspell', () => ({ useNspell: () => null }));
 vi.mock('@/hooks/useAiSettings', () => ({
   useAiSettings: () => ({ getProviderOptions: () => ({ provider: 'openai', apiKey: '' }) }),
 }));
-vi.mock('@/hooks/usePresence', () => ({
-  usePresence: () => ({ remoteUsers: [], isConnected: false, syncReady: false, isLocalWriter: true }),
-}));
-
 vi.mock('@neutrino/auth', () => ({
   authApi: { getProfile: vi.fn(() => Promise.resolve({ name: 'Test' })) },
   useAuth: () => ({ user: null, isLoading: false }),

@@ -3,8 +3,9 @@
 import { describe, it, expect } from 'vitest';
 import * as Y from 'yjs';
 import {
-  LiveDiagram, LOCAL, REMOTE, seedState, withUniqueIds, type DiagramContent,
+  LiveDiagram, LOCAL, seedState, withUniqueIds, type DiagramContent,
 } from '@/app/(apps)/diagrams/editor/live/liveDiagram';
+import { REMOTE } from '@/lib/liveFile';
 import type { DiagramConnector, DiagramPage, DiagramShape } from '@/app/(apps)/diagrams/types';
 
 const shape = (id: string, over: Partial<DiagramShape> = {}): DiagramShape => ({

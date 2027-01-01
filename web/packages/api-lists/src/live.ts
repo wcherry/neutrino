@@ -17,6 +17,7 @@
  */
 
 import * as Y from 'yjs';
+import { base64ToBytes, bytesToBase64 } from './base64';
 import { createList, parseList, serializeList, type ListDocument, type ListItem } from './model';
 
 /** Origins for transactions, so the editor can tell its own changes from arrivals. */
@@ -223,27 +224,14 @@ export function seedState(doc: ListDocument): Uint8Array {
 
 // ── The saved body ────────────────────────────────────────────────────────────
 
-function toBase64(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-
-function fromBase64(text: string): Uint8Array {
-  const s = atob(text);
-  const out = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
-  return out;
-}
-
-export { toBase64 as bytesToBase64, fromBase64 as base64ToBytes };
+export { bytesToBase64, base64ToBytes };
 
 /** The relay state a saved body carries, or null for a list saved before it went live. */
 export function relayOf(doc: ListDocument): { seq: number; state: Uint8Array } | null {
   const relay = doc.extra?.relay as Partial<RelaySnapshot> | undefined;
   if (!relay || typeof relay.seq !== 'number' || typeof relay.state !== 'string') return null;
   try {
-    return { seq: relay.seq, state: fromBase64(relay.state) };
+    return { seq: relay.seq, state: base64ToBytes(relay.state) };
   } catch {
     return null;
   }
@@ -285,6 +273,6 @@ export function loadSnapshot(ydoc: Y.Doc, raw: string): number {
 /** The body to save: the plain list, which every reader understands, plus the live state. */
 export function serializeLive(ydoc: Y.Doc, seq: number): string {
   const doc = readList(ydoc);
-  const relay: RelaySnapshot = { seq, state: toBase64(Y.encodeStateAsUpdate(ydoc)) };
+  const relay: RelaySnapshot = { seq, state: bytesToBase64(Y.encodeStateAsUpdate(ydoc)) };
   return serializeList({ ...doc, extra: { ...doc.extra, relay } });
 }

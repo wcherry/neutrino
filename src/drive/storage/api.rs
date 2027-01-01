@@ -1209,15 +1209,16 @@ fn validate_mime_type(value: &str) -> Result<String, ApiError> {
 /// Save the uploaded bytes as a named version in the file's history.
 ///
 /// Snapshots the content under an optional label, leaving the live file as it is. Requires edit
-/// access.
+/// access. Pass `expectedContentVersion` and a stale save is rejected with 409, as for autosave.
 #[utoipa::path(
     post,
     path = "/api/v1/drive/files/{id}/versions",
-    params(("id" = String, Path, description = "File ID")),
+    params(("id" = String, Path, description = "File ID"), ContentVersionQuery),
     responses(
         (status = 201, description = "Named version saved", body = FileVersionResponse),
         (status = 403, description = "Edit access required"),
         (status = 404, description = "File not found"),
+        (status = 409, description = "File changed on the server since expectedContentVersion"),
     ),
     security(("bearer_auth" = [])),
     tag = "versioning"
@@ -1227,6 +1228,7 @@ pub async fn save_version(
     state: web::Data<StorageApiState>,
     user: AuthenticatedUser,
     path: web::Path<String>,
+    version_check: web::Query<ContentVersionQuery>,
     mut payload: Multipart,
 ) -> Result<web::Json<FileVersionResponse>, ApiError> {
     let file_id = path.into_inner();
@@ -1300,7 +1302,7 @@ pub async fn save_version(
         let response =
             state
                 .storage_service
-                .save_named_version(&file_id, temp.path(), size, label.as_deref())?;
+                .save_named_version(&file_id, temp.path(), size, label.as_deref(), version_check.into_inner().into())?;
         temp.commit();
 
         return Ok(web::Json(response));
@@ -1764,6 +1766,45 @@ mod autosave_route_tests {
             .set_payload(body(parts, b"jpeg bytes"))
             .to_request();
         test::call_service(&app, req).await
+    }
+
+    #[actix_web::test]
+    async fn a_named_version_from_a_stale_copy_is_rejected_and_changes_nothing() {
+        let f = fixture();
+        let file = upload_heic(&f).await;
+        let app = test::init_service(
+            App::new()
+                .app_data(f.state.clone())
+                .app_data(web::Data::new(f.tokens.clone()))
+                .app_data(web::Data::new(f.pool.clone()))
+                .configure(configure),
+        )
+        .await;
+        let token = f.tokens.generate_access_token("user-1", "user-1@example.com").expect("token");
+        let current = f.repo.find_file_by_id(&file.id).unwrap().unwrap().content_version;
+        let save = |query: String| {
+            test::TestRequest::post()
+                .uri(&format!("/files/{}/versions{query}", file.id))
+                .insert_header(("Authorization", format!("Bearer {token}")))
+                .insert_header(("Content-Type", format!("multipart/form-data; boundary={BOUNDARY}")))
+                .set_payload(body(&[], b"a version"))
+                .to_request()
+        };
+
+        let stale = test::call_service(&app, save(format!("?expectedContentVersion={}", current - 1))).await;
+        assert_eq!(stale.status(), 409);
+        let refused: serde_json::Value = test::read_body_json(stale).await;
+        assert!(refused.to_string().contains("CONTENT_VERSION_CONFLICT"), "{refused}");
+        let row = f.repo.find_file_by_id(&file.id).unwrap().unwrap();
+        assert_eq!(row.content_version, current);
+        assert_eq!(f.repo.list_versions(&file.id).unwrap().iter().filter(|v| v.is_named).count(), 0);
+
+        // The version it does name, and none at all, both save.
+        for query in [format!("?expectedContentVersion={current}"), String::new()] {
+            assert!(test::call_service(&app, save(query)).await.status().is_success());
+        }
+        assert_eq!(f.repo.find_file_by_id(&file.id).unwrap().unwrap().content_version, current + 2);
+        let _ = std::fs::remove_dir_all(&f.base);
     }
 
     #[actix_web::test]

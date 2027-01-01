@@ -10,7 +10,6 @@ import { spellSuggestionsFor, useNspell } from '@/hooks/useNspell';
 import { EditorDocIcon, EditorSaveState } from '@/components/editorChrome/EditorTitle';
 import { useDocumentCounts } from './useDocumentCounts';
 import { EditorShellActions } from '@/components/editorChrome/EditorShellActions';
-import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
 import { SheetEmbedExtension } from '@/lib/SheetEmbedExtension';
 import { DiagramEmbedExtension } from '@/lib/extensions/DiagramEmbedExtension';
 import { DrawingEmbedExtension } from '@/lib/extensions/DrawingEmbedExtension';
@@ -51,6 +50,7 @@ import { driveImageRef, inlineDriveImagesInHtml, uploadAttachment } from '@/lib/
 import { normalizeImagesForPdf } from '@/lib/pdfImages';
 import { useSheetPasteInterceptor, PasteChoiceDialog, type SheetEmbedAttrsShape, type CellValue } from '@neutrino/sheet-embed';
 import { useEditor, EditorContent } from '@tiptap/react';
+import type { Schema } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
 import Paragraph from '@tiptap/extension-paragraph';
 import Underline from '@tiptap/extension-underline';
@@ -73,18 +73,20 @@ import { PanelRail, ShareButton, Spinner, useToast, ZoomSlider, type RailPanel, 
 import { useRailState } from '@/lib/panelLayouts';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 import {
-  docsApi, driveReadBytes, driveAutosaveEncryptedBytes, driveCreateEncryptedVersionBytes,
+  docsApi, driveAutosaveEncryptedBytes, driveCreateEncryptedVersionBytes,
   extractDocText,
   uploadDriveFile, mintFileKey, canEncryptFor, isMissingEncryptionKey,
   storageApi, filesystemApi, commentsApi, ApiClientError, DEFAULT_PAGE_SETUP,
   type PageSetup, type FileItem,
 } from '@/lib/api';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
-import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
+import { useLiveFile } from '@/hooks/useLiveFile';
+import type { UnreadableFile } from '@/lib/liveFile';
+import type { LiveStamp } from '@/lib/liveStamp';
+import { carryEdits, LiveDoc } from './live/liveDoc';
+import { readDocFile, type DocFile, type DocMeta } from './live/docFile';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
-import { decryptFile } from '@neutrino/e2e-crypto';
-import { measurePhase } from '@neutrino/utils';
 import { aiApi } from '@neutrino/api-core';
 import { useUser } from '@neutrino/auth';
 import {
@@ -94,7 +96,6 @@ import {
 import { setDocxPackageKind, type DocxPackageKind } from '@/lib/ooxml/docx/packageKind';
 import { createDocFromTemplate, TemplateEncryptionUnavailableError } from '@/lib/docTemplates';
 import { DocTemplatePickerModal } from '../DocTemplatePickerModal';
-import { looksLikeOoxml, readNeutrinoModel } from '@/lib/ooxmlContainer';
 import type { DocModel } from '@/lib/ooxml/docx/mapping';
 import { Toolbar } from './Toolbar';
 import { HamburgerMenu } from './MenuBar';
@@ -132,10 +133,8 @@ import { SaveAsDialog, type SaveAsOptions } from '@/components/SaveAsDialog';
 import { GitCompare, History, ListTree, MessageSquare, Sparkles } from 'lucide-react';
 import styles from './page.module.css';
 // Feature gap #4 — Real-time presence / cursor awareness
-import { usePresence } from '@/hooks/usePresence';
-import { RemoteCursorsExtension } from '@/lib/extensions/RemoteCursorsExtension';
+import { RemoteCursorsExtension, type RemoteUser } from '@/lib/extensions/RemoteCursorsExtension';
 import Collaboration from '@tiptap/extension-collaboration';
-import * as Y from 'yjs';
 // Feature gap #5 — Track changes / suggesting mode
 import { TrackChangesExtension, isSuggestingMode } from '@/lib/extensions/TrackChangesExtension';
 import { TrackChangesBar } from './TrackChangesBar';
@@ -423,15 +422,22 @@ async function buildPdfBlob(
 async function buildDocxBytes(
   model: DocModel,
   title: string,
+  live?: LiveStamp,
 ): Promise<Uint8Array> {
   const { writeDocxOffThread } = await import('@/lib/ooxml/docx/writeOffThread');
   const { collectImageBytes } = await import('@/lib/ooxml/docx/images');
-  return writeDocxOffThread(model, { title, images: await collectImageBytes(model) });
+  return writeDocxOffThread(model, { title, images: await collectImageBytes(model), live });
 }
 
 function buildHtmlBlob(title: string, html: string): Blob {
   const full = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${title}</title></head><body>${html}</body></html>`;
   return new Blob([full], { type: 'text/html' });
+}
+
+function unreadableMessage({ reason }: UnreadableFile): string {
+  if (reason === 'locked') return 'Unlock your encryption key to open this document.';
+  if (reason === 'undecryptable') return 'This document could not be decrypted. Unlock your encryption key and reload.';
+  return 'Failed to open this file for editing';
 }
 
 // ── Page setup modal ────────────────────────────────────────────────────────
@@ -553,9 +559,6 @@ const LineParagraph = Paragraph.extend({
 
 // ── Main editor ──────────────────────────────────────────────────────────────
 
-const AUTO_SAVE_DELAY_MS = 2000;
-/** What a save answers when it was asked for before the document's body was in (issue #265). */
-const SKIPPED_SAVE = Symbol('skipped-save');
 
 /**
  * How long typing has to pause before the editor's React tree re-renders to pick up what an edit
@@ -589,19 +592,18 @@ export function DocEditor() {
   const docId = searchParams.get('id') ?? '';
   useAccessRevocation(docId);
 
-  // Stable Y.Doc for this editing session — shared between Collaboration extension and usePresence
-  const [ydoc] = useState(() => new Y.Doc());
+  // The live document on screen. Another takes its place, and with it another editor, only when
+  // something else rewrote the file (`useLiveFile`).
+  const [liveDoc, setLiveDoc] = useState(() => new LiveDoc());
+  const liveDocRef = useRef(liveDoc);
   const queryClient = useQueryClient();
   const { spellCheck } = useSpellCheck();
   const nspell = useNspell();
 
-  const { dekRef, dekResolved, isNewEncryption, awaitDek } =
-    useEncryptedDocumentContent({ id: docId, filename: 'doc.json' });
   const toast = useToast();
 
   const [title, setTitle] = useState('');
   const [pageSetup, setPageSetup] = useState<PageSetup>(DEFAULT_PAGE_SETUP);
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const [showPageSetup, setShowPageSetup] = useState(false);
   const [showShareDialog, setShowShareDialog] = useState(false);
   const [showSaveAs, setShowSaveAs] = useState(false);
@@ -694,14 +696,6 @@ export function DocEditor() {
   // handleAiInsert knows exactly where to replace when the user accepts.
   const grammarAiRangeRef = useRef<{ from: number; to: number } | null>(null);
 
-  // ── Presence state ──
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  useEffect(() => {
-    const stored = localStorage.getItem('access_token');
-    console.log('[presence] authToken from localStorage:', stored ? 'found' : 'missing');
-    setAuthToken(stored);
-  }, []);
-
   // ── Track changes state ──
   const [suggestingMode, setSuggestingMode] = useState(false);
 
@@ -741,42 +735,29 @@ export function DocEditor() {
 
   const importInputRef = useRef<HTMLInputElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingContent = useRef<string | null>(null);
   /**
    * Whether the document's own body is in the editor yet (issue #265). Until it
    * is, the editor is the empty placeholder paragraph it mounts with: it is not
    * editable, and nothing is saved, because a save then writes that placeholder
-   * — or whatever was typed into it — over the stored file. Set once, by the
-   * effect that applies the stored content (or finds the collab room already
-   * holding it).
+   * — or whatever was typed into it — over the stored file.
    */
   const [bodyReady, setBodyReady] = useState(false);
   const bodyReadyRef = useRef(false);
-  /** The server says this person may follow the document but not change it (`usePresence`). */
-  const readOnlyRef = useRef(false);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const pageResizeObsRef = useRef<ResizeObserver | null>(null);
   // Drive's picture of this document: page one, redrawn when page one changes.
   // The page size and the signature are filled in once the layout is known.
   const pageSizeRef = useRef({ widthPx: 0, heightPx: 0 });
   const pageSignatureRef = useRef<() => string | null>(() => null);
+  const canEditRef = useRef(true);
   const preview = useDocumentPreview(docId, {
+    canEdit: canEditRef.current,
     render: async () => {
       const page = pageRef.current;
       const { widthPx, heightPx } = pageSizeRef.current;
       return page && widthPx ? renderDocFirstPage(page, widthPx, heightPx) : null;
     },
   });
-  const initialSaveDoneRef = useRef(false);
-  // True once the content query has read a body the server holds in the clear —
-  // the default content `POST /api/v1/drive/files` seeds at creation, which the
-  // sealing save below replaces with ciphertext. A ref, not state: setting
-  // state from inside a query function re-renders mid-fetch and sets a second
-  // fetch going. `contentUpdatedAt` is the reactive signal instead — it moves on
-  // every completed read, including the second one on a reload, which returns
-  // the same text as the first (that read runs while the vault is still locked)
-  // and so changes nothing else the effect could depend on.
   // Stable ref to latest layout metadata — read inside the useEditor onUpdate
   // closure so we always serialise the most recent values without needing to
   // re-create the editor.
@@ -791,24 +772,6 @@ export function DocEditor() {
   // autosave without re-creating the editor. Page setup needs no ref of its
   // own: it rides in `layoutMetaRef` with the rest of the layout metadata.
   const titleRef = useRef<string>('');
-  /**
-   * The body as the server last had it — read from the stored file, or written
-   * by this editor's last save — in `doc.toJSON()` form. The body load fires an
-   * editor update like any edit (the collab room syncing in the stored text is a
-   * `y-sync$` transaction), and without this every open saved the document
-   * unchanged: a new server revision and edit time for nothing, which in turn
-   * made the next page load re-upload the whole search index.
-   */
-  const persistedBodyRef = useRef<string | null>(null);
-
-  // Rejects a save that would overwrite a revision written elsewhere since this
-  // document was loaded. See `useContentVersionGuard`.
-  const versionGuard = useContentVersionGuard();
-  /** The version of the stored file `officeContent` was read from. */
-  const loadedVersionRef = useRef<number | undefined>(undefined);
-  /** The newest version of the file the editor's own copy holds (`usePresence`'s `fileVersion`). */
-  const heldVersionRef = useRef<number | undefined>(undefined);
-
   // A document is a `.docx`, so the Drive file's own metadata is what
   // identifies it. This used to ask `docsApi.getDoc` first and read its 404 as
   // "not bespoke JSON, therefore OOXML"; no document was ever stored in that
@@ -816,8 +779,8 @@ export function DocEditor() {
   //
   // `refetchOnWindowFocus`/`refetchOnReconnect` are off on every query in this
   // component (issue #141): nothing here wants a background refetch, since the
-  // document is loaded once and from then on it is the collab room and the
-  // autosave that keep it current.
+  // document is loaded once and from then on it is live editing that keeps it
+  // current.
   const {
     data: officeFileMeta,
     isLoading: officeFallbackLoading,
@@ -847,19 +810,14 @@ export function DocEditor() {
   // document that Word then refuses to open under a `.dotx` name.
   const isTemplate = !!officeFileMeta
     && isTemplateFile(officeFileMeta.mimeType ?? '', officeFileMeta.name);
+  const fileNameRef = useRef<string | undefined>(undefined);
+  fileNameRef.current = officeFileMeta?.name;
   const isTemplateRef = useRef(false);
   isTemplateRef.current = isTemplate;
 
-  // Seed the stale-write guard from the revision this load saw.
-  useEffect(() => {
-    versionGuard.observe(officeFileMeta?.contentVersion);
-  }, [officeFileMeta?.contentVersion, versionGuard]);
   // Genuinely missing: the metadata 404d, or it resolved to something that
   // isn't a `.docx` this editor can open.
   const docNotFound = officeFallbackIsError || (!!officeFileMeta && officeApp !== 'docs');
-
-  const officeModeRef = useRef(false);
-  useEffect(() => { officeModeRef.current = officeMode; }, [officeMode]);
 
   const isFetchingDoc = officeFallbackLoading;
   // Latches once the document has been resolved — as a `.docx` or as genuinely
@@ -902,115 +860,110 @@ export function DocEditor() {
   const buildDocxPackage = useCallback(async (kind?: DocxPackageKind): Promise<Uint8Array> => {
     const ed = editorRef.current;
     if (!ed) throw new Error('editor-not-ready');
-    const model: DocModel = {
-      doc: ed.getJSON() as DocModel['doc'],
-      meta: layoutMetaRef.current,
-    };
-    const bytes = await buildDocxBytes(model, titleRef.current);
+    return packDocx({ doc: ed.getJSON() as DocModel['doc'], meta: layoutMetaRef.current }, kind);
+  }, []);
+
+  const packDocx = async (model: DocModel, kind?: DocxPackageKind, stamp?: LiveStamp): Promise<Uint8Array> => {
+    const bytes = await buildDocxBytes(model, titleRef.current, stamp);
     // The writer always produces a document; a template is the same package
     // with its main part declared differently. `kind` defaults to whatever
     // the open file is, so the autosave keeps a template a template.
     const target = kind ?? (isTemplateRef.current ? 'template' : 'document');
     return target === 'template' ? setDocxPackageKind(bytes, 'template') : bytes;
-  }, []);
+  };
 
-  const officeAutosaveMutation = useMutation({
-    mutationFn: async () => {
-      const ed = editorRef.current;
-      if (!ed) throw new Error('editor-not-ready');
-      // Before the stored body is in, the editor holds only its placeholder:
-      // writing that would replace the document (issue #265). Every caller —
-      // the timer, leaving the page, Back, Use template — comes through here.
-      if (!bodyReadyRef.current) return SKIPPED_SAVE;
-      const dek = await awaitDek();
-      if (!dek) throw new Error('no-dek');
-      let body = '';
-      const saved = await versionGuard.write(async (check) => {
-        body = JSON.stringify(ed.getJSON());
-        const bytes = await buildDocxPackage();
-        const filename = officeFileMeta?.name
-          ?? withOoxmlExtension(titleRef.current || 'document', 'docs', { template: isTemplateRef.current });
-        return driveAutosaveEncryptedBytes(docId, bytes, filename, dek, check);
-      });
-      // Search runs against a client-side index, so a document the editor never
-      // announces is one the user cannot find. The JSON save path has always
-      // done this; this is the path every new document takes now.
-      indexOnSave(currentUser?.id, {
-        id: docId,
-        type: 'document',
-        title: titleRef.current,
-        content: ed.getText(),
-      });
-      persistedBodyRef.current = body;
-      return saved;
+  // ── Loading, live editing and saving (`useLiveFile`) ─────────────────────
+  // The editor's schema, which the stored document is read through: it can be
+  // read before the editor is there.
+  const [schema] = useState(() => {
+    let resolve: (schema: Schema) => void = () => {};
+    return { ready: new Promise<Schema>((r) => { resolve = r; }), resolve };
+  });
+  const firstReadRef = useRef(true);
+
+  /** The document as it is this moment, to be written after the work of packing it. */
+  const takeModel = (doc: LiveDoc): { model: DocModel; filename: string } => {
+    const ed = editorRef.current;
+    // The editor is behind for a moment when the live document has just been replaced.
+    const body = ed && ed.extensionManager.extensions.find((e) => e.name === 'collaboration')?.options.document === doc.ydoc
+      ? (ed.getJSON() as DocModel['doc'])
+      : doc.readBody(schemaRef.current!);
+    return {
+      model: { doc: body, meta: { ...layoutMetaRef.current, ...doc.readLayout() } },
+      filename: fileNameRef.current
+        ?? withOoxmlExtension(titleRef.current || 'document', 'docs', { template: isTemplateRef.current }),
+    };
+  };
+  const schemaRef = useRef<Schema | null>(null);
+
+  // Search runs against a client-side index, so a document the editor never
+  // announces is one the user cannot find.
+  const announceToSearch = () => indexOnSave(currentUser?.id, {
+    id: docId,
+    type: 'document',
+    title: titleRef.current,
+    content: editorRef.current?.getText() ?? '',
+  });
+
+  const live = useLiveFile<DocMeta, DocFile, LiveDoc, FileItem>(docId, {
+    noun: 'document',
+    unreadableMessage,
+    read: (dek) => {
+      const first = firstReadRef.current;
+      firstReadRef.current = false;
+      return readDocFile(docId, dek, () => schema.ready, first
+        ? () => queryClient.ensureQueryData({ queryKey: ['doc-file', docId], queryFn: () => storageApi.getFileInfo(docId) })
+        : undefined);
     },
-    onMutate: () => setSaveStatus('saving'),
-    onSuccess: (saved) => {
-      setSaveStatus('saved');
-      if (saved === SKIPPED_SAVE) return;
-      heldVersionRef.current = saved?.contentVersion ?? heldVersionRef.current;
+    currentVersion: async () => (await storageApi.getFileInfo(docId)).contentVersion,
+    // The first goes into the document the editor already shows, empty until now.
+    open: (file) => (bodyReadyRef.current ? new LiveDoc() : liveDocRef.current).load(file.state),
+    onOpen: (doc) => {
+      bodyReadyRef.current = true;
+      setBodyReady(true);
+      liveDocRef.current = doc;
+      setLiveDoc(doc);
+      applyLayoutMeta(doc.readLayout());
+      doc.layout.observe((_event, tr) => {
+        // One's own changes are on screen already.
+        if (liveDocRef.current === doc && tr.origin !== 'layout') applyLayoutMeta(doc.readLayout());
+      });
+    },
+    carry: (doc, base, mine) => carryEdits(schemaRef.current!, doc, base, mine),
+    take: (doc) => {
+      const { model, filename } = takeModel(doc);
+      return async (dek, stamp, check) =>
+        driveAutosaveEncryptedBytes(docId, await packDocx(model, undefined, stamp), filename, dek, check);
+    },
+    onSaved: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['folder-contents'] });
       const signature = pageSignatureRef.current();
-      if (signature !== null) preview.saved(signature, !!saved?.coverThumbnailUrl);
+      if (signature !== null) preview.saved(signature, !!saved.coverThumbnailUrl);
+      announceToSearch();
     },
-    onError: (err) => {
-      setSaveStatus('unsaved');
-      if (isMissingEncryptionKey(err)) {
-        toast.warning(ENCRYPTION_WARNING_MESSAGE);
-        return;
-      }
-      versionGuard.handleError(err);
+    presence: () => {
+      const selection = editorRef.current?.state?.selection;
+      return { cursor: selection ? { anchor: selection.anchor, head: selection.head } : null };
     },
   });
+  const { save, saveAs, mayEdit, hasUnsaved, presenceChanged, canEdit, guard } = live;
+  canEditRef.current = canEdit;
+  const saveStatus = live.isSaving ? 'saving' : live.isDirty ? 'unsaved' : 'saved';
 
-  const officeVersionMutation = useMutation({
-    mutationFn: async (label?: string) => {
-      const ed = editorRef.current;
-      if (!ed) throw new Error('editor-not-ready');
-      // A version of the placeholder would be a version of nothing (issue #265).
-      if (!bodyReadyRef.current) return SKIPPED_SAVE;
-      const dek = await awaitDek();
-      if (!dek) throw new Error('no-dek');
-      const bytes = await buildDocxPackage();
-      const filename = officeFileMeta?.name
-        ?? withOoxmlExtension(titleRef.current || 'document', 'docs', { template: isTemplateRef.current });
-      return driveCreateEncryptedVersionBytes(docId, bytes, filename, dek, label);
-    },
-    onMutate: () => setSaveStatus('saving'),
-    onSuccess: (saved) => {
-      setSaveStatus('saved');
-      if (saved !== SKIPPED_SAVE) {
-        versionGuard.saved(saved?.contentVersion);
-        heldVersionRef.current = saved?.contentVersion ?? heldVersionRef.current;
-      }
-      queryClient.invalidateQueries({ queryKey: ['versions', docId] });
-      queryClient.invalidateQueries({ queryKey: ['folder-contents'] });
-    },
-    onError: (err) => {
-      setSaveStatus('unsaved');
-      if (isMissingEncryptionKey(err)) toast.warning(ENCRYPTION_WARNING_MESSAGE);
-    },
-  });
-
-
-  const officeAutosaveRef = useRef<() => void>(() => {});
+  // A locked key says so itself, and unlocking it opens the document.
+  const loadError = live.status.state === 'error' && live.status.cause?.reason !== 'locked' ? live.status.message : null;
   useEffect(() => {
-    officeAutosaveRef.current = () => { officeAutosaveMutation.mutate(); };
-  }, [officeAutosaveMutation]);
+    if (loadError && officeMode) toast.error(loadError);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadError, officeMode]);
 
-  const triggerSave = useCallback(
-    (content: string, metadata?: { title?: string }) => {
-      if (!isLocalWriterRef.current) return;
-      // A `.docx` is written as a package — `officeAutosaveMutation` builds it
-      // from the editor and `layoutMetaRef`, which every caller here has
-      // already updated. `content` is still taken, because the callers that
-      // have one have already serialised it and the signature is theirs.
-      void content;
-      void metadata;
-      officeAutosaveRef.current();
-    },
-    []
-  );
+  /** Change the document's layout, for everybody and in the file. */
+  const writeLayout = useCallback((change: Partial<LayoutMeta>) => {
+    // Written through synchronously, not left to the sync effect: a second
+    // change in the same tick is built on this one.
+    layoutMetaRef.current = { ...layoutMetaRef.current, ...change };
+    if (bodyReadyRef.current && mayEdit()) liveDocRef.current.writeLayout(change);
+  }, [mayEdit]);
 
   // Sheet-embed paste interceptor — only active when the feature flag is on.
   // We keep a ref to the latest editor instance so the stable onEmbed callback
@@ -1079,7 +1032,7 @@ export function DocEditor() {
     extensions: [
       // Collaboration uses Y.Doc for undo/redo, so StarterKit's History must be off
       StarterKit.configure({ paragraph: false, history: false }),
-      Collaboration.configure({ document: ydoc }),
+      Collaboration.configure({ document: liveDoc.ydoc }),
       LineParagraph,
       Underline,
       TextStyle,
@@ -1166,77 +1119,27 @@ export function DocEditor() {
       if (transaction.getMeta(DECORATION_WINDOW_META)) return;
       scheduleRerender(transaction.docChanged);
     },
-    onUpdate: ({ editor }) => {
-      // Before the stored body is in, nothing that changes the editor is the
-      // user's edit of this document (issue #265). Read-only stops typing, but
-      // a toolbar command still dispatches — and marking that dirty would make
-      // the load below skip the stored body as "unsaved changes". What the
-      // collab room syncs in lands in the Y.Doc, which the load checks itself.
-      if (!bodyReadyRef.current) return;
-      // Following along: what changes here is other people's work, and theirs to save.
-      if (readOnlyRef.current) return;
-      // Only marked dirty here; the document is serialised when the save runs, not per keystroke.
-      pendingContent.current = '';
-      // A transition: the first edit flipping the status would otherwise re-render the whole editor
-      // inside that keystroke, before it paints.
-      startTransition(() => setSaveStatus('unsaved'));
-      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
-      autoSaveTimer.current = setTimeout(() => {
-        if (officeModeRef.current) {
-          // Checked when the save is due rather than on the update: the collab
-          // room can sync the body in before the stored file has been read.
-          if (persistedBodyRef.current === JSON.stringify(editor.getJSON())) {
-            setSaveStatus('saved');
-            return;
-          }
-          officeAutosaveRef.current();
-        } else {
-          // The stable ref gives fresh metadata without re-creating the editor when it changes.
-          const content = serializeContent(editor.getJSON(), layoutMetaRef.current);
-          pendingContent.current = content;
-          triggerSave(content, { title: titleRef.current });
-        }
-      }, AUTO_SAVE_DELAY_MS);
-    },
-  });
+  }, [liveDoc]);
 
   // Keep editorRef in sync so the stable onEmbed callback can access the editor.
   (editorRef as React.MutableRefObject<typeof editor>).current = editor;
 
-  // ── Presence / cursor awareness + Yjs doc sync (feature gap #4) ─────────────
-  const { remoteUsers, syncReady, isLocalWriter, readOnly } = usePresence({
-    docId,
-    userName: currentUser?.name ?? 'Anonymous',
-    authToken,
-    editor,
-    // The collab room is keyed on the Drive file id alone (`src/docs/collab/`
-    // never reads a `docs` row), so it does not care which format the document
-    // is stored in. Presence used to be skipped for `.docx` files back when
-    // those were only ever uploads (issue #43); leaving it that way now would
-    // mean no document created from this point on could be co-edited.
-    enabled: !!docId,
-    ydoc,
-    fileVersion: heldVersionRef,
-    versionGuard,
-    onReplaced: () => toast.warning('This document was changed somewhere else, so live editing has stopped. Reload to get the latest version.'),
-  });
+  useEffect(() => {
+    if (!editor) return;
+    schemaRef.current = editor.schema;
+    schema.resolve(editor.schema);
+  }, [editor, schema]);
 
-  // Stable ref so save callbacks always read the latest writer status without
-  // needing to re-create them (avoids stale closure issues with debounce timers).
-  const isLocalWriterRef = useRef(true);
-  isLocalWriterRef.current = isLocalWriter;
-  readOnlyRef.current = readOnly;
-
-  // When we're not the writer, find which remote user holds the write lock so
-  // we can highlight their avatar with a ring.
-  const remoteWriterClientId = !isLocalWriter && remoteUsers.length > 0
-    ? remoteUsers.reduce((min, u) => {
-        const minJoin = min.joinedAt ?? 0;
-        const uJoin = u.joinedAt ?? 0;
-        if (uJoin === minJoin) return u.clientId < min.clientId ? u : min;
-        return uJoin < minJoin ? u : min;
-      }).clientId
-    : null;
+  // ── Who else is here ───────────────────────────────────────────────────────
+  const remoteUsers = useMemo(() => live.peers.map(({ clientId, name, color, state }): RemoteUser => {
+    const cursor = state.cursor as RemoteUser['cursor'] | undefined;
+    return { clientId, name, color, cursor: typeof cursor?.anchor === 'number' ? cursor : null };
+  }), [live.peers]);
+  useEffect(() => {
+    if (!editor) return;
+    editor.on('selectionUpdate', presenceChanged);
+    return () => { editor.off('selectionUpdate', presenceChanged); };
+  }, [editor, presenceChanged]);
 
   // Push remote cursor positions into the RemoteCursorsExtension plugin
   useEffect(() => {
@@ -1277,9 +1180,6 @@ export function DocEditor() {
     if (officeMode && officeFileMeta) setTitle(stripOoxmlExtension(officeFileMeta.name));
   }, [officeMode, officeFileMeta]);
 
-  // Download the raw .docx bytes and parse them. This is intentionally NOT
-  // gated on `editor` being ready — parsing is independent of the tiptap
-  // instance's lifecycle; only *applying* the result waits on it.
   /**
    * Put a stored layout block on screen — page setup, header/footer bands,
    * watermark, background, theme and document properties.
@@ -1313,227 +1213,14 @@ export function DocEditor() {
     setPageSetup(pageSetupFromMeta(m));
   }, []);
 
-  /**
-   * Whether the stored `.docx` has been read, and whether the read that ran had
-   * a key.
-   *
-   * One read per document, except for the one case where the first read could
-   * not have worked: the unlock gate is an overlay, so this editor mounts while
-   * the vault is still locked, `dekResolved` goes true with nothing resolved,
-   * and the read that follows sees ciphertext it cannot open. The re-resolution
-   * that the unlock triggers flips `dekResolved` again with the key in hand by
-   * then, and that run has to be let through — otherwise the document opens for
-   * good with no `_meta`, which is where its page setup lives.
-   */
-  const officeReadRef = useRef({ started: false, hadKey: false });
-  /**
-   * What the stored `.docx` turned out to hold.
-   *
-   * `doc` is the document model — either parsed out of the Word document by
-   * `readDocx`, which is the case for every `.docx` whatever wrote it, or read
-   * from the `neutrino/model.json` sidecar for a document last saved before
-   * that parser existed. `empty` is a document created here and not yet saved:
-   * the record exists with no body, because a `.docx` is a zip the server
-   * cannot build.
-   */
-  const [officeContent, setOfficeContent] = useState<
-    | { kind: 'doc'; doc: object; meta: Partial<LayoutMeta> | null }
-    | { kind: 'empty' }
-    | null
-  >(null);
-
-  /**
-   * The stored .docx bytes, decrypted if they are ciphertext.
-   *
-   * `isNewEncryption` is the discriminator, not the presence of a DEK:
-   * `useEncryptedDocumentContent` mints a key for a file that has none, so a
-   * legacy plaintext upload also arrives here holding one. Decrypting those
-   * bytes fails; reading a real ciphertext as a zip fails just as loudly.
-   *
-   * `null` is the third answer: ciphertext with no key to open it. The unlock
-   * gate is an overlay, so this editor mounts while the vault is still locked
-   * on every page load and `dekResolved` goes true with nothing resolved.
-   * Those bytes are not the document and must not be read as one — the caller
-   * waits for the key instead.
-   */
-  const readOfficeBytes = useCallback(async (): Promise<ArrayBuffer | null> => {
-    // `driveReadBytes`, not `downloadFile`: a document created a moment ago has
-    // no body yet, and that answers the download endpoint with 409
-    // `NO_CONTENT`. It reads as the zero bytes the caller below already knows
-    // how to open as a blank document.
-    const bytes = await measurePhase('doc:fetch', () => driveReadBytes(docId));
-    // No body is never ciphertext — decrypting it would fail and report a new
-    // document as an unopenable one.
-    if (bytes.byteLength === 0) return new ArrayBuffer(0);
-    // `awaitDek`, not `dekRef.current`: the ref is empty while the key is still
-    // being fetched, which is exactly when this runs.
-    const dek = await awaitDek();
-    if (!dek || isNewEncryption) {
-      if (!dek && !looksLikeOoxml(bytes)) return null;
-      return bytes.buffer as ArrayBuffer;
-    }
-    const plain = await measurePhase('doc:decrypt', async () => decryptFile(bytes, dek));
-    return plain.buffer.slice(plain.byteOffset, plain.byteOffset + plain.byteLength) as ArrayBuffer;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docId, isNewEncryption]);
-  useEffect(() => {
-    if (!officeMode || !officeFileMeta || !dekResolved) return;
-    const haveKey = dekRef.current !== null;
-    // Read once — unless the read that ran had no key and this run does. A key
-    // that never arrives leaves `haveKey` false and this guard closed, so a
-    // locked session reads the file once and then waits rather than spinning.
-    const { started, hadKey } = officeReadRef.current;
-    if (started && (hadKey || !haveKey)) return;
-    officeReadRef.current = { started: true, hadKey: haveKey };
-    // Known before the read, so if the file changes in between, this names the older version.
-    loadedVersionRef.current = officeFileMeta.contentVersion;
-    let cancelled = false;
-    (async () => {
-      try {
-        // Office-mode saves are encrypted now, so the stored bytes are
-        // ciphertext for any file that has a key ref. `isNewEncryption` is what
-        // separates the two: it means the DEK was just minted for a file that
-        // had none, so what is stored is still the plaintext .docx it was
-        // uploaded as, and the first save is what encrypts it.
-        const arrayBuffer = await readOfficeBytes();
-        if (cancelled) return;
-        // Ciphertext with no key: locked, not broken. Nothing is applied and
-        // nothing is said — the unlock brings this effect back with a key, and
-        // the guard above lets that run through.
-        if (!arrayBuffer) return;
-        if (arrayBuffer.byteLength === 0) {
-          setOfficeContent({ kind: 'empty' });
-          return;
-        }
-        // A document last saved before the OOXML writer was complete carries a
-        // `neutrino/model.json` sidecar beside a Word document that was only a
-        // projection of it. Parsing that Word document would lose everything
-        // the projection dropped, so the sidecar still wins where it exists.
-        // Nothing writes one any more, so this shrinks to nothing as documents
-        // are reopened and saved.
-        const legacy = await readNeutrinoModel(new Uint8Array(arrayBuffer), 'docs');
-        if (cancelled) return;
-        if (legacy) {
-          const parsed = JSON.parse(legacy) as { doc?: object; _meta?: Partial<LayoutMeta> };
-          const wrapped = Boolean(parsed?._meta);
-          setOfficeContent({
-            kind: 'doc',
-            doc: (wrapped ? parsed.doc : parsed) as object,
-            meta: wrapped ? (parsed._meta as Partial<LayoutMeta>) : null,
-          });
-          return;
-        }
-        const { readDocx } = await import('@/lib/ooxml/docx/read');
-        // Unzipping the package and walking `document.xml` is the phase that
-        // grows with the document; `C1`'s numbers are only actionable when it
-        // is separable from the fetch and the decrypt before it.
-        const model = await measurePhase('doc:parse', () =>
-          readDocx(new Uint8Array(arrayBuffer)),
-        );
-        if (cancelled) return;
-        setOfficeContent({ kind: 'doc', doc: model.doc, meta: model.meta });
-      } catch {
-        if (!cancelled) toast.error('Failed to open this file for editing');
-      }
-    })();
-    return () => { cancelled = true; };
-  // toast is intentionally omitted — the mocked useToast() in tests (and
-  // potentially real usage) returns a new object identity on every render,
-  // which would otherwise cancel this one-shot load on every unrelated
-  // re-render via the cleanup function above.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [officeMode, officeFileMeta, docId, dekResolved]);
-
-  const officeContentAppliedRef = useRef(false);
-  useEffect(() => {
-    if (!officeMode || !editor || officeContent === null || officeContentAppliedRef.current) return;
-    // Wait for the collab room, exactly as the JSON body load below does. The
-    // room holds the body of any document that has been edited before, and
-    // writing the stored copy in on top of it would duplicate the whole
-    // document.
-    if (!syncReady) return;
-    officeContentAppliedRef.current = true;
-    // Whichever way this ends — the stored body written in, the collab room
-    // already holding it, or a new empty document — the editor now holds the
-    // document, so it may be edited and saved. Set before the empty case's
-    // save below, which would otherwise be refused.
-    bodyReadyRef.current = true;
-    setBodyReady(true);
-
-    // Layout metadata rides on the stored file, never in the Y.Doc, so it is
-    // applied whether or not the body load below happens.
-    applyLayoutMeta(officeContent.kind === 'doc' ? officeContent.meta : null);
-
-    if (officeContent.kind === 'doc') {
-      try {
-        // Through the schema, so defaults are filled in exactly as the editor's own copy has them.
-        persistedBodyRef.current = JSON.stringify(editor.schema.nodeFromJSON(officeContent.doc).toJSON());
-      } catch {
-        persistedBodyRef.current = null;
-      }
-    }
-
-    if (officeContent.kind === 'empty') {
-      // Created here and never saved. The blank editor is already what it
-      // should look like; this save is what turns the empty record into a real
-      // package, and it has to happen now rather than on the first keystroke —
-      // otherwise a document opened and closed again stays a zero-byte file.
-      heldVersionRef.current = loadedVersionRef.current;
-      officeAutosaveRef.current();
-      return;
-    }
-
-    if (pendingContent.current !== null) return;
-    if (ydoc.getXmlFragment('default').length > 0) {
-      console.log('[collab] Y.Doc has content from server — skipping stored body load');
-      return;
-    }
-    heldVersionRef.current = loadedVersionRef.current;
-    editor.commands.setContent(officeContent.doc, false);
-  // applyLayoutMeta is stable; officeAutosaveRef and pendingContent are refs.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [officeMode, editor, officeContent, syncReady, ydoc]);
-
   // The editor mounts read-only (issue #265); this opens it once the body is in, for someone who
   // may edit. For anyone else it stays shut: the server would drop their changes (#381).
   // `setEditable` redraws, which also swaps the placeholder's loading text.
   useEffect(() => {
-    const editable = bodyReady && !readOnly;
+    const editable = bodyReady && canEdit;
     if (!editor || editor.isEditable === editable) return;
     editor.setEditable(editable, false);
-  }, [editor, bodyReady, readOnly]);
-
-  // `_meta` is applied once per document — the first stored content we see for
-  // it wins. A later refetch must not reapply it, or a stale response would put
-  // the server's older margins back over a change just made on screen.
-  const metaAppliedRef = useRef(false);
-  useEffect(() => {
-    metaAppliedRef.current = false;
-  }, [docId]);
-
-
-  useEffect(() => {
-    const flush = () => {
-      if (pendingContent.current === null) return;
-      if (!isLocalWriterRef.current) return;
-      if (autoSaveTimer.current) {
-        clearTimeout(autoSaveTimer.current);
-        autoSaveTimer.current = null;
-      }
-      pendingContent.current = null;
-      officeAutosaveRef.current();
-    };
-    const onVisibilityChange = () => { if (document.visibilityState === 'hidden') flush(); };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('pagehide', flush);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('pagehide', flush);
-      flush();
-    };
-  // docId is stable for the component lifetime; all others are refs
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [editor, bodyReady, canEdit]);
 
   // When nspell finishes loading while the context menu is open, compute suggestions.
   useEffect(() => {
@@ -1555,24 +1242,27 @@ export function DocEditor() {
   };
 
   const handleBack = useCallback(async () => {
-    if (autoSaveTimer.current) {
-      clearTimeout(autoSaveTimer.current);
-      autoSaveTimer.current = null;
-    }
-    if (pendingContent.current !== null && isLocalWriterRef.current) {
-      const content = pendingContent.current;
-      pendingContent.current = null;
-      await officeAutosaveMutation.mutateAsync();
-    }
+    await save();
+    // Not saved: it has been said why, and leaving would lose it.
+    if (guard.inConflict() || hasUnsaved()) return;
     queryClient.invalidateQueries({ queryKey: ['docs'] });
     exitEditor();
-  }, [officeAutosaveMutation, queryClient, exitEditor]);
+  }, [save, guard, hasUnsaved, queryClient, exitEditor]);
 
-  const handleManualSave = useCallback(() => {
-    if (!editor || !isLocalWriterRef.current) return;
-    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
-    officeVersionMutation.mutate(undefined);
-  }, [editor, officeVersionMutation]);
+  /** Keep the document as it is now as a version of its own in the history. */
+  const handleManualSave = useCallback(async () => {
+    if (!mayEdit()) return;
+    await saveAs((doc) => {
+      const { model, filename } = takeModel(doc);
+      return async (dek, stamp, check) =>
+        driveCreateEncryptedVersionBytes(docId, await packDocx(model, undefined, stamp), filename, dek, undefined, check);
+    }).then(() => {
+      announceToSearch();
+      queryClient.invalidateQueries({ queryKey: ['versions', docId] });
+      queryClient.invalidateQueries({ queryKey: ['folder-contents'] });
+    }, () => { /* `useLiveFile` said so */ });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docId, mayEdit, saveAs, queryClient]);
 
   // Sync grammar-enabled state into the GrammarCheckExtension plugin
   useEffect(() => {
@@ -1584,7 +1274,7 @@ export function DocEditor() {
   useCommands({
     'docs.focusMode': () => setDistractionFree(v => !v),
     'docs.find': () => setShowFindReplace(true),
-    'docs.save': () => handleManualSave(),
+    'docs.save': () => { void handleManualSave(); },
     'docs.clearFormatting': () => { editor?.chain().focus().clearNodes().unsetAllMarks().run(); },
   }, { phase: 'capture' });
 
@@ -1617,7 +1307,7 @@ export function DocEditor() {
 
   /**
    * "Use template", from a template that is open. The copy is made from the
-   * *stored* package, so anything still waiting on the autosave timer is
+   * *stored* package, so anything still waiting to be saved is
    * written first — otherwise the new document would miss the last few seconds
    * of edits the user can see on screen.
    */
@@ -1625,14 +1315,7 @@ export function DocEditor() {
     if (usingTemplate) return;
     setUsingTemplate(true);
     try {
-      if (autoSaveTimer.current) {
-        clearTimeout(autoSaveTimer.current);
-        autoSaveTimer.current = null;
-      }
-      if (pendingContent.current !== null && isLocalWriterRef.current) {
-        pendingContent.current = null;
-        await officeAutosaveMutation.mutateAsync();
-      }
+      await save();
       const id = await createDocFromTemplate({
         userId: currentUser?.id,
         templateId: docId,
@@ -1647,7 +1330,7 @@ export function DocEditor() {
     }
   // toast is omitted for the reason given on the office read effect above.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [usingTemplate, officeAutosaveMutation, currentUser?.id, docId, officeFileMeta?.folderId, router]);
+  }, [usingTemplate, save, currentUser?.id, docId, officeFileMeta?.folderId, router]);
 
   const handleDuplicate = useCallback(async () => {
     if (!editor) return;
@@ -1675,20 +1358,10 @@ export function DocEditor() {
     router.push(`/docs/editor?id=${newDoc.id}`);
   }, [editor, title, router, currentUser?.id, toast, buildDocxPackage]);
 
-  /**
-   * Page setup is part of the document body now, so changing it is a content
-   * write — there is no metadata call left to fall back on when the editor is
-   * not up yet, and nothing to save into. Written through `layoutMetaRef`
-   * synchronously for the same reason `commitHeaderFooter` does: the sync
-   * effect has not run when a second change lands in the same tick.
-   */
+  /** Page setup is part of the document, so changing it is an edit like any other. */
   const handlePageSetupSave = (ps: PageSetup) => {
     setPageSetup(ps);
-    if (!editor) return;
-    const meta: LayoutMeta = { ...layoutMetaRef.current, pageSetup: ps };
-    layoutMetaRef.current = meta;
-    const content = serializeContent(editor.getJSON(), meta);
-    triggerSave(content, { title });
+    writeLayout({ pageSetup: ps });
   };
 
   const handleInsertImage = useCallback(() => setInsertImageSource('drive'), []);
@@ -1744,28 +1417,10 @@ export function DocEditor() {
     });
   }, [editor]);
 
-  /**
-   * Apply a header/footer change and schedule the same debounced autosave a
-   * keystroke in the body would. Typing in a band is editing the document, so
-   * it has to persist on its own — nothing else marks the content dirty.
-   */
   const commitHeaderFooter = useCallback((next: HeaderFooterConfig) => {
     setHeaderFooter(next);
-    // Written through synchronously, not left to the sync effect: the toolbar
-    // and the band inputs both read the current config back out of this ref to
-    // build their next change, and an effect has not run yet when a second
-    // change lands in the same tick.
-    const meta: LayoutMeta = {
-      ...layoutMetaRef.current, headerFooter: next, ...legacyFieldsFor(next),
-    };
-    layoutMetaRef.current = meta;
-    if (!editor) return;
-    const content = serializeContent(editor.getJSON(), meta);
-    pendingContent.current = content;
-    setSaveStatus('unsaved');
-    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
-    autoSaveTimer.current = setTimeout(() => triggerSave(content, { title: titleRef.current }), AUTO_SAVE_DELAY_MS);
-  }, [editor, triggerSave]);
+    writeLayout({ headerFooter: next, ...legacyFieldsFor(next) });
+  }, [writeLayout]);
 
   /** Open the bands for editing, with the caret in the one that was clicked. */
   const enterHeaderFooterEdit = useCallback((focus?: HeaderFooterFocus) => {
@@ -1843,29 +1498,13 @@ export function DocEditor() {
   const handleWatermarkSave = useCallback((wt: string, bg: string) => {
     setWatermarkText(wt);
     setBgColor(bg);
-    if (editor) {
-      const content = serializeContent(editor.getJSON(), {
-        ...layoutMetaRef.current, watermarkText: wt, bgColor: bg,
-      });
-      pendingContent.current = content;
-      setSaveStatus('unsaved');
-      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
-      autoSaveTimer.current = setTimeout(() => triggerSave(content, { title: titleRef.current }), AUTO_SAVE_DELAY_MS);
-    }
-  }, [editor, triggerSave]);
+    writeLayout({ watermarkText: wt, bgColor: bg });
+  }, [writeLayout]);
 
   const handleThemeSave = useCallback((theme: DocTheme) => {
     setDocTheme(theme);
-    if (editor) {
-      const content = serializeContent(editor.getJSON(), {
-        ...layoutMetaRef.current, docTheme: theme,
-      });
-      pendingContent.current = content;
-      setSaveStatus('unsaved');
-      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
-      autoSaveTimer.current = setTimeout(() => triggerSave(content, { title: titleRef.current }), AUTO_SAVE_DELAY_MS);
-    }
-  }, [editor, triggerSave]);
+    writeLayout({ docTheme: theme });
+  }, [writeLayout]);
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -2220,6 +1859,7 @@ export function DocEditor() {
     const model = await readDocx(new Uint8Array(await file.arrayBuffer()));
     editor.commands.setContent(model.doc, true);
     applyLayoutMeta(model.meta);
+    writeLayout(model.meta);
   };
 
   const handlePrint = useCallback(async () => {
@@ -2343,13 +1983,13 @@ export function DocEditor() {
   // that has never had a preview.
   const hasStoredPreview = !!officeFileMeta?.coverThumbnailUrl;
   useEffect(() => {
-    if (!officeMode || !editor || officeContent === null || !syncReady) return;
+    if (!officeMode || !editor || !bodyReady) return;
     const timer = setTimeout(() => {
       const signature = pageSignatureRef.current();
       if (signature !== null) preview.loaded(signature, hasStoredPreview);
     }, 1_500);
     return () => clearTimeout(timer);
-  }, [officeMode, editor, officeContent, syncReady, hasStoredPreview, preview]);
+  }, [officeMode, editor, bodyReady, hasStoredPreview, preview]);
 
   const pageStyle: React.CSSProperties = {
     width: widthPx,
@@ -2436,24 +2076,11 @@ export function DocEditor() {
   const handleSaveDocProperties = useCallback(
     (properties: DocProperties) => {
       setDocProperties(properties);
-      if (!editor) return;
-      // Properties live in `_meta`, not in the Tiptap doc, so editing them
-      // fires no `onUpdate` and would otherwise sit unsaved until the next
-      // keystroke — and every field reading them would keep showing the old
-      // value until something else forced a repaint.
-      const meta: LayoutMeta = { ...layoutMetaRef.current, properties };
-      layoutMetaRef.current = meta;
-      setDocFieldContext(editor, { properties });
-      const content = serializeContent(editor.getJSON(), meta);
-      pendingContent.current = content;
-      setSaveStatus('unsaved');
-      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
-      autoSaveTimer.current = setTimeout(
-        () => triggerSave(content, { title: titleRef.current }),
-        AUTO_SAVE_DELAY_MS,
-      );
+      writeLayout({ properties });
+      // Every field reading them is to show the new value now, not at the next keystroke.
+      if (editor) setDocFieldContext(editor, { properties });
     },
-    [editor, triggerSave],
+    [editor, writeLayout],
   );
 
   const handleToggleSplitParagraphs = useCallback(() => {
@@ -2706,9 +2333,9 @@ export function DocEditor() {
 
           <button
             className={styles.saveBtn}
-            onClick={handleManualSave}
-            disabled={officeVersionMutation.isPending || !isLocalWriter}
-            title={isLocalWriter ? 'Save version (Ctrl+S)' : readOnly ? 'You can view this document but not edit it' : 'Another collaborator is the active writer'}
+            onClick={() => { void handleManualSave(); }}
+            disabled={live.isSaving || !canEdit}
+            title={canEdit ? 'Save version (Ctrl+S)' : 'You can view this document but not edit it'}
           >
             Save
           </button>
@@ -2725,10 +2352,7 @@ export function DocEditor() {
           )}
 
           <ShareButton
-            users={remoteUsers.map(u => ({
-              name: u.name,
-              isWriter: u.clientId === remoteWriterClientId,
-            }))}
+            users={remoteUsers}
             onShare={() => setShowShareDialog(true)}
             data-tour="share"
           />
@@ -3161,9 +2785,9 @@ export function DocEditor() {
       )}
 
       <VersionConflictDialog
-        guard={versionGuard}
+        guard={guard}
         noun="document"
-        onSave={() => officeAutosaveRef.current()}
+        onSave={() => { void save(); }}
       />
     </div>
   );

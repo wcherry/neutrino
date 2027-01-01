@@ -1068,6 +1068,7 @@ export async function driveCreateEncryptedVersionBytes(
   filename: string,
   dek: Uint8Array,
   label?: string,
+  versionCheck?: ContentVersionCheck,
 ): Promise<FileVersionItem> {
   const plainBytes = toUint8Array(bytes);
   const cipherBytes = await sealBytes(plainBytes, dek);
@@ -1075,7 +1076,7 @@ export async function driveCreateEncryptedVersionBytes(
   const formData = new FormData();
   formData.append('file', blob, filename);
   if (label) formData.append('label', label);
-  return request<FileVersionItem>(`/api/v1/drive/files/${fileId}/versions`, { method: 'POST', body: formData });
+  return request<FileVersionItem>(`/api/v1/drive/files/${fileId}/versions${contentVersionQuery(versionCheck)}`, { method: 'POST', body: formData });
 }
 
 /**

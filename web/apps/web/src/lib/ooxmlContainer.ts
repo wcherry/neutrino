@@ -33,6 +33,8 @@
  * ignored exactly as if it were absent.
  */
 
+import { bytesToBase64 } from '@neutrino/api-lists/base64';
+import { parseStamp, type LiveStamp } from '@/lib/liveStamp';
 import { stripOoxmlExtension, type OoxmlApp } from '@neutrino/api-core';
 
 /** The part holding the editor's own model. Not an OOXML part — see above. */
@@ -67,6 +69,15 @@ type LoadedZip = Awaited<ReturnType<typeof loadZip>>;
 async function loadZip(bytes: Uint8Array) {
   const JSZip = (await import('jszip')).default;
   return JSZip.loadAsync(bytes);
+}
+
+async function declareJson(zip: LoadedZip): Promise<void> {
+  const contentTypes = zip.file(CONTENT_TYPES_PART);
+  if (!contentTypes) return;
+  const xml = await contentTypes.async('string');
+  if (!/Extension="json"/i.test(xml)) {
+    zip.file(CONTENT_TYPES_PART, xml.replace(/(<Types\b[^>]*>)/, `$1${JSON_CONTENT_TYPE}`));
+  }
 }
 
 /**
@@ -116,13 +127,7 @@ export async function packNeutrinoModel(
   // Declare the extension *before* fingerprinting: the digest has to cover the
   // package as it will be stored, or every read would see a mismatch and throw
   // away the model this just wrote.
-  const contentTypes = zip.file(CONTENT_TYPES_PART);
-  if (contentTypes) {
-    const xml = await contentTypes.async('string');
-    if (!/Extension="json"/i.test(xml)) {
-      zip.file(CONTENT_TYPES_PART, xml.replace(/(<Types\b[^>]*>)/, `$1${JSON_CONTENT_TYPE}`));
-    }
-  }
+  await declareJson(zip);
 
   const envelope: ModelEnvelope = {
     version: 1,
@@ -157,6 +162,32 @@ export async function readNeutrinoModel(
     if (envelope.digest !== (await digestParts(zip))) return null;
 
     return envelope.model;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The live state a package was saved with (`agent_docs/diagrams-live-editing.md`, "Documents").
+ *
+ * A loose part, not a `customXml/` one: Office drops it when it saves the file, which is right, as
+ * the state is then no longer the document's. Kept or not, `savedAs` says whether it still counts.
+ */
+export const LIVE_STATE_PART = 'neutrino/live.json';
+
+export async function packLiveState(ooxml: Uint8Array, stamp: LiveStamp): Promise<Uint8Array> {
+  const zip = await loadZip(ooxml);
+  await declareJson(zip);
+  zip.file(LIVE_STATE_PART, JSON.stringify({ ...stamp, state: bytesToBase64(stamp.state) }));
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+}
+
+/** The live state in `bytes`, or null when there is none. */
+export async function readLiveState(bytes: Uint8Array): Promise<LiveStamp | null> {
+  if (!looksLikeOoxml(bytes)) return null;
+  try {
+    const entry = (await loadZip(bytes)).file(LIVE_STATE_PART);
+    return entry ? parseStamp(JSON.parse(await entry.async('string'))) : null;
   } catch {
     return null;
   }

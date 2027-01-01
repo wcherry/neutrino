@@ -276,6 +276,26 @@ describe('useLiveDiagram', () => {
     for (const e of [x, y]) expect(e.ids()).toEqual(['a', 'b', 'x']);
   });
 
+  it('does not take the live state of the file this one is a copy of', async () => {
+    const x = join();
+    await pass(100);
+    add(x, 'x');
+    await pass(3_000);
+    x.unmount();
+    await pass(1_000);
+    // The same bytes under another id, at the very version they were saved as, with no relay log.
+    const copied = server.body;
+    server = new Server('');
+    Object.assign(server, { body: copied, version: 2 });
+    const stored = JSON.parse(unseal(copied));
+    server.body = seal(JSON.stringify({ ...stored, live: { ...stored.live, file: 'original' } }));
+    h.server = server as unknown as typeof h.server;
+    const y = join();
+    await pass(100);
+    expect(y.ids()).toEqual(['a', 'b', 'x']);
+    expect(server.epoch).toBe(2);
+  });
+
   it('does not take a save that lands while it is opening for somebody else’s file', async () => {
     const x = join();
     await pass(100);

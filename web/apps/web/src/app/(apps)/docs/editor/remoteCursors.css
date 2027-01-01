@@ -10,7 +10,8 @@
   vertical-align: text-bottom;
 }
 
-.remote-cursor-label {
+.remote-cursor::after {
+  content: attr(data-name);
   position: absolute;
   top: -18px;
   left: -1px;
