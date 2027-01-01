@@ -149,7 +149,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
 
   # GHCR has no retention policy of its own, so every build would stay forever.
-  # Keeps the 5 most recent images and every tagged release, and deletes the rest.
+  # Keeps everything from the last day, the 5 newest images older than that and every
+  # tagged release, and deletes the rest. The day is for the other runs: `build` pushes
+  # its images untagged, and `publish` needs them minutes later, so without it two merges
+  # close together had one run's cleanup delete the image the other was about to publish.
   # One image is one build: an index carrying its tags (main, sha-…, the version,
   # latest), plus untagged child manifests for each platform and its provenance
   # attestation. This action treats each image and its children as one unit,
@@ -161,12 +164,13 @@ jobs:
     permissions:
       packages: write
     steps:
-      - name: Delete all but the 5 newest images and the releases
+      - name: Delete old images, except the 5 newest and the releases
         uses: dataaxiom/ghcr-cleanup-action@v1.3.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           owner: ${{ github.repository_owner }}
           package: neutrino
+          older-than: 1 day
           keep-n-tagged: 5
           exclude-tags: v*
           delete-untagged: true
