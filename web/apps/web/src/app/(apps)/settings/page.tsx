@@ -14,8 +14,6 @@ import { getKeyringState, adoptKeyPair } from '@neutrino/auth';
 import { requestEncryptionGate } from '@/components/E2EEUnlockGate';
 import { KeyManagementPanel } from './KeyManagementPanel';
 import { CalendarAppsSection } from './CalendarAppsSection';
-import { HolidaysSection } from './HolidaysSection';
-import { ExportSection } from './ExportSection';
 import { PushSection } from './PushSection';
 import { stopPush } from '@/lib/push';
 import { SavedPlacesSection } from './SavedPlacesSection';
@@ -43,6 +41,8 @@ import styles from './page.module.css';
 import dynamic from 'next/dynamic';
 
 const ConnectedAppsSection = dynamic(() => import('./ConnectedAppsSection').then((m) => m.ConnectedAppsSection), { ssr: false });
+const ExportSection = dynamic(() => import('./ExportSection').then((m) => m.ExportSection), { ssr: false });
+const HolidaysSection = dynamic(() => import('./HolidaysSection').then((m) => m.HolidaysSection), { ssr: false });
 const AccessTokensSection = dynamic(() => import('./AccessTokensSection').then((m) => m.AccessTokensSection), { ssr: false });
 
 // ---------------------------------------------------------------------------
