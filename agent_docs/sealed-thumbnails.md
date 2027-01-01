@@ -33,7 +33,8 @@ Send the sealed bytes where the image went before: `thumbnail_b64` on an upload 
 For thumbnails stored before this, `GET /api/v1/drive/readable-thumbnails` names up to 50 of the
 caller's encrypted files that still have a readable one. A client seals each and puts it back with
 `?same_picture=true`, which leaves the file's modified time alone and never replaces a sealed
-thumbnail, then asks again until none are left.
+thumbnail, then asks again until none are left. The web app does this in the background
+(`useSealThumbnails.ts`).
 
 ## Order of release
 

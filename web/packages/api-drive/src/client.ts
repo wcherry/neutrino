@@ -1,4 +1,4 @@
-import { request, buildQuery, ApiClientError, BASE_URL,
+import { request, buildQuery, ApiClientError, BASE_URL, getCurrentUserId,
   contentVersionQuery,
   type ContentVersionCheck,
 } from '@neutrino/api-core';
@@ -793,12 +793,7 @@ export async function uploadEncryptedFile(
   // Pass the original MIME type explicitly — the encrypted blob is typed as
   // application/octet-stream, so the server can't infer the real type from it.
   if (file.type) formData.append('mime_type', file.type);
-  if (thumbnailB64) {
-    console.log('[uploadEncryptedFile] appending thumbnail_b64, length:', thumbnailB64.length);
-    formData.append('thumbnail_b64', thumbnailB64);
-  } else {
-    console.log('[uploadEncryptedFile] no thumbnail_b64 to append');
-  }
+  if (thumbnailB64) formData.append('thumbnail_b64', await sealThumbnailB64(thumbnailB64, dek));
   formData.append('file', encryptedFile);
 
   const item = await request<FileItem>('/api/v1/drive/files/upload', {
@@ -1025,7 +1020,7 @@ export async function driveReplaceEncryptedBytes(
   formData.append('file', new Blob([cipherBytes.buffer as ArrayBuffer], { type: 'application/octet-stream' }), 'blob');
   if (extras.name) formData.append('metadata', JSON.stringify({ title: extras.name }));
   if (extras.mimeType) formData.append('mime_type', extras.mimeType);
-  if (extras.thumbnailB64) formData.append('thumbnail_b64', extras.thumbnailB64);
+  if (extras.thumbnailB64) formData.append('thumbnail_b64', await sealThumbnailB64(extras.thumbnailB64, dek));
   return request<FileItem>(
     `/api/v1/drive/files/${fileId}/autosave${contentVersionQuery(versionCheck)}`,
     { method: 'PUT', body: formData },
@@ -1063,23 +1058,36 @@ export async function driveCreateEncryptedVersionBytes(
   return request<FileVersionItem>(`/api/v1/drive/files/${fileId}/versions${contentVersionQuery(versionCheck)}`, { method: 'POST', body: formData });
 }
 
+/** A base64 thumbnail as an upload carries it: sealed with the file's key. */
+export async function sealThumbnailB64(imageB64: string, dek: Uint8Array): Promise<string> {
+  const { initSodium, sealThumbnail, toBase64 } = await import('@neutrino/e2e-crypto');
+  await initSodium();
+  return toBase64(sealThumbnail(Uint8Array.from(atob(imageB64), (c) => c.charCodeAt(0)), dek));
+}
+
 /**
- * Replace a file's cover thumbnail with `image` (JPEG, PNG or WebP).
- *
- * The preview an editor draws of its document's first page. Unlike the content
- * it is not encrypted — the server stores and serves it as-is, exactly like the
- * thumbnail an upload carries — so it is the one picture of a document the
- * server can read. Answers the new `coverThumbnailUrl`.
+ * Replace a file's cover thumbnail with `image` (JPEG, PNG or WebP), sealed with the file's key. A
+ * file without one is stored readable itself, and so is its thumbnail. `samePicture` says that only
+ * the sealing is new, so the file doesn't count as changed. Answers the new `coverThumbnailUrl`.
  */
 export async function driveSetThumbnail(
   fileId: string,
   image: Blob,
+  { samePicture = false } = {},
 ): Promise<{ coverThumbnailUrl: string }> {
-  return request<{ coverThumbnailUrl: string }>(`/api/v1/drive/files/${fileId}/thumbnail`, {
-    method: 'PUT',
-    headers: { 'Content-Type': image.type || 'image/jpeg' },
-    body: image,
-  });
+  const userId = getCurrentUserId();
+  const keyRef = await encryptionApi.getFileKey(fileId);
+  let body = image;
+  if (keyRef && userId) {
+    const dek = await openFileKey(userId, fileId, keyRef);
+    const { initSodium, sealThumbnail } = await import('@neutrino/e2e-crypto');
+    await initSodium();
+    body = new Blob([sealThumbnail(new Uint8Array(await image.arrayBuffer()), dek) as BlobPart]);
+  }
+  return request<{ coverThumbnailUrl: string }>(
+    `/api/v1/drive/files/${fileId}/thumbnail${samePicture ? '?same_picture=true' : ''}`,
+    { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body },
+  );
 }
 
 /**
