@@ -27,7 +27,7 @@ import { usePreference } from '@neutrino/preferences';
 import type { View } from './calendarTypes';
 import {
   monthRange,
-  weekStartDate,
+  stepPeriod,
   fmtRangeLabel,
   expandRecurringEvents,
   ruleFromOccurrence,
@@ -148,6 +148,9 @@ export default function CalendarPage() {
     // Shown at once: a show/hide that waited on the server would feel broken.
     onMutate: ({ id, req }) => {
       setCalendarError(null);
+      // A list on its way still has the old value and would put it back. Not awaited: the box must
+      // tick in the same frame it was clicked.
+      void qc.cancelQueries({ queryKey: ['calendars'] });
       const previous = qc.getQueryData<{ calendars: CalendarResponse[] }>(['calendars']);
       qc.setQueryData<{ calendars: CalendarResponse[] }>(['calendars'], (old) =>
         old && { calendars: old.calendars.map((c) => (c.id === id ? { ...c, ...req } : c)) });
@@ -511,15 +514,8 @@ export default function CalendarPage() {
   const reminders = remindersData?.reminders ?? [];
 
   function navigate(dir: 1 | -1) {
-    setCursor((prev) => {
-      const d = new Date(prev);
-      if (view === 'month' || view === 'agenda') {
-        d.setMonth(d.getMonth() + dir);
-      } else {
-        d.setDate(weekStartDate(d, startDay).getDate() + dir * 7);
-      }
-      return d;
-    });
+    const by = view === 'month' || view === 'agenda' ? 'month' : 'week';
+    setCursor((prev) => stepPeriod(prev, by, dir, startDay));
   }
 
   const handleDayClick = useCallback((day: Date) => {
