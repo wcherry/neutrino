@@ -70,7 +70,7 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
 /// Open the real-time collaboration socket for a diagram.
 ///
 /// The same y-websocket CRDT protocol the document editor uses, so two people can move shapes
-/// at once. Authenticates from `?token=<jwt>` rather than a header.
+/// at once. Signs in as `shared::auth::socket` describes.
 ///
 /// Drive's own rules decide who gets in: owners and editors write, anyone else who can open the
 /// file follows, and access is read again while the socket is open.
@@ -79,7 +79,7 @@ fn parse_message(data: &[u8]) -> Option<ParsedMessage> {
     path = "/api/v1/diagrams/{id}/ws",
     params(
         ("id" = String, Path, description = "Diagram ID"),
-        ("token" = String, Query, description = "JWT access token for authentication"),
+        ("token" = Option<String>, Query, deprecated, description = "Access token, for older apps. Send it in the `Authorization` header instead, or from a browser as the subprotocol `bearer.<token>` next to `neutrino`"),
     ),
     responses(
         (status = 101, description = "WebSocket upgrade — y-websocket protocol for real-time collaboration"),
@@ -115,7 +115,7 @@ pub async fn diagram_collab_ws(
     };
     let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::SeqCst);
 
-    let (response, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
+    let (response, mut session, msg_stream) = crate::shared::auth::socket::accept(&req, stream)?;
 
     let file_id_clone = file_id.clone();
 
@@ -289,7 +289,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     paths(diagram_collab_ws),
     tags((
         name = "diagrams-collab",
-        description = "The real-time editing channel for diagrams — the same y-websocket CRDT protocol the document editor uses, so several people can move shapes on one canvas at once. Authenticates from a `token` query parameter on the handshake."
+        description = "The real-time editing channel for diagrams — the same y-websocket CRDT protocol the document editor uses, so several people can move shapes on one canvas at once. Authenticates with the usual `Authorization` header, or from a browser with a subprotocol."
     ))
 )]
 pub struct DiagramsCollabApiDoc;

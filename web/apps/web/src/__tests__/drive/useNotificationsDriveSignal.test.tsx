@@ -19,12 +19,13 @@ vi.mock('@neutrino/api-drive', () => ({
     markRead: vi.fn().mockResolvedValue(undefined),
     markAllRead: vi.fn().mockResolvedValue(undefined),
   },
-  getNotificationsWsUrl: () => 'ws://localhost/api/v1/drive/notifications/ws?token=t',
+  NOTIFICATIONS_SOCKET: '/api/v1/drive/notifications/ws',
 }));
 
 vi.mock('@neutrino/api-core', () => ({
   refreshTokensOnce: vi.fn().mockResolvedValue(true),
   getClientId: () => OUR_CLIENT_ID,
+  openSocket: (path: string) => new WebSocket(path),
 }));
 
 /** A socket that never connects on its own, so each test drives it explicitly. */

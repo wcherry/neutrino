@@ -11,6 +11,8 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import { readVarint } from '@neutrino/collab-core';
 
 vi.mock('@neutrino/api-core', () => ({
+  openSocket: (path: string) =>
+    new WebSocket(`ws://test${path}`, ['neutrino', `bearer.${localStorage.getItem('access_token')}`]),
   refreshTokensOnce: vi.fn(async () => true),
 }));
 
@@ -37,7 +39,7 @@ class FakeWebSocket {
   onerror: (() => void) | null = null;
   onmessage: ((e: MessageEvent) => void) | null = null;
 
-  constructor(url: string) {
+  constructor(url: string, public protocols: string[]) {
     this.url = url;
     FakeWebSocket.instances.push(this);
   }
@@ -107,8 +109,8 @@ describe('useFileSync', () => {
     const token = localStorage.getItem('access_token') as string;
     const { ws } = await connectHook();
 
-    expect(ws.url).toContain(`/api/v1/files/${FILE_ID}/ws`);
-    expect(ws.url).toContain(`token=${encodeURIComponent(token)}`);
+    expect(ws.url).toMatch(new RegExp(`^ws://[^/]+/api/v1/files/${FILE_ID}/ws$`));
+    expect(ws.protocols).toEqual(['neutrino', `bearer.${token}`]);
   });
 
   it('reports connected once the socket is open', async () => {

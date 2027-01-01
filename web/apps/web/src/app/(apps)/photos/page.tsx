@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Heading, Spinner, Modal, ModalHeader, ModalBody, PanelRail, type RailPanel, type RailSide, type RailSpec } from '@neutrino/ui';
+import { Button, Heading, Spinner, Modal, ModalHeader, ModalBody, PanelRail, type RailPanel, type RailSide, type RailSpec, StoredImage } from '@neutrino/ui';
 import { useRailState } from '@/lib/panelLayouts';
 import {
   Image as ImageIcon,
@@ -755,7 +755,7 @@ export default function PhotosPage() {
                     const thumbSrc = `/api/v1/photos/${p.id}/thumbnail`;
                     return (
                       <div key={p.id} className={styles.memoriesThumb}>
-                        <img src={thumbSrc} alt="" loading="lazy" />
+                        <StoredImage src={thumbSrc} alt="" loading="lazy" />
                       </div>
                     );
                   })}

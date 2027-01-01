@@ -474,8 +474,7 @@ export function useLiveFile<
 
     const client = new RelayClient({
       url: () => {
-        const token = accessToken();
-        return token ? relayUrl(fileId, token) : null;
+        return accessToken() ? relayUrl(fileId) : null;
       },
       since: session.seq,
       epoch: session.epoch,

@@ -46,7 +46,7 @@ fn parse_message(data: &[u8]) -> ParsedMessage {
 ///
 /// Awareness only: it carries who is here and where their selection is, not cell edits — a
 /// sheet's content is saved through the Drive autosave endpoint rather than merged as a CRDT.
-/// Authenticates from `?token=<jwt>`.
+/// Signs in as `shared::auth::socket` describes.
 ///
 /// Drive's own rules decide who gets in: owners and editors write, anyone else who can open the
 /// file follows, and access is read again while the socket is open.
@@ -55,7 +55,7 @@ fn parse_message(data: &[u8]) -> ParsedMessage {
     path = "/api/v1/sheets/{id}/ws",
     params(
         ("id" = String, Path, description = "Sheet ID"),
-        ("token" = String, Query, description = "JWT access token"),
+        ("token" = Option<String>, Query, deprecated, description = "Access token, for older apps. Send it in the `Authorization` header instead, or from a browser as the subprotocol `bearer.<token>` next to `neutrino`"),
     ),
     responses(
         (status = 101, description = "WebSocket upgrade — awareness-only presence protocol"),
@@ -83,7 +83,7 @@ pub async fn sheet_presence_ws(
     let room = presence_state.get_or_create_room(&sheet_id);
     room.session_count.fetch_add(1, Ordering::SeqCst);
 
-    let (response, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
+    let (response, mut session, msg_stream) = crate::shared::auth::socket::accept(&req, stream)?;
 
     let room_clone = room.clone();
 
@@ -193,7 +193,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     paths(sheet_presence_ws),
     tags((
         name = "sheets-presence",
-        description = "The awareness channel for a spreadsheet: a WebSocket that relays who has the sheet open and where their selection is. It deliberately carries no cell data — sheet content is saved through the Drive autosave endpoint rather than merged as a CRDT — and authenticates from a `token` query parameter."
+        description = "The awareness channel for a spreadsheet: a WebSocket that relays who has the sheet open and where their selection is. It deliberately carries no cell data — sheet content is saved through the Drive autosave endpoint rather than merged as a CRDT — and authenticates with the usual `Authorization` header, or from a browser with a subprotocol."
     ))
 )]
 pub struct SheetsPresenceApiDoc;

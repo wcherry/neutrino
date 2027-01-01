@@ -8,7 +8,7 @@ use actix_web::{
         header::{HeaderValue, CACHE_CONTROL},
         StatusCode,
     },
-    middleware::{from_fn, Compress, Logger, Next, NormalizePath, TrailingSlash},
+    middleware::{from_fn, Compress, Next, NormalizePath, TrailingSlash},
     web, App, Error, HttpResponse, HttpServer, Responder,
 };
 use diesel::r2d2::{ConnectionManager, CustomizeConnection, Error as R2D2Error, Pool};
@@ -1431,7 +1431,8 @@ therefore ciphertext the server cannot read: per-file data keys live under `driv
 identity keys that open them under `auth-keyvault` and `drive-key-files`, and search runs client-side \
 against an encrypted index synced through `search`.\n\n\
 Requests authenticate with a bearer access token from `POST /api/v1/auth/login`. WebSocket endpoints \
-cannot send headers, so they take the same token as a `token` query parameter. Endpoints marked \
+take it too; a browser, which cannot send headers there, offers the subprotocols `neutrino` and \
+`bearer.<token>` instead. Endpoints marked \
 admin-only require an account with the admin role; the routes under `/api/v1/internal` and the \
 `drive-jobs` worker routes authenticate service-to-service and are not meant for browser clients."
         ),
@@ -1639,7 +1640,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             // unsupported `Accept-Encoding`, and `Logger` reports bytes actually put on the wire.
             .wrap(Compress::default())
             .wrap(NormalizePath::new(TrailingSlash::MergeOnly))
-            .wrap(Logger::default())
+            .wrap(shared::request_log::logger())
             .wrap(from_fn(shared::security_headers::security_headers))
             .wrap(shared::security_headers::cors(&public_url, &cors_allowed_origins))
             // Swagger UI

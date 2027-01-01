@@ -19,14 +19,6 @@ use crate::shared::TokenService;
 const ACCESS_RECHECK: Duration = Duration::from_secs(60);
 const WRITE_RECHECK: Duration = Duration::from_secs(5);
 
-fn query_token(req: &HttpRequest) -> Option<String> {
-    req.uri().query().and_then(|q| {
-        q.split('&')
-            .find_map(|kv| kv.strip_prefix("token="))
-            .map(str::to_string)
-    })
-}
-
 fn unauthorized(message: &str) -> HttpResponse {
     HttpResponse::Unauthorized().json(serde_json::json!({
         "error": {"code": "UNAUTHORIZED", "message": message}
@@ -37,15 +29,15 @@ fn unauthorized(message: &str) -> HttpResponse {
 ///
 /// Live editing for end-to-end encrypted files: clients exchange CRDT updates they have encrypted
 /// with the file's key, and the server numbers, stores and forwards them without reading them.
-/// The protocol is JSON text frames, described in `relay::protocol`. Authenticates from
-/// `?token=<jwt>`, since a browser cannot set headers on a WebSocket, and then checks the caller's
+/// The protocol is JSON text frames, described in `relay::protocol`. Signs in as
+/// `shared::auth::socket` describes, and then checks the caller's
 /// Drive access to the file: owners and editors may write, anyone else who can open it may follow.
 #[utoipa::path(
     get,
     path = "/api/v1/relay/{id}",
     params(
         ("id" = String, Path, description = "File ID"),
-        ("token" = String, Query, description = "JWT access token for authentication"),
+        ("token" = Option<String>, Query, deprecated, description = "Access token, for older apps. Send it in the `Authorization` header instead, or from a browser as the subprotocol `bearer.<token>` next to `neutrino`"),
     ),
     responses(
         (status = 101, description = "WebSocket upgrade — the encrypted relay protocol"),
@@ -65,10 +57,10 @@ pub async fn relay_ws(
     token_service: web::Data<Arc<TokenService>>,
 ) -> Result<HttpResponse, actix_web::Error> {
     let file_id = path.into_inner();
-    let Some(token) = query_token(&req) else {
+    let Some(token) = crate::shared::auth::socket::token(&req) else {
         return Ok(unauthorized("Token required"));
     };
-    let Ok(claims) = token_service.validate_access_token(&token) else {
+    let Ok(claims) = token_service.validate_access_token(token) else {
         return Ok(unauthorized("Invalid token"));
     };
     let user_id = claims.sub;
@@ -92,7 +84,7 @@ pub async fn relay_ws(
         }
     };
 
-    let (response, session, msg_stream) = actix_ws::handle(&req, stream)?;
+    let (response, session, msg_stream) = crate::shared::auth::socket::accept(&req, stream)?;
     let conn = Connection {
         file_id,
         user_id,
@@ -526,7 +518,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     paths(relay_ws),
     tags((
         name = "relay",
-        description = "Live editing for end-to-end encrypted files. A WebSocket over which clients exchange CRDT updates encrypted with the file's key; the server numbers, stores and forwards them, and never reads one. The handshake authenticates from a `token` query parameter because browsers cannot set headers on a WebSocket."
+        description = "Live editing for end-to-end encrypted files. A WebSocket over which clients exchange CRDT updates encrypted with the file's key; the server numbers, stores and forwards them, and never reads one. The handshake authenticates with the usual `Authorization` header, or from a browser with a subprotocol."
     ))
 )]
 pub struct RelayApiDoc;

@@ -15,7 +15,7 @@ import {
   Users,
   Film,
 } from 'lucide-react';
-import { Text, Heading, Button } from '@neutrino/ui';
+import { Text, Heading, Button, StoredImage } from '@neutrino/ui';
 import { facesApi, storageApi, type PhotoResponse } from '@/lib/api';
 import type { MotionPhotoSubtype } from '@neutrino/api-photos';
 import { LocationMap } from './LocationMap';
@@ -102,7 +102,7 @@ export function PhotoInfoPanel({
 
       <div className={styles.preview}>
         {thumbnailSrc ? (
-          <img
+          <StoredImage
             src={thumbnailSrc}
             alt={photo.fileName}
             className={styles.previewImg}

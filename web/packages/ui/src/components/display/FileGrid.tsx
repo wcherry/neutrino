@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { formatDateTime, formatFriendlyDate } from '@neutrino/utils';
 import { Card, Text, FileListSkeleton, Badge } from '../../index';
+import { StoredImage } from './StoredImage';
 import { ZoomablePreview } from './ZoomablePreview';
 import styles from './FileGrid.module.css';
 import { useWindowedItems } from './useWindowedItems';
@@ -294,7 +295,7 @@ const LargeCard = React.memo(function LargeCard(props: ItemProps) {
         ) : item.media ? (
           item.media
         ) : thumbSrc ? (
-          <img src={thumbSrc} alt={item.name} className={styles['preview-thumb']} loading="lazy" />
+          <StoredImage src={thumbSrc} alt={item.name} className={styles['preview-thumb']} loading="lazy" />
         ) : (
           <item.icon size={48} strokeWidth={1} />
         )}
@@ -330,7 +331,7 @@ const SmallCard = React.memo(function SmallCard(props: ItemProps) {
         {item.media ? (
           item.media
         ) : thumbSrc ? (
-          <img src={thumbSrc} alt={item.name} className={styles['preview-thumb']} loading="lazy" />
+          <StoredImage src={thumbSrc} alt={item.name} className={styles['preview-thumb']} loading="lazy" />
         ) : (
           <item.icon size={28} strokeWidth={1.25} />
         )}
@@ -363,7 +364,7 @@ const ListRow = React.memo(function ListRow(props: ItemProps & { listCols: strin
       <div className={styles['list-name']}>
         <span className={styles['file-icon-sm']} style={{ color: item.iconColor }}>
           {thumbSrc
-            ? <img src={thumbSrc} alt="" className={styles['list-thumb']} loading="lazy" />
+            ? <StoredImage src={thumbSrc} alt="" className={styles['list-thumb']} loading="lazy" />
             : <item.icon size={18} strokeWidth={1.5} />
           }
         </span>
@@ -390,7 +391,7 @@ const CollageCard = React.memo(function CollageCard(props: ItemProps) {
   const picture = item.media
     ? <div className={styles['collage-media']}>{item.media}</div>
     : thumbSrc
-      ? <img src={thumbSrc} alt={item.name} className={styles['collage-thumb']} loading="lazy" />
+      ? <StoredImage src={thumbSrc} alt={item.name} className={styles['collage-thumb']} loading="lazy" />
       : item.preview
         ? <div className={styles['collage-preview']}><ZoomablePreview label={item.name}>{item.preview}</ZoomablePreview></div>
         : null;

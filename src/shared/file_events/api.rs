@@ -33,29 +33,21 @@ fn parse_message(data: &[u8]) -> ParsedMessage {
     }
 }
 
-/// Authenticates `?token=` and checks the caller has at least read access to
-/// `file_id`, returning the user on success. WebSockets cannot set an
-/// `Authorization` header, so the token travels in the query string — the
-/// same convention every other collab/presence socket in this codebase uses.
+/// Signs in as `shared::auth::socket` describes and checks the caller has at
+/// least read access to `file_id`, returning the user on success.
 async fn authenticate(
     req: &HttpRequest,
     file_id: &str,
     token_service: &TokenService,
     drive: &DriveClient,
 ) -> Result<AuthenticatedUser, HttpResponse> {
-    let token = req.uri().query().and_then(|q| {
-        q.split('&')
-            .find(|kv| kv.starts_with("token="))
-            .map(|kv| kv["token=".len()..].to_string())
-    });
-
-    let Some(token) = token else {
+    let Some(token) = crate::shared::auth::socket::token(req) else {
         return Err(HttpResponse::Unauthorized().json(serde_json::json!({
             "error": {"code": "UNAUTHORIZED", "message": "Token required"}
         })));
     };
 
-    let claims = token_service.validate_access_token(&token).map_err(|_| {
+    let claims = token_service.validate_access_token(token).map_err(|_| {
         HttpResponse::Unauthorized().json(serde_json::json!({
             "error": {"code": "UNAUTHORIZED", "message": "Invalid token"}
         }))
@@ -64,7 +56,7 @@ async fn authenticate(
     let user = AuthenticatedUser {
         user_id: claims.sub,
         email: claims.email,
-        token,
+        token: token.to_string(),
         is_admin: claims.is_admin,
     };
 
@@ -84,14 +76,13 @@ async fn authenticate(
 /// Open the per-file event socket.
 ///
 /// Relays presence and "this file changed" signals to everyone with the file open, whatever its
-/// type, so a client can refresh without polling. Access is checked on connect and the token
-/// comes from `?token=<jwt>`.
+/// type, so a client can refresh without polling. Access is checked on connect.
 #[utoipa::path(
     get,
     path = "/api/v1/files/{id}/ws",
     params(
         ("id" = String, Path, description = "File ID"),
-        ("token" = String, Query, description = "JWT access token"),
+        ("token" = Option<String>, Query, deprecated, description = "Access token, for older apps. Send it in the `Authorization` header instead, or from a browser as the subprotocol `bearer.<token>` next to `neutrino`"),
     ),
     responses(
         (status = 101, description = "WebSocket upgrade — awareness + file-updated signal relay"),
@@ -120,7 +111,7 @@ pub async fn file_events_ws(
     let room = presence_state.get_or_create_room(&file_id);
     room.session_count.fetch_add(1, Ordering::SeqCst);
 
-    let (response, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
+    let (response, mut session, msg_stream) = crate::shared::auth::socket::accept(&req, stream)?;
 
     let room_clone = room.clone();
 

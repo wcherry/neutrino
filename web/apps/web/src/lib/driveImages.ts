@@ -276,21 +276,15 @@ export function readDriveImage(fileId: string): Promise<Blob> {
 /**
  * A src for displaying the image.
  *
- * An unencrypted file resolves to its download URL and is never pulled into
- * memory — the browser streams and caches it like any other image. Only an
- * encrypted file has to be downloaded and decrypted here, and that becomes an
- * object URL rather than a data URL: these go into live `<img>` elements, where
- * a blob reference costs a pointer and base64 costs a copy per element.
+ * An object URL rather than a data URL: these go into live `<img>` elements,
+ * where a blob reference costs a pointer and base64 costs a copy per element.
  */
 export function resolveDriveImageUrl(fileId: string): Promise<string> {
   return memo(objectUrls, fileId, () =>
     // One `image:resolve` per image, so a document full of them reports the
     // total rather than an average — see `C4`.
     measurePhase('image:resolve', async () => {
-      const file = await fileMetadata(fileId);
-      const url = file.encryptedMetadata
-        ? URL.createObjectURL(await resolveDriveImageBlob(fileId))
-        : storageApi.getFileDownloadUrl(fileId);
+      const url = URL.createObjectURL(await resolveDriveImageBlob(fileId));
       settled.set(fileId, url);
       return url;
     }),

@@ -18,8 +18,7 @@ const getFileMetadata = vi.fn();
 vi.mock('@/lib/api', () => ({
   storageApi: {
     getFileMetadata: (...a: unknown[]) => getFileMetadata(...a),
-    downloadFile: vi.fn(),
-    getFileDownloadUrl: (id: string) => `https://drive.test/files/${id}?token=t`,
+    downloadFile: async (id: string) => new Blob([id]),
     uploadFile: vi.fn(),
   },
   filesystemApi: { getFolderContents: vi.fn(), createFolder: vi.fn() },
@@ -81,14 +80,14 @@ describe('DriveImageExtension', () => {
     expect(renderedImg(editor).getAttribute('src')).toMatch(/^data:image\/gif/);
 
     await vi.waitFor(() =>
-      expect(renderedImg(editor!).getAttribute('src')).toBe('https://drive.test/files/file-1?token=t'),
+      expect(renderedImg(editor!).getAttribute('src')).toMatch(/^blob:/),
     );
   });
 
   it('leaves the document holding the reference, never the resolved src', async () => {
     editor = makeEditor(driveImageRef('file-2'));
     await vi.waitFor(() =>
-      expect(renderedImg(editor!).getAttribute('src')).toBe('https://drive.test/files/file-2?token=t'),
+      expect(renderedImg(editor!).getAttribute('src')).toMatch(/^blob:/),
     );
 
     expect(storedSrc(editor)).toBe('neutrino-drive:file-2');
@@ -101,7 +100,7 @@ describe('DriveImageExtension', () => {
     editor.on('update', onUpdate);
 
     await vi.waitFor(() =>
-      expect(renderedImg(editor!).getAttribute('src')).toBe('https://drive.test/files/file-3?token=t'),
+      expect(renderedImg(editor!).getAttribute('src')).toMatch(/^blob:/),
     );
 
     // `update` is what autosave listens to — resolving must not trigger a save.

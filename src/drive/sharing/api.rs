@@ -11,9 +11,11 @@ use crate::drive::sharing::{
 use crate::drive::storage::api::StorageApiState;
 use crate::auth::email_verification::service::EmailVerificationService;
 use crate::auth::access_tokens::{Permission, Principal};
+use crate::auth::session_cookie;
 use crate::drive::token_scope;
 use crate::shared::{ApiError, AuthenticatedUser, DbPool, TokenService};
 use actix_files::NamedFile;
+use actix_web::cookie::time::Duration;
 use actix_web::{delete, get, patch, post, put, web, HttpRequest, HttpResponse};
 use std::sync::Arc;
 use utoipa::OpenApi;
@@ -26,7 +28,19 @@ pub struct SharingApiState {
     pub email_verification: Arc<EmailVerificationService>,
 }
 
+/// Holds a guest session, for the link's own download and preview addresses. The browser opens those
+/// itself, so it can't send a header, and a token in the address would end up in logs.
+const GUEST_COOKIE: &str = "neutrino_link";
+
 impl SharingApiState {
+    /// Who is asking for a shared file: the bearer of a token, or of the cookie set with it.
+    fn visitor(&self, guest: Option<AuthenticatedUser>, req: &HttpRequest) -> Option<String> {
+        guest.map(|g| g.user_id).or_else(|| {
+            let cookie = req.cookie(GUEST_COOKIE)?;
+            Some(self.token_service.validate_access_token(cookie.value()).ok()?.sub)
+        })
+    }
+
     fn require_verified(&self, user: &AuthenticatedUser) -> Result<(), ApiError> {
         self.email_verification
             .require_verified(&user.user_id, "share files")
@@ -379,7 +393,7 @@ pub async fn download_shared_file(
     let token = path.into_inner();
     let resolved = state
         .sharing_service
-        .resolve_for_download(&token, guest.as_ref().map(|g| g.user_id.as_str()))?;
+        .resolve_for_download(&token, state.visitor(guest, &req).as_deref())?;
 
     if resolved.resource_type != "file" {
         return Err(ApiError::bad_request(
@@ -439,7 +453,7 @@ pub async fn preview_shared_file(
     let token = path.into_inner();
     let resolved = state
         .sharing_service
-        .resolve_for_download(&token, guest.as_ref().map(|g| g.user_id.as_str()))?;
+        .resolve_for_download(&token, state.visitor(guest, &req).as_deref())?;
 
     if resolved.resource_type != "file" {
         return Err(ApiError::bad_request(
@@ -485,7 +499,8 @@ pub fn configure_drive(conf: &mut web::ServiceConfig) {
 /// Trade a share token for a short-lived guest access token. Public.
 ///
 /// Gives an unauthenticated visitor a bearer token scoped to the link's role, so the normal
-/// APIs work for them without an account. Guest subjects are synthetic, which is why
+/// APIs work for them without an account. The same token comes as an `HttpOnly` cookie for the link's
+/// own addresses, so a browser can open the download of a link with a password. Guest subjects are synthetic, which is why
 /// `/auth/me` answers them with a placeholder profile.
 #[utoipa::path(
     post,
@@ -506,13 +521,21 @@ pub async fn create_guest_session(
     state: web::Data<SharingApiState>,
     path: web::Path<String>,
     body: Option<web::Json<CreateGuestSessionRequest>>,
-) -> Result<web::Json<GuestSessionResponse>, ApiError> {
+    req: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
     let token = path.into_inner();
     let password = body.as_ref().and_then(|b| b.password.as_deref());
     let session = state
         .sharing_service
         .create_guest_session(&token, password)?;
-    Ok(web::Json(session))
+    let cookie = session_cookie::private(
+        &req,
+        GUEST_COOKIE,
+        format!("/api/v1/share/{token}"),
+        session.access_token.clone(),
+        Duration::seconds(session.expires_in as i64),
+    );
+    Ok(HttpResponse::Ok().cookie(cookie).json(session))
 }
 
 /// Who a new file in a folder must have its key sealed to.

@@ -30,11 +30,11 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { Button, Heading, Spinner, Text } from '@neutrino/ui';
-import { ApiClientError } from '@neutrino/api-core';
+import { Button, Heading, Spinner, StoredImage, StoredImageProvider, Text } from '@neutrino/ui';
+import { ApiClientError, createImageLoader } from '@neutrino/api-core';
 import {
   linkFolderApi,
-  linkThumbnailUrl,
+  linkThumbnail,
   readLinkFile,
   uploadToLinkFolder,
   type FileItem,
@@ -185,6 +185,9 @@ export function LinkFolderBrowser({ token, initial, renew }: Props) {
     setSelected(new Set());
     setConfirmBulkDelete(false);
   }, selected.size > 0);
+
+  /** Thumbnails are read with the link's session, not the browser's. */
+  const loadImage = React.useMemo(() => createImageLoader((src) => linkThumbnail(sessionRef.current, src)), []);
 
   /** Run with the current session; on a 401, renew once and retry. */
   const withSession = React.useCallback(
@@ -357,7 +360,7 @@ export function LinkFolderBrowser({ token, initial, renew }: Props) {
         name: f.name,
         meta: formatSize(f.sizeBytes),
         file: f,
-        thumb: linkThumbnailUrl(sessionRef.current, f.coverThumbnailUrl),
+        thumb: f.coverThumbnailUrl,
         onOpen: () => void download(f),
         onRename: (name) =>
           void act('Renaming…', () => withSession((s) => linkFolderApi.updateFile(s, f.id, { name }))),
@@ -627,7 +630,7 @@ export function LinkFolderBrowser({ token, initial, renew }: Props) {
           <Text color="muted">Nothing here matches “{query.trim()}”.</Text>
         </div>
       ) : (
-        <ul className={listClass}>
+        <StoredImageProvider value={loadImage}><ul className={listClass}>
           {shown.map((e) => (
             <Row
               key={e.key}
@@ -658,7 +661,7 @@ export function LinkFolderBrowser({ token, initial, renew }: Props) {
               }}
             />
           ))}
-        </ul>
+        </ul></StoredImageProvider>
       )}
       {previewIndex !== null && previewIndex >= 0 && previewFiles[previewIndex] && (
         <LinkFilePreview
@@ -746,9 +749,7 @@ function Row(props: {
       >
         <span className={`${styles.rowIcon} ${showThumb ? styles.hasThumb : ''}`}>
           {showThumb ? (
-            // An authorised thumbnail URL, not a static asset: next/image has nothing to add.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <StoredImage
               className={props.layout === 'large' ? styles.thumbLarge : styles.thumbSmall}
               src={props.thumb as string}
               alt=""

@@ -28,7 +28,6 @@ vi.mock('@/lib/api', () => ({
   storageApi: {
     downloadFile: (...a: unknown[]) => downloadFile(...a),
     getFileMetadata: (...a: unknown[]) => getFileMetadata(...a),
-    getFileDownloadUrl: (id: string) => `https://drive.test/files/${id}?token=t`,
   },
   filesystemApi: {
     getFolderContents: (...a: unknown[]) => listFolderContents(...a),
@@ -223,11 +222,12 @@ describe('getting images into Drive', () => {
 });
 
 describe('resolving a reference', () => {
-  it('links an unencrypted image rather than downloading it', async () => {
+  it('shows an unencrypted image from memory too, so its address needs no token', async () => {
     getFileMetadata.mockResolvedValue(driveFile({ id: 'plain-1' }));
+    downloadFile.mockResolvedValue(new Blob(['x']));
 
-    await expect(resolveDriveImageUrl('plain-1')).resolves.toBe('https://drive.test/files/plain-1?token=t');
-    expect(downloadFile).not.toHaveBeenCalled();
+    expect(await resolveDriveImageUrl('plain-1')).toMatch(/^blob:/);
+    expect(downloadFile).toHaveBeenCalledWith('plain-1');
   });
 
   it('downloads and decrypts an E2EE image', async () => {
@@ -256,10 +256,11 @@ describe('resolving a reference', () => {
 
   it('exposes a resolved src synchronously for render paths', async () => {
     getFileMetadata.mockResolvedValue(driveFile({ id: 'plain-2' }));
+    downloadFile.mockResolvedValue(new Blob(['x']));
 
     expect(peekDriveImageUrl('plain-2')).toBeUndefined();
-    await resolveDriveImageUrl('plain-2');
-    expect(peekDriveImageUrl('plain-2')).toBe('https://drive.test/files/plain-2?token=t');
+    const url = await resolveDriveImageUrl('plain-2');
+    expect(peekDriveImageUrl('plain-2')).toBe(url);
   });
 
   it('lets a failed resolve be retried', async () => {
@@ -267,7 +268,8 @@ describe('resolving a reference', () => {
     await expect(resolveDriveImageUrl('flaky')).rejects.toThrow('locked');
 
     getFileMetadata.mockResolvedValue(driveFile({ id: 'flaky' }));
-    await expect(resolveDriveImageUrl('flaky')).resolves.toContain('flaky');
+    downloadFile.mockResolvedValue(new Blob(['x']));
+    await expect(resolveDriveImageUrl('flaky')).resolves.toMatch(/^blob:/);
   });
 });
 

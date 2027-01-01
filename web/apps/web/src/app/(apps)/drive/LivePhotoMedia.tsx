@@ -29,6 +29,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { StoredImage } from '@neutrino/ui';
 import { motionPhotoLabel } from '@neutrino/api-photos';
 import { useKeyHandler } from '@neutrino/commands';
 import { useUser } from '@neutrino/auth';
@@ -298,7 +299,7 @@ export function LivePhotoMedia({
     >
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img
+        <StoredImage
           src={src}
           alt={alt}
           draggable={false}

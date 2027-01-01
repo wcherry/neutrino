@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Spinner } from '@neutrino/ui';
+import { Spinner, StoredImage } from '@neutrino/ui';
 import { Image as ImageIcon } from 'lucide-react';
 import { personsApi, storageApi, type PersonResponse, type PhotoResponse } from '@/lib/api';
 import styles from './PersonTimelinePanel.module.css';
@@ -17,7 +17,7 @@ function TimelinePhoto({ photo }: { photo: PhotoResponse }) {
   return (
     <div className={styles.timelinePhoto} title={photo.fileName}>
       {src || isImageMime(photo.mimeType) ? (
-        <img
+        <StoredImage
           src={src ?? photo.contentUrl}
           alt={photo.fileName}
           className={styles.timelinePhotoImg}

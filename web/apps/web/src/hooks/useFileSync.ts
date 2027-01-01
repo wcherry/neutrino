@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { readVarint, encodeMessage } from '@neutrino/collab-core';
-import { refreshTokensOnce } from '@neutrino/api-core';
+import { refreshTokensOnce, openSocket } from '@neutrino/api-core';
 
 /** Message type for the file-updated signal (`1` is awareness, as elsewhere). */
 const MSG_FILE_UPDATED = 2;
@@ -97,19 +97,14 @@ export function useFileSync({
     async function connect() {
       if (!mountedRef.current) return;
 
-      // WebSockets cannot set Authorization headers, so the token goes in the
-      // query string. Refresh it first if it is expired or close to expiry.
+      // Refresh the token first if it is expired or close to expiry.
       if (isTokenExpired(getStoredToken())) {
         const refreshed = await refreshTokensOnce();
         if (!refreshed || isTokenExpired(getStoredToken())) return;
       }
       if (!mountedRef.current) return;
 
-      const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const token = encodeURIComponent(getStoredToken());
-      const ws = new WebSocket(
-        `${scheme}://${window.location.host}/api/v1/files/${fileId}/ws?token=${token}`
-      );
+      const ws = openSocket(`/api/v1/files/${fileId}/ws`);
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
 

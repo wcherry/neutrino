@@ -30,7 +30,7 @@ vi.mock('@/lib/api', () => ({
     listFiles: (...a: unknown[]) => listFiles(...a),
     downloadFile: (...a: unknown[]) => downloadFile(...a),
     getFileMetadata: (...a: unknown[]) => getFileMetadata(...a),
-    getFileDownloadUrl: (id: string) => `https://drive.test/files/${id}?token=t`,
+    getFileDownloadUrl: (id: string) => `https://drive.test/files/${id}`,
     getThumbnailUrl: (url: string | null | undefined) =>
       url ? `https://drive.test/thumb/${url.split('/')[5]}` : null,
   },
@@ -105,7 +105,7 @@ describe('InsertImageDialog', () => {
     const withoutThumb = screen.getByTitle('poster.png').querySelector('img')!;
 
     expect(withThumb.getAttribute('src')).toBe('https://drive.test/thumb/img-2');
-    expect(withoutThumb.getAttribute('src')).toBe('https://drive.test/files/img-1?token=t');
+    expect(withoutThumb.getAttribute('src')).toBe('https://drive.test/files/img-1');
   });
 
   it('pages past a full page of non-images to reach the images behind it', async () => {
@@ -155,8 +155,6 @@ describe('InsertImageDialog', () => {
       source: 'drive',
       driveFileId: 'img-1',
     }));
-    // Unencrypted, so the preview is the download URL and nothing was fetched.
-    expect(downloadFile).not.toHaveBeenCalled();
   });
 
   it('uploads a local file into Attachments and returns its id', async () => {

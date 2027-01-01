@@ -182,19 +182,24 @@ impl Server {
     }
 
     async fn dial_path(&self, path: &str) -> (u16, Socket) {
+        let (head, socket) = self.handshake(path, "").await;
+        (head[9..12].parse().expect("status"), socket)
+    }
+
+    /// The whole answer to a handshake with `header` added, which ends in a line break.
+    async fn handshake(&self, path: &str, header: &str) -> (String, Socket) {
         let mut stream = TcpStream::connect(self.addr).await.expect("connect");
         let request = format!(
             "GET /{path} HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\n\
              Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
-             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{header}\r\n"
         );
         stream.write_all(request.as_bytes()).await.expect("request");
         let mut head = Vec::new();
         while !head.ends_with(b"\r\n\r\n") {
             head.push(stream.read_u8().await.expect("response"));
         }
-        let head = String::from_utf8(head).expect("ascii");
-        (head[9..12].parse().expect("status"), Socket(stream))
+        (String::from_utf8(head).expect("ascii"), Socket(stream))
     }
 
     async fn join(&self, app: &str, user: &str) -> Socket {
@@ -361,6 +366,27 @@ fn only_owners_and_editors_write() {
     assert_eq!(access_for_role("editor"), Access::Write);
     assert_eq!(access_for_role("commenter"), Access::Read);
     assert_eq!(access_for_role("viewer"), Access::Read);
+}
+
+#[actix_web::test]
+async fn every_socket_takes_the_token_outside_the_address() {
+    let s = Server::start().await;
+    let token = s.token("owner");
+    s.set_kind(crate::drive::storage::native_types::DOCX);
+    let paths = SOCKETS.iter().map(|app| format!("{app}/file/ws")).chain(["relay/file".to_string()]);
+    for path in paths {
+        let (app, _) = s.handshake(&path, &format!("Authorization: Bearer {token}\r\n")).await;
+        assert!(app.starts_with("HTTP/1.1 101"), "{path}: {app}");
+        let offer = format!("Sec-WebSocket-Protocol: neutrino, bearer.{token}\r\n");
+        let (browser, _) = s.handshake(&path, &offer).await;
+        assert!(browser.starts_with("HTTP/1.1 101"), "{path}: {browser}");
+        let picked = browser.to_lowercase();
+        assert!(picked.contains("sec-websocket-protocol: neutrino\r\n"), "{path}: {browser}");
+        assert!(!picked.contains("bearer"), "{path}");
+        let (refused, _) = s.handshake(&path, "Authorization: Bearer nonsense\r\n").await;
+        assert!(refused.starts_with("HTTP/1.1 401"), "{path}: {refused}");
+    }
+    s.handle.stop(false).await;
 }
 
 #[actix_web::test]

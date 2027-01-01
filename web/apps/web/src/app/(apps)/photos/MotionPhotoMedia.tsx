@@ -25,6 +25,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { StoredImage } from '@neutrino/ui';
 import { Image as ImageIcon } from 'lucide-react';
 import { motionPhotoLabel, type LibraryItem, type PhotoResponse } from '@neutrino/api-photos';
 import { useUser } from '@neutrino/auth';
@@ -141,7 +142,7 @@ export function MotionPhotoMedia({ item, imgSrc, active }: Props) {
   return (
     <>
       {imgSrc ? (
-        <img
+        <StoredImage
           src={imgSrc}
           alt={photo.fileName}
           className={styles.photoImg}
