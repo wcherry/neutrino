@@ -7,7 +7,7 @@
  * layout, and the detail panel for the selected item.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Redo2, Settings2, Share2, Tags, Undo2 } from 'lucide-react';
 import { Button, Popover, Spinner } from '@neutrino/ui';
@@ -27,10 +27,13 @@ import {
   updateItem,
   updateSettings,
   visibleItems,
+  type ListDocument,
   type ListPerson,
 } from '@neutrino/api-lists';
 import { useEditorExit } from '@/lib/editorReturn';
 import { useFileTitle } from '@/lib/pageTitle';
+import { useDocumentPreview } from '@/hooks/useDocumentPreview';
+import { renderElementPreview } from '@/lib/documentPreview';
 import { EditorSaveState } from '@/components/editorChrome/EditorTitle';
 import { EditorShellActions } from '@/components/editorChrome/EditorShellActions';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
@@ -44,13 +47,44 @@ import { ListProperties } from './ListProperties';
 import { PeerList } from './PeerList';
 import styles from './ListEditor.module.css';
 
+/** Drive's card for a list: a portrait card, as Notes has; a board is wider, so a landscape one. */
+const PREVIEW_ASPECT = 1.3;
+const BOARD_PREVIEW_ASPECT = 0.6;
+/** Wide enough for a board's first few columns, without rasterising a whole wide screen. */
+const PREVIEW_MAX_WIDTH = 960;
+/** More items than the card shows; an edit further down redraws nothing. */
+const PREVIEW_ITEMS = 30;
+
+/** Equal whenever the top of the list would look the same; see `useDocumentPreview`. */
+function listPreviewSignature(doc: ListDocument): string {
+  const items = doc.settings.type === 'board' ? doc.items : visibleItems(doc);
+  return JSON.stringify([doc.settings, doc.frontMatter, items.slice(0, PREVIEW_ITEMS)]);
+}
+
 export function ListEditor() {
   const listId = useSearchParams().get('id');
   const exitEditor = useEditorExit('/lists');
   const me = useUser();
+  // Drive's picture of this list: the top of the list area, as it is drawn here.
+  const mainRef = useRef<HTMLElement | null>(null);
+  const preview = useDocumentPreview(listId, {
+    render: async () => {
+      const main = mainRef.current;
+      if (!main?.clientWidth) return null;
+      const board = main.dataset.board === 'true';
+      const width = Math.min(main.clientWidth, PREVIEW_MAX_WIDTH);
+      return renderElementPreview(main, {
+        width,
+        height: Math.round(width * (board ? BOARD_PREVIEW_ASPECT : PREVIEW_ASPECT)),
+      });
+    },
+  });
   const {
     loading, error, title, rename, doc, apply, undo, redo, canUndo, canRedo, saveState, liveStatus, peers, setFocus, canEdit,
-  } = useListDocument(listId);
+  } = useListDocument(listId, {
+    onLoaded: (d, hasPreview) => preview.loaded(listPreviewSignature(d), hasPreview),
+    onSaved: (d, hasPreview) => preview.saved(listPreviewSignature(d), hasPreview),
+  });
   const people = useListPeople(listId);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -208,7 +242,12 @@ export function ListEditor() {
       </header>
 
       <div className={styles.body}>
-        <main className={[styles.main, settings.type === 'board' ? styles.mainBoard : ''].filter(Boolean).join(' ')} data-tour="lists-items">
+        <main
+          ref={mainRef}
+          className={[styles.main, settings.type === 'board' ? styles.mainBoard : ''].filter(Boolean).join(' ')}
+          data-board={settings.type === 'board'}
+          data-tour="lists-items"
+        >
           {propertiesVisible && (
             <fieldset className={styles.readOnlyGroup} disabled={!canEdit}>
               <ListProperties frontMatter={doc.frontMatter} onChange={(fm) => apply((d) => setFrontMatter(d, fm))} />
