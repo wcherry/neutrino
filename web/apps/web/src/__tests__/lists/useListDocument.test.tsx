@@ -153,6 +153,35 @@ describe('useListDocument', () => {
     expect(JSON.parse(saveEncryptedContent.mock.calls[0][1]).items.map((i: { name: string }) => i.name)).toEqual(['Milk', 'Bread']);
   });
 
+  it('tells the editor when its Drive preview may need drawing: on load and after each save', async () => {
+    const stored = insertItem(createList(), createItem({ name: 'Milk' }));
+    readBytes.mockResolvedValue(sealed(serializeList(stored)));
+    getList.mockResolvedValue({ id: LIST_ID, title: 'Groceries', contentVersion: 3, canEdit: true, coverThumbnailUrl: null });
+    saveEncryptedContent.mockResolvedValue({ id: LIST_ID, title: 'Groceries', contentVersion: 4, coverThumbnailUrl: '/t' });
+    const onLoaded = vi.fn();
+    const onSaved = vi.fn();
+    const { result } = renderHook(() => useListDocument(LIST_ID, { onLoaded, onSaved }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(onLoaded).toHaveBeenCalledTimes(1);
+    expect(onLoaded.mock.calls[0][0].items.map((i: { name: string }) => i.name)).toEqual(['Milk']);
+    expect(onLoaded.mock.calls[0][1]).toBe(false);
+
+    act(() => result.current.apply((d) => insertItem(d, createItem({ name: 'Bread' }))));
+    await flushAutosave();
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved.mock.calls[0][0].items.map((i: { name: string }) => i.name)).toEqual(['Milk', 'Bread']);
+    expect(onSaved.mock.calls[0][1]).toBe(true);
+  });
+
+  it('never asks a viewer to draw a preview, which the server would refuse', async () => {
+    getList.mockResolvedValue({ id: LIST_ID, title: 'Groceries', contentVersion: 3, canEdit: false });
+    readBytes.mockResolvedValue(sealed(serializeList(createList())));
+    const onLoaded = vi.fn();
+    const { result } = renderHook(() => useListDocument(LIST_ID, { onLoaded }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(onLoaded).not.toHaveBeenCalled();
+  });
+
   it('refuses bytes the key cannot open, and writes nothing', async () => {
     readBytes.mockResolvedValue(new Uint8Array([1, 2, 3, 4, 5]));
     const { result } = renderHook(() => useListDocument(LIST_ID));
