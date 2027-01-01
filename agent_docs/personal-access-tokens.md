@@ -39,8 +39,7 @@ compares the hash in constant time, with no cache and no Argon2.
 
 * `Authorization: Bearer ntp_…` on `/api/v1`.
 * HTTP Basic on `/dav`, with the account email as the user and the token as the password.
-* **Never** in `?token=`. The JWT extractor's query fallback rejects anything starting with `ntp_`,
-  so a PAT can't end up in an access log.
+* **Never** in the address, where it would end up in an access log. The server takes no token there.
 
 ### Lifecycle
 

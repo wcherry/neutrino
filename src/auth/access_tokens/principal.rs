@@ -15,7 +15,7 @@ use super::scopes::{Permission, ScopeSet};
 use super::service::AccessTokensService;
 use super::token;
 use crate::auth::signup_guard::client_ip::ClientIpSource;
-use crate::shared::auth::extractor::bearer_or_query_token;
+use crate::shared::auth::extractor::bearer_token;
 use crate::shared::{ApiError, AuthenticatedUser};
 
 /// A verified token, as one request sees it.
@@ -160,8 +160,7 @@ impl FromRequest for Principal {
                 Box::pin(async move { result.map(Principal::Token) })
             }
             _ => {
-                // Query-string tokens are JWT-only: `bearer_or_query_token` refuses a PAT there.
-                if let Err(e) = bearer_or_query_token(req) {
+                if let Err(e) = bearer_token(req) {
                     return Box::pin(async move { Err(e) });
                 }
                 let user = AuthenticatedUser::from_request(req, payload);
