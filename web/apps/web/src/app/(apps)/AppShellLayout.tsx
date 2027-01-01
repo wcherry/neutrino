@@ -296,22 +296,27 @@ export function AppShellLayout({ children }: { children: React.ReactNode }) {
           keys: keysFor(id, preset, bindings).map((chord) => formatChord(chord, platform)),
           run: () => { runCommandById(id); },
         }];
-      }).concat(
-        // A team's shortcut makes a new document from one of its Docs templates (T6).
-        teamCommands.map(({ teamId, command }) => ({
-          id: `team-${teamId}-${command.id}`,
-          title: command.title,
-          group: teamsData?.teams.find((t) => t.id === teamId)?.name ?? 'Team',
-          run: () => {
-            createDocFromTemplate({ userId: auth.status === 'ready' ? auth.user.id : undefined, templateId: command.templateId, title: command.title })
-              .then((id) => router.push(`/docs/editor?id=${encodeURIComponent(id)}`))
-              .catch(() => toast.error('Could not make a document from that template.'));
-          },
-        })),
-      ),
+      }),
     );
     setPaletteOpen(true);
-  }, [preset, bindings, platform, teamCommands, teamsData, auth, router, toast]);
+  }, [preset, bindings, platform]);
+  // A team's shortcut makes a new document from one of its Docs templates (T6). Kept apart from the
+  // list taken on opening: these arrive with the preferences, which may be after that.
+  const allPaletteCommands = useMemo(
+    () => paletteCommands.concat(
+      teamCommands.map(({ teamId, command }) => ({
+        id: `team-${teamId}-${command.id}`,
+        title: command.title,
+        group: teamsData?.teams.find((t) => t.id === teamId)?.name ?? 'Team',
+        run: () => {
+          createDocFromTemplate({ userId: auth.status === 'ready' ? auth.user.id : undefined, templateId: command.templateId, title: command.title })
+            .then((id) => router.push(`/docs/editor?id=${encodeURIComponent(id)}`))
+            .catch(() => toast.error('Could not make a document from that template.'));
+        },
+      })),
+    ),
+    [paletteCommands, teamCommands, teamsData, auth, router, toast],
+  );
   const paletteShortcut = useMemo(() => {
     const chord = keysFor('shell.commandPalette', preset, bindings)[0];
     return chord ? formatChord(chord, platform) : undefined;
@@ -670,7 +675,7 @@ export function AppShellLayout({ children }: { children: React.ReactNode }) {
         <CommandPalette
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
-          commands={paletteCommands}
+          commands={allPaletteCommands}
           onSearch={handleSearch}
           searchResults={searchResults}
           searchPending={searchPending}

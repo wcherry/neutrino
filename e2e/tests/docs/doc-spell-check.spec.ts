@@ -58,7 +58,7 @@ test.describe('Docs spell check', () => {
     await expect(editor.locator('.spell-error')).toHaveCount(1, { timeout: 20_000 });
 
     // Clear and type entirely correct text
-    await page.keyboard.press('Meta+A');
+    await page.keyboard.press('ControlOrMeta+A');
     await page.keyboard.press('Backspace');
     await editor.pressSequentially('The quick brown fox jumps over the lazy dog');
 
@@ -84,7 +84,7 @@ test.describe('Docs spell check', () => {
     await expect(menu).toBeVisible({ timeout: 5_000 });
 
     // Spell suggestions are rendered as the first menuitems, before the standard items
-    await expect(menu.getByRole('menuitem').first()).toBeVisible({ timeout: 5_000 });
+    await expect(menu.locator('[class*="suggestion"]').first()).toBeVisible({ timeout: 5_000 });
   });
 
   test('clicking a spell suggestion replaces the misspelled word', async ({ page, request }) => {
@@ -104,8 +104,8 @@ test.describe('Docs spell check', () => {
     const menu = page.getByRole('menu', { name: 'Editor options' });
     await expect(menu).toBeVisible({ timeout: 5_000 });
 
-    // Capture the suggestion text before clicking so we can verify it was applied
-    const firstSuggestion = menu.getByRole('menuitem').first();
+    // Until the dictionary has answered, the first item is an ordinary one ("Add comment").
+    const firstSuggestion = menu.locator('[class*="suggestion"]').first();
     await expect(firstSuggestion).toBeVisible({ timeout: 5_000 });
     const corrected = (await firstSuggestion.textContent())?.trim() ?? '';
     await firstSuggestion.click();
