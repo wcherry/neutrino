@@ -120,6 +120,36 @@ test.describe('Slide panel — add / delete / duplicate / reorder', () => {
   });
 });
 
+// ── Undo and redo ─────────────────────────────────────────────────────────────
+
+test.describe('Undo and redo', () => {
+  test('the keys and the buttons take back a deleted slide, and do it again', async ({ page, request }) => {
+    await registerAndLogin(request, page, 'undo');
+    await createSlideAndGetId(page);
+    const undo = page.getByTitle('Undo', { exact: true });
+    const redo = page.getByTitle('Redo', { exact: true });
+    await expect(undo).toBeDisabled();
+
+    await page.getByTitle('Add slide').click();
+    await expect(page.locator('text=Slides (2)')).toBeVisible({ timeout: 5_000 });
+    // Longer than changes made close together count as one.
+    await page.waitForTimeout(700);
+    await page.getByTitle('Delete slide').click();
+    await expect(page.locator('text=Slides (1)')).toBeVisible({ timeout: 5_000 });
+
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(page.locator('text=Slides (2)')).toBeVisible({ timeout: 5_000 });
+    await undo.click();
+    await expect(page.locator('text=Slides (1)')).toBeVisible({ timeout: 5_000 });
+    await expect(undo).toBeDisabled();
+
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect(page.locator('text=Slides (2)')).toBeVisible({ timeout: 5_000 });
+    await redo.click();
+    await expect(page.locator('text=Slides (1)')).toBeVisible({ timeout: 5_000 });
+  });
+});
+
 // ── Text editing ──────────────────────────────────────────────────────────────
 
 test.describe('Slide canvas — text editing', () => {

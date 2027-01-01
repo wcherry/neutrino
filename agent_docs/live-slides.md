@@ -48,6 +48,14 @@ A deck from elsewhere is imported, and its slides and elements get ids by their 
 opens it starts from the same live state. A picture inside such a deck is kept in the live state too, which
 makes the file larger. One added in the editor is stored as its own file.
 
+## Undo
+
+Each window undoes its own edits, never anybody else's: a Yjs undo manager over the edits made through
+`apply`. Changes within half a second of each other are one step, so a drag is undone at once. A step
+remembers the slide it was made from, and undoing it goes there. What the editor does by itself (`quietly`)
+is no step. In a text field the keys are the field's own; the buttons and the menu undo the presentation.
+The history is not stored, and starts again when another program has saved the file.
+
 ## Phones, and other programs
 
 The phone app saves whole files and takes no part in the live session. A save from a phone, PowerPoint or a
