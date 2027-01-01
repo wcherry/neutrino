@@ -397,6 +397,33 @@ impl FilesystemRepository {
         })
     }
 
+    /// The files in `folder_ids` with `name` somewhere in their name, newest first. Locked ones are
+    /// left out.
+    pub fn find_unlocked_by_name(
+        &self,
+        user_id: &str,
+        folder_ids: &[String],
+        name: &str,
+        limit: i64,
+    ) -> Result<Vec<FileRecord>, ApiError> {
+        let escaped = name.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        files::table
+            .filter(files::user_id.eq(user_id))
+            .filter(files::team_id.is_null())
+            .filter(files::deleted_at.is_null())
+            .filter(files::folder_id.eq_any(folder_ids))
+            .filter(files::name.like(format!("%{escaped}%")).escape('\\'))
+            .filter(diesel::dsl::not(file_is_locked()))
+            .order((files::updated_at.desc(), files::id.asc()))
+            .limit(limit)
+            .select(FileRecord::as_select())
+            .load(&mut self.get_conn()?)
+            .map_err(|e| {
+                tracing::error!("DB find files by name error: {:?}", e);
+                ApiError::internal("Database error")
+            })
+    }
+
     /// The files directly inside one folder, as a single sorted page,
     /// optionally narrowed to a set of MIME `LIKE` patterns.
     ///

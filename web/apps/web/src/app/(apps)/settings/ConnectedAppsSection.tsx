@@ -15,8 +15,8 @@ const QUERY_KEY = ['connected-apps'];
 
 /**
  * Settings → Security → Connected apps: the assistants, such as Claude, connected to the account.
- * They are connected from the app's own side, with the address shown here; what each may read was
- * ticked on `/connect`, and here is where it is seen and stopped.
+ * They are connected from the app's own side, with the address shown here; what each may do was
+ * chosen on `/connect`, and here is where it is seen and stopped.
  */
 export function ConnectedAppsSection() {
   const qc = useQueryClient();
@@ -36,9 +36,10 @@ export function ConnectedAppsSection() {
     <section className={styles.section} data-testid="connected-apps-section">
       <h2 className={styles.sectionTitle}>Connected apps</h2>
       <p className={styles.sectionDesc}>
-        Let Claude read your calendar. In Claude, add a custom connector with this address, then
-        sign in here and pick the calendars it may read. It can&apos;t change anything, and it
-        can&apos;t see your files.
+        Let Claude use your calendar, reminders and tasks, and see the names of files in folders you
+        pick. In Claude, add a custom connector with this address, then sign in here and choose what
+        it may do. It can never open your files, notes or documents. To change what an app may do,
+        disconnect it here and connect it again from the app.
       </p>
       <dl className={tokenStyles.picker}>
         <Detail label="Address" value={`${origin}/mcp`} mono />
@@ -99,7 +100,7 @@ export function ConnectedAppsSection() {
         onClose={() => setEnding(null)}
         variant="error"
         title={`Disconnect ${ending?.appName ?? 'this app'}?`}
-        description="It can't read anything more from your account. What it has already read stays with it. You can connect it again."
+        description="It can't read or change anything more in your account. What it has already read stays with it. You can connect it again."
         confirmLabel="Disconnect"
         onConfirm={() => {
           if (ending) end.mutate(ending.id);
