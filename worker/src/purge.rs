@@ -73,6 +73,7 @@ const USER_OWNED_TABLES: &[(&str, &str)] = &[
     ("user_key_vaults", "user_id"),
     ("user_key_unlocks", "user_id"),
     ("oauth_authorization_codes", "user_id"),
+    ("connector_connections", "user_id"),
     // The password-reuse history. Hashes, but hashes of the account's real
     // passwords — leaving them behind would keep the one thing a purge is for
     // getting rid of, long after the account itself is gone.

@@ -42,6 +42,7 @@ import { InheritedNote, useLocked } from './InheritedNote';
 import styles from './page.module.css';
 import dynamic from 'next/dynamic';
 
+const ConnectedAppsSection = dynamic(() => import('./ConnectedAppsSection').then((m) => m.ConnectedAppsSection), { ssr: false });
 const AccessTokensSection = dynamic(() => import('./AccessTokensSection').then((m) => m.AccessTokensSection), { ssr: false });
 
 // ---------------------------------------------------------------------------
@@ -1119,6 +1120,9 @@ const qc = useQueryClient();
               </button>
             </div>
           </section>
+
+          {/* ── Connected apps, such as Claude ───────────────────────── */}
+          <ConnectedAppsSection />
 
           {/* ── Access tokens (#361) ────────────────────────────────── */}
           <AccessTokensSection keyUnlocked={keyStatus === 'unlocked'} />

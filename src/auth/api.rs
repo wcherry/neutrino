@@ -674,11 +674,15 @@ pub async fn revoke_all_sessions(
     state: web::Data<AuthApiState>,
     app_passwords: Option<web::Data<crate::auth::app_passwords::api::AppPasswordsApiState>>,
     access_tokens: Option<web::Data<std::sync::Arc<crate::auth::access_tokens::service::AccessTokensService>>>,
+    connector: Option<web::Data<std::sync::Arc<crate::connector::service::ConnectorService>>>,
     user: AuthenticatedUser,
 ) -> Result<actix_web::HttpResponse, ApiError> {
     state.auth_service.revoke_all_sessions(&user.user_id)?;
-    // "Sign out everywhere" includes the calendar apps signed in with an app password, and every
-    // agent holding a personal access token.
+    // "Sign out everywhere" includes the calendar apps signed in with an app password, every
+    // agent holding a personal access token, and every connected app.
+    if let Some(connector) = connector {
+        connector.disconnect_all(&user.user_id, chrono::Utc::now().naive_utc())?;
+    }
     if let Some(app_passwords) = app_passwords {
         app_passwords.app_passwords.revoke_all(&user.user_id)?;
     }
@@ -1088,6 +1092,7 @@ pub fn configure(conf: &mut web::ServiceConfig) {
             .service(revoke_all_sessions)
             .configure(crate::auth::app_passwords::api::configure)
             .configure(crate::auth::access_tokens::api::configure)
+            .configure(crate::connector::api::configure)
             .service(set_public_key)
             .service(get_user_public_key)
             .service(get_user_public_keys)

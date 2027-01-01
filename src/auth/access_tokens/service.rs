@@ -273,10 +273,23 @@ impl AccessTokensService {
         if owned == 0 {
             return Err(ApiError::not_found("Access token not found"));
         }
+        drop(conn);
+        self.audit_page("pat", id, &user.user_id, before)
+    }
+
+    /// A page of what `actor_id` did to the account, newest first.
+    pub(crate) fn audit_page(
+        &self,
+        actor_type: &str,
+        id: &str,
+        user_id: &str,
+        before: Option<&str>,
+    ) -> Result<ListAuditEventsResponse, ApiError> {
+        let mut conn = self.conn()?;
         let mut query = audit_events::table
-            .filter(audit_events::actor_type.eq("pat"))
+            .filter(audit_events::actor_type.eq(actor_type))
             .filter(audit_events::actor_id.eq(id))
-            .filter(audit_events::user_id.eq(&user.user_id))
+            .filter(audit_events::user_id.eq(user_id))
             .into_boxed();
         if let Some(before) = before {
             let anchor: Option<(NaiveDateTime, String)> = audit_events::table
@@ -407,7 +420,8 @@ impl AccessTokensService {
             .map_err(db_error)
     }
 
-    fn take_from_bucket(&self, token_id: &str) -> Result<(), ApiError> {
+    /// Counts a request against `token_id`'s rate; `429` past it.
+    pub(crate) fn take_from_bucket(&self, token_id: &str) -> Result<(), ApiError> {
         let capacity = self.rate_per_minute as f64;
         let per_sec = capacity / 60.0;
         let now = Instant::now();
@@ -469,7 +483,7 @@ impl AccessTokensService {
 
 /// Checks every scope: a known permission, ids that are the owner's own, no `*` for Drive, and
 /// no more than a sane number of either. Returns the normalised set (duplicates merged).
-fn validate_scopes(conn: &mut SqliteConnection, user_id: &str, scopes: Vec<Scope>) -> Result<ScopeSet, ApiError> {
+pub(crate) fn validate_scopes(conn: &mut SqliteConnection, user_id: &str, scopes: Vec<Scope>) -> Result<ScopeSet, ApiError> {
     if scopes.is_empty() {
         return Err(ApiError::bad_request("A token needs at least one scope"));
     }
@@ -570,7 +584,7 @@ fn validate_public_key(key: &str) -> Result<String, ApiError> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn iso(t: NaiveDateTime) -> String {
+pub(crate) fn iso(t: NaiveDateTime) -> String {
     t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
