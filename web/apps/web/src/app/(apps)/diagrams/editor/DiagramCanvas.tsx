@@ -15,7 +15,7 @@ import type {
   ShapeStyle,
   BoundingBox,
 } from '../types';
-import type { RemoteUser } from './hooks/useDiagramCollab';
+import type { RemoteUser } from './hooks/useLiveDiagram';
 import { getShapeAtPoint, getShapesInRect, buildConnectorPath, getConnectorEndpoints, getPortPosition, getElbowPoints, getCurvedControlPoints } from './utils/shapeUtils';
 import { getShapePath } from './shapes/ShapeLibrary';
 import { ShapeFillDefs, useFillImages } from './ShapeFillDefs';

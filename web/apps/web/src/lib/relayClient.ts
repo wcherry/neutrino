@@ -3,7 +3,7 @@
  *
  * Sends this replica's CRDT updates, encrypted with the file's key, and hands back everyone
  * else's, decrypted. The server only orders and stores ciphertext. This class knows nothing about
- * lists: the caller supplies the bytes, the key, and what to do on a gap.
+ * lists or diagrams: the caller supplies the bytes, the key, and what to do on a gap.
  *
  * It keeps:
  * - `seq`, the highest relay number this replica holds every update up to. It goes into the
@@ -25,7 +25,14 @@ export interface RelayClientOptions {
   url: () => string | null;
   /** The relay number the loaded snapshot is current to. */
   since: number;
+  /**
+   * The file version the loaded live state was started from, for a kind of file that can also be
+   * rewritten outside live editing (agent_docs/lists-app.md, "Epochs").
+   */
+  epoch?: number;
   key: Uint8Array;
+  /** What the file is called in messages. */
+  noun?: string;
   onUpdate(update: Uint8Array, from: string): void;
   onAwareness?(conn: number, from: string, state: Uint8Array): void;
   /**
@@ -33,6 +40,11 @@ export interface RelayClientOptions {
    * return the relay number it is current to.
    */
   onGap(): Promise<number>;
+  /**
+   * The file was rewritten outside live editing, so this live state is over, and so is this
+   * client. Load the file again and make a new one. What was not sent is the caller's to redo.
+   */
+  onSuperseded?(): void;
   onStatus?(status: RelayStatus): void;
   /** The server refused writes until the log is compacted: save a snapshot soon. */
   onLogFull?(): void;
@@ -79,6 +91,8 @@ export function openFrame(kind: number, data: string, key: Uint8Array): Uint8Arr
 }
 
 const BACKOFF_MS = [500, 1000, 2000, 5000, 10000, 30000];
+/** The server's limit on one update (`MAX_UPDATE_B64`), in base64 characters. */
+const MAX_UPDATE_B64 = 1_400_000;
 /** Gaps in a row before giving up: the snapshot keeps not reaching the log. */
 const MAX_GAPS = 3;
 
@@ -118,10 +132,13 @@ export class RelayClient {
     return this.outbox.length;
   }
 
-  send(update: Uint8Array): void {
+  /** False if the update is too large to relay, in which case it is not sent at all. */
+  send(update: Uint8Array): boolean {
     const item = { id: `u${this.nextId++}`, data: sealFrame(KIND_UPDATE, update, this.opts.key) };
+    if (item.data.length > MAX_UPDATE_B64) return false;
     this.outbox.push(item);
     if (this.synced) this.write({ t: 'update', id: item.id, data: item.data });
+    return true;
   }
 
   sendAwareness(state: Uint8Array): void {
@@ -164,7 +181,7 @@ export class RelayClient {
     }
     const socket = (this.opts.createSocket ?? ((u) => new WebSocket(u)))(url);
     this.socket = socket;
-    socket.onopen = () => this.write({ t: 'hello', since: this.seqValue });
+    socket.onopen = () => this.hello();
     socket.onmessage = (ev) => {
       if (typeof ev.data === 'string') void this.receive(ev.data);
     };
@@ -181,6 +198,16 @@ export class RelayClient {
       }
       this.reconnectLater();
     };
+  }
+
+  private hello() {
+    const { epoch } = this.opts;
+    this.write({ t: 'hello', since: this.seqValue, ...(epoch === undefined ? {} : { epoch }) });
+  }
+
+  private superseded() {
+    this.close();
+    this.opts.onSuperseded?.();
   }
 
   private reconnectLater() {
@@ -255,7 +282,7 @@ export class RelayClient {
         this.gaps++;
         if (this.gaps > MAX_GAPS) {
           this.close();
-          this.opts.onRefused?.('The live copy could not be brought up to date. Reload the list.');
+          this.opts.onRefused?.(`The live copy could not be brought up to date. Reload the ${this.opts.noun ?? 'list'}.`);
           return;
         }
         const socket = this.socket;
@@ -273,7 +300,7 @@ export class RelayClient {
         // the later of the two, so a snapshot saved by something that kept no number still works.
         this.seqValue = Math.max(snapshotSeq, msg.compactedThrough as number);
         this.ahead.clear();
-        this.write({ t: 'hello', since: this.seqValue });
+        this.hello();
         return;
       }
       case 'update':
@@ -291,11 +318,19 @@ export class RelayClient {
         if (state) this.opts.onAwareness?.(msg.conn as number, msg.from as string, state);
         return;
       }
+      case 'epoch':
+        this.superseded();
+        return;
       case 'error':
         // A refusal for a full log is temporary: keep the update, and resend it after compaction.
         // A storage failure is temporary too, and may have been the reply to `hello`: reconnect,
         // which resends the outbox. Any other refusal of an update is final, so it leaves the outbox.
-        if (msg.code === 'INTERNAL') {
+        // So is being on another epoch than the log: the next `hello` is told which, or starts it.
+        if (msg.code === 'BAD_EPOCH') {
+          this.superseded();
+          return;
+        }
+        if (msg.code === 'INTERNAL' || msg.code === 'WRONG_EPOCH') {
           this.retryLater();
           return;
         }
@@ -305,7 +340,7 @@ export class RelayClient {
         } else if (msg.id) {
           this.outbox = this.outbox.filter((p) => p.id !== msg.id);
         }
-        if (msg.code === 'FORBIDDEN') this.opts.onRefused?.('You can view this list but not edit it.');
+        if (msg.code === 'FORBIDDEN') this.opts.onRefused?.(`You can view this ${this.opts.noun ?? 'list'} but not edit it.`);
         return;
       default:
     }

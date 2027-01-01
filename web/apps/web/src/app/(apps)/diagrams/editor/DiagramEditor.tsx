@@ -11,7 +11,7 @@ import { RASTER_SIZE_SCALE } from './io/ExportDialog';
 import { exportPNGCropped, exportJPEGCropped, exportSVGCropped, triggerDownload, withDiagramSource } from './io/exportUtils';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEditorExit } from '@/lib/editorReturn';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Spinner, useToast, Modal, ModalHeader, ModalBody, ModalFooter, Button, PanelRail, type RailPanel, type RailSide, type RailSpec } from '@neutrino/ui';
 import { Code2, Database, MessageSquare, Settings, Shapes, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useRailState } from '@/lib/panelLayouts';
@@ -21,16 +21,14 @@ import {
   DIAGRAM_CONTENT_FILENAME,
   type DiagramFormat,
 } from '@neutrino/api-diagrams';
-import { authApi, useUser } from '@neutrino/auth';
-import { readStoredBody } from '@/lib/storedBody';
-import { storageApi, encryptionApi, type FileItem } from '@/lib/api';
+import { useUser } from '@neutrino/auth';
+import { encryptionApi, type FileItem } from '@/lib/api';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
-import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
-import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { useDiagramEditor } from './hooks/useDiagramEditor';
-import { useDiagramCollab } from './hooks/useDiagramCollab';
+import { useLiveDiagram } from './hooks/useLiveDiagram';
+import { serializeDiagram } from './live/diagramFile';
 import { DiagramCanvas } from './DiagramCanvas';
 import { DiagramToolbar } from './DiagramToolbar';
 import { ShapePanel } from './ShapePanel';
@@ -40,16 +38,7 @@ import { CommentsPanel } from './collab/CommentsPanel';
 import { DataPanel } from './data/DataPanel';
 import { ExportDialog } from './io/ExportDialog';
 import { ImportDialog } from './io/ImportDialog';
-import {
-  diagramDocumentToSvg,
-  looksLikeSvg,
-  parseSvgDiagram,
-  svgAsImageDocument,
-  svgDataUrl,
-  svgPictureIndex,
-  type SvgBackedDocument,
-} from './io/svgFormat';
-import { resolveFillImages } from './utils/fillImages';
+import { svgAsImageDocument, svgDataUrl, svgPictureIndex } from './io/svgFormat';
 import { pageToPng, selectionPage, selectionSize } from './io/selectionImage';
 import { useDocumentPreview } from '@/hooks/useDocumentPreview';
 import { blobToPreviewJpeg } from '@/lib/documentPreview';
@@ -63,76 +52,6 @@ import type { LayoutAlgorithm } from './layout/layoutEngine';
 import { useCommands, useDismiss } from '@neutrino/commands';
 import styles from './DiagramEditor.module.css';
 import { useAccessRevocation } from '@/hooks/useAccessRevocation';
-
-// ---------------------------------------------------------------------------
-// Empty diagram document
-// ---------------------------------------------------------------------------
-
-function makeEmptyDocument(): DiagramDocument {
-  return {
-    version: 1,
-    pages: [
-      {
-        id: 'page-1',
-        name: 'Page 1',
-        shapes: [],
-        connectors: [],
-        gridEnabled: true,
-        gridSize: 20,
-        snapEnabled: true,
-      },
-    ],
-    viewport: { x: 0, y: 0, zoom: 1 },
-  };
-}
-
-/**
- * A stored body as a document, in either format.
- *
- * An SVG body is one this editor wrote, so its embedded source is the document;
- * an SVG *without* one is not something to guess at here — the file is
- * somebody's picture and this editor is about to save over it, so it opens
- * blank rather than as an import. Dropping a foreign SVG onto the canvas
- * through the Import dialog is the path that turns one into a diagram.
- */
-function parseDocument(raw: string): DiagramDocument {
-  if (looksLikeSvg(raw)) return parseSvgDiagram(raw) ?? makeEmptyDocument();
-  try {
-    const parsed = JSON.parse(raw) as DiagramDocument;
-    if (!parsed.pages || !Array.isArray(parsed.pages)) {
-      return makeEmptyDocument();
-    }
-    return parsed;
-  } catch {
-    return makeEmptyDocument();
-  }
-}
-
-/**
- * The bytes to store for a document, in the format the file is held in.
- *
- * An SVG document is one canvas, so its picture is the page that was open when
- * it was saved, recorded as `svgPageIndex` so reopening the file lands back on
- * it. Every page is in the embedded source either way — the choice is only
- * about what a reader outside Neutrino sees.
- *
- * Image fills are resolved to data URLs so the file stands alone: an
- * `<image href>` pointing at a Drive object is a hole in every renderer outside
- * this app, and outside this app is the reason to save as SVG at all.
- * `resolveFillImages` caches per session, so this is one fetch per image rather
- * than one per save.
- */
-async function serializeDocument(
-  doc: DiagramDocument,
-  format: DiagramFormat,
-  activePageIndex: number,
-): Promise<string> {
-  if (format !== 'svg') return JSON.stringify(doc, null, 0);
-  const backed: SvgBackedDocument = { ...doc, svgPageIndex: activePageIndex };
-  const page = backed.pages[svgPictureIndex(backed)];
-  const images = await resolveFillImages(page?.shapes ?? []);
-  return diagramDocumentToSvg(backed, { images });
-}
 
 // ---------------------------------------------------------------------------
 // Export region selection overlay
@@ -236,11 +155,19 @@ function firstDiagramPageSignature(doc: DiagramDocument): string {
   return JSON.stringify(doc.pages[0] ?? null);
 }
 
+/**
+ * `/diagrams/editor` is one route, so opening another diagram only changes the `id`. The key makes
+ * that a fresh editor, with nothing of the last file left in it to be shown over or saved into the
+ * next one.
+ */
 export function DiagramEditor() {
+  const diagramId = useSearchParams().get('id') ?? '';
+  return <OpenDiagram key={diagramId} diagramId={diagramId} />;
+}
+
+function OpenDiagram({ diagramId }: { diagramId: string }) {
   const router = useRouter();
   const exitEditor = useEditorExit('/diagrams');
-  const searchParams = useSearchParams();
-  const diagramId = searchParams.get('id') ?? '';
   useAccessRevocation(diagramId);
   const queryClient = useQueryClient();
   const currentUser = useUser();
@@ -263,241 +190,66 @@ export function DiagramEditor() {
   const [textDefaults, setTextDefaults] = useState({ fontSize: 14, fontFamily: 'Inter', textColor: '#111827' });
   const [title, setTitle] = useState('Untitled diagram');
   const [titleEditing, setTitleEditing] = useState(false);
-  /**
-   * Which format the open file is stored in. Set from its mime type on load and
-   * never changed after: saving must write back what the file already is, or a
-   * `.svg` in Drive would quietly start holding JSON.
-   */
-  const [format, setFormat] = useState<DiagramFormat>('diagram');
   const [saveAsFormat, setSaveAsFormat] = useState<DiagramFormat | null>(null);
-  /**
-   * The markup of an SVG that this editor did not write, when that is what the
-   * open file turned out to be. Set means "do not write to this file" — see the
-   * load below and the guards on autosave.
-   */
-  const [foreignSvg, setForeignSvg] = useState<string | null>(null);
-  // The same fact where the save mutation can read it. `mutationFn` closes over
-  // the render that created it, and a save can be in flight before the state
-  // update from the load has re-rendered — which is exactly the save that must
-  // not land, so the ref is written by the load itself rather than by a render.
-  const foreignSvgRef = useRef<string | null>(null);
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [userName, setUserName] = useState('');
-  const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canvasWrapperRef = useRef<HTMLDivElement>(null);
 
-  const { dekRef, dekResolved, isNewEncryption } = useEncryptedDocumentContent({
-    id: diagramId,
-    filename: DIAGRAM_CONTENT_FILENAME[format],
-  });
   const toast = useToast();
-  // Rejects a save that would overwrite a revision written elsewhere since this
-  // diagram was loaded. See `useContentVersionGuard`.
-  const versionGuard = useContentVersionGuard();
-  /** The newest version of the file this canvas holds (`useDiagramCollab`'s `fileVersion`). */
-  const heldVersionRef = useRef<number | undefined>(undefined);
 
-  // Load auth token for collab WebSocket
+  // ── The document: loading, live editing, saving (`useLiveDiagram`) ─────────
+
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const activePageIndexRef = useRef(0);
+  const live = useLiveDiagram(diagramId, {
+    activePageIndex: () => activePageIndexRef.current,
+    onLoaded: ({ meta, document }) => {
+      preview.loaded(firstDiagramPageSignature(document), !!meta.coverThumbnailUrl);
+      // An SVG shows one page, and that is the page to reopen on — the file's picture and the
+      // editor's canvas then agree.
+      if (meta.format === 'svg') openOnPageRef.current = svgPictureIndex(document);
+    },
+    onSaved: ({ meta, content, document }) => {
+      queryClient.invalidateQueries({ queryKey: ['diagrams'] });
+      preview.saved(firstDiagramPageSignature(document), !!meta.coverThumbnailUrl);
+      indexOnSave(currentUser?.id, {
+        id: diagramId,
+        type: 'diagram',
+        title: titleRef.current,
+        content: extractDiagramText(content),
+      });
+    },
+  });
+  // Which format the open file is stored in. Saving writes back what the file already is, or a
+  // `.svg` in Drive would quietly start holding JSON.
+  const format = live.meta?.format ?? 'diagram';
+  // The file's name, whatever is in it, and again when somebody else is found to have renamed it.
+  const storedTitle = live.meta?.title;
   useEffect(() => {
-    const stored = localStorage.getItem('access_token');
-    if (stored) setAuthToken(stored);
-    authApi.getProfile().then((p) => setUserName(p.name)).catch(() => {});
-  }, []);
+    if (storedTitle !== undefined) setTitle(storedTitle);
+  }, [storedTitle]);
+  const foreignSvg = live.status.state === 'foreign' ? live.status.svg : null;
 
-  // ── Editor state ───────────────────────────────────────────────────────────
+  const editor = useDiagramEditor(live);
+  activePageIndexRef.current = editor.activePageIndex;
+  const activePageId = editor.document.pages[editor.activePageIndex]?.id ?? null;
 
-  const editor = useDiagramEditor(makeEmptyDocument());
+  const openOnPageRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (live.status.state !== 'ready' || openOnPageRef.current === null) return;
+    editor.setActivePage(openOnPageRef.current);
+    openOnPageRef.current = null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live.status]);
 
   // Drive's picture of this diagram is its first page, drawn from the model
   // through the same SVG writer a copy uses — no handles, viewport or cursors.
   const editorDocRef = useRef(editor.document);
   editorDocRef.current = editor.document;
   const preview = useDocumentPreview(diagramId, {
+    canEdit: live.canEdit,
     render: async () => {
       const first = editorDocRef.current.pages[0];
       return first ? blobToPreviewJpeg(await pageToPng(first, 1)) : null;
-    },
-  });
-
-  // ── Remote collaboration ───────────────────────────────────────────────────
-
-  const collab = useDiagramCollab({
-    diagramId,
-    userName,
-    authToken,
-    enabled: !!diagramId,
-    onRemoteDocument: useCallback((doc: DiagramDocument) => {
-      editor.setDocument(doc);
-    }, [editor]),
-    fileVersion: heldVersionRef,
-    versionGuard,
-    onReplaced: () => toast.warning('This diagram was changed somewhere else, so live editing has stopped. Reload to get the latest version.'),
-  });
-
-  // ── Load diagram from server ───────────────────────────────────────────────
-
-  // Set by the read below when the server turns out to be holding this diagram
-  // in the clear; cleared by the effect that writes it back encrypted.
-  const sealPlaintextRef = useRef(false);
-
-  // Opening another diagram is a navigation, not a remount — `/diagrams/editor`
-  // is one route and only the `id` changes — so everything the last file left
-  // behind has to be cleared by hand. Missing this is not cosmetic: `foreignSvg`
-  // set from the previous file would show its refusal screen over the new
-  // diagram and its ref would block every save to it, which is exactly the path
-  // "Create a diagram from this image" takes.
-  useEffect(() => {
-    foreignSvgRef.current = null;
-    setForeignSvg(null);
-    setFormat('diagram');
-    sealPlaintextRef.current = false;
-  }, [diagramId]);
-
-  const { isLoading: contentLoading } = useQuery({
-    queryKey: ['diagram', diagramId, dekResolved],
-    queryFn: async () => {
-      // Cleared here too, and not only in the effect above: an effect runs after
-      // the render that scheduled it, and this can be in flight by then.
-      foreignSvgRef.current = null;
-      const diagram = await diagramsApi.getDiagram(diagramId);
-      setTitle(diagram.title);
-      setFormat(diagram.format);
-      versionGuard.observe(diagram.contentVersion);
-      heldVersionRef.current = undefined;
-      if (diagram.contentUrl) {
-        try {
-          let raw: string;
-          if (dekRef.current) {
-            const blob = await storageApi.downloadFile(diagramId);
-            const stored = new Uint8Array(await blob.arrayBuffer());
-            // Plaintext-or-ciphertext is decided from the bytes rather than from
-            // `isNewEncryption` — see `readStoredBody`. A diagram created and
-            // then reloaded before anything encrypted it has a key ref and a
-            // plaintext body, and the session flag calls that ciphertext. Bytes
-            // that neither decrypt nor look like a diagram throw out of here,
-            // into the catch below that leaves the canvas empty.
-            //
-            // An SVG-stored diagram is not JSON, so the plaintext test has to
-            // know that — otherwise an unencrypted `.svg` reads as ciphertext
-            // that failed to open and the file appears empty.
-            const read = readStoredBody(
-              stored,
-              dekRef.current,
-              diagram.format === 'svg' ? looksLikeSvg : undefined,
-            );
-            raw = read.text;
-            if (read.wasPlaintext) sealPlaintextRef.current = true;
-          } else {
-            // Read token directly from storage — the authToken state may still be
-            // null on first render since it's set by an async useEffect.
-            const token = localStorage.getItem('access_token') ?? '';
-            const res = await fetch(diagram.contentUrl, {
-              headers: { Authorization: `Bearer ${token}` },
-            });
-            if (!res.ok) return diagram;
-            raw = await res.text();
-          }
-          // An SVG with no diagram inside it is somebody's picture, not a
-          // document this editor owns — a logo, an icon, an export from another
-          // tool. Opening it as a blank canvas would be the last thing that ever
-          // happened to it: the seal below, or the first autosave, would write
-          // an empty diagram over the file. So the editor refuses it and offers
-          // to build a new diagram around it instead (`foreignSvg`).
-          //
-          // The test is `looksLikeSvg`, not "there are bytes here that did not
-          // parse", and the difference is load-bearing. This query runs once
-          // before the DEK is in hand — the hook resolves `dekResolved` true
-          // with no key while auth is still loading — and that pass reads the
-          // stored *ciphertext* as text through the branch above. Ciphertext is
-          // bytes that do not parse, so the looser test called every encrypted
-          // SVG diagram somebody else's artwork and refused to open it; it
-          // cannot start with `<svg`, so this one does not. A zero-byte body
-          // (created here, not yet written to) is excluded for the same reason.
-          if (diagram.format === 'svg' && looksLikeSvg(raw!) && !parseSvgDiagram(raw!)) {
-            sealPlaintextRef.current = false;
-            foreignSvgRef.current = raw!;
-            setForeignSvg(raw!);
-            return diagram;
-          }
-          // Not foreign — and say so, rather than leaving a verdict from an
-          // earlier read standing. The keyless pass above is a read of this
-          // same file that could not see what it holds.
-          foreignSvgRef.current = null;
-          setForeignSvg(null);
-          const doc = parseDocument(raw!);
-          editor.setDocument(doc);
-          heldVersionRef.current = diagram.contentVersion;
-          preview.loaded(firstDiagramPageSignature(doc), !!diagram.coverThumbnailUrl);
-          // An SVG shows one page, and that is the page to reopen on — the
-          // file's picture and the editor's canvas then agree.
-          if (diagram.format === 'svg') {
-            editor.setActivePage(svgPictureIndex(doc as SvgBackedDocument));
-          }
-        } catch {
-          // Use empty document on fetch failure
-        }
-      }
-      return diagram;
-    },
-    enabled: !!diagramId && dekResolved,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
-
-  // The read above is gated on `dekResolved`, and React Query reports a query
-  // it has not started as "not loading" — so without counting that the canvas
-  // was interactive before the diagram it is about to show had been read, and
-  // `editor.setDocument` then replaced whatever had been drawn in the meantime.
-  // A page added in that window simply vanished.
-  const isLoading = contentLoading || (!!diagramId && !dekResolved);
-
-  // ── Save / autosave ────────────────────────────────────────────────────────
-
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      if (!diagramId) return null;
-      // The one write this component makes to the open file, so this is where
-      // "never overwrite an SVG we did not author" is enforced — not only in
-      // the callers, which are three effects and two buttons.
-      if (foreignSvgRef.current) return null;
-      if (!dekRef.current) throw new Error('no-dek');
-      const dek = dekRef.current;
-      // The document on screen, not this render's: a co-editor's changes may have come in since.
-      let document = editorDocRef.current;
-      let content = '';
-      const meta = await versionGuard.write(async (check) => {
-        document = editorDocRef.current;
-        content = await serializeDocument(document, format, editor.activePageIndex);
-        return diagramsApi.autosaveEncryptedContent(
-          diagramId, content, DIAGRAM_CONTENT_FILENAME[format], dek, { title }, check,
-        );
-      });
-      return {
-        content,
-        contentVersion: meta.contentVersion,
-        coverThumbnailUrl: meta.coverThumbnailUrl,
-        signature: firstDiagramPageSignature(document),
-      };
-    },
-    onSuccess: (saved) => {
-      queryClient.invalidateQueries({ queryKey: ['diagrams'] });
-      if (!saved) return;
-      const { content } = saved;
-      heldVersionRef.current = saved.contentVersion ?? heldVersionRef.current;
-      preview.saved(saved.signature, !!saved.coverThumbnailUrl);
-      indexOnSave(currentUser?.id, {
-        id: diagramId,
-        type: 'diagram',
-        title,
-        content: extractDiagramText(content),
-      });
-    },
-    onError: (err) => {
-      if (err instanceof Error && err.message === 'no-dek') {
-        toast.warning(ENCRYPTION_WARNING_MESSAGE);
-        return;
-      }
-      versionGuard.handleError(err);
     },
   });
 
@@ -515,7 +267,7 @@ export function DiagramEditor() {
       const filename = opts.filename.endsWith(extension)
         ? opts.filename
         : `${opts.filename}${extension}`;
-      const content = await serializeDocument(editor.document, target, editor.activePageIndex);
+      const content = await serializeDiagram(editor.document, target, editor.activePageIndex);
 
       if (opts.location === 'local') {
         triggerDownload(
@@ -608,15 +360,12 @@ export function DiagramEditor() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const handleBack = useCallback(async () => {
-    try {
-      await saveMutation.mutateAsync();
-    } catch {
-      // Any other failure must not keep someone in an editor they asked to leave.
-      if (versionGuard.inConflict()) return;
-    }
+    // Any other failure must not keep someone in an editor they asked to leave.
+    await live.save();
+    if (live.guard.inConflict()) return;
     exitEditor();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exitEditor]);
+  }, [exitEditor, live.save]);
 
   const handleNewDiagram = useCallback(() => {
     router.push('/diagrams');
@@ -653,80 +402,25 @@ export function DiagramEditor() {
     onError: () => toast.error('Failed to delete diagram'),
   });
 
-  // Schedule autosave 2 s after the last user-driven change.
-  // editor.canUndo is false after reset() (load) and true only after push()
-  // (user edits), so this guards against saving a freshly-loaded or
-  // failed-load empty document.
-  useEffect(() => {
-    if (!diagramId || !editor.canUndo) return;
-    if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
-    autosaveTimer.current = setTimeout(() => {
-      saveMutation.mutate();
-    }, 2000);
-    return () => {
-      if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor.document, diagramId]);
-
   // Apply a template's starter content, stashed in sessionStorage by the
   // "New diagram" picker for a freshly created (still-blank) diagram.
   // Applied client-side and saved through the normal encrypted autosave path
   // rather than seeded server-side, which would write the starter content in
   // the clear — the server holds no DEK, so it cannot encrypt what it seeds.
-  const pendingTemplateSaveRef = useRef(false);
-
   useEffect(() => {
-    if (!diagramId || isLoading || !dekResolved) return;
+    if (!diagramId || live.status.state !== 'ready') return;
     const key = `neutrino:diagram-template:${diagramId}`;
     const raw = sessionStorage.getItem(key);
     if (!raw) return;
     sessionStorage.removeItem(key);
     try {
-      const doc = JSON.parse(raw) as DiagramDocument;
-      pendingTemplateSaveRef.current = true;
-      editor.setDocument(doc);
+      editor.setDocument(JSON.parse(raw) as DiagramDocument);
+      void live.save();
     } catch {
       // Malformed payload — leave the diagram blank.
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [diagramId, isLoading, dekResolved]);
-
-  // setDocument() resets the undo stack (canUndo=false), so the canUndo-gated
-  // autosave effect above won't fire on its own — save explicitly once the
-  // template document has actually landed in editor.document.
-  useEffect(() => {
-    if (!pendingTemplateSaveRef.current) return;
-    pendingTemplateSaveRef.current = false;
-    saveMutation.mutate();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor.document]);
-
-  // Seal a diagram the server is still holding in the clear — the content
-  // seeded at creation, or one saved before E2EE. Nothing else does it: the
-  // autosave is gated on canUndo, so a diagram that is opened and closed
-  // without an edit keeps its plaintext body indefinitely. Waiting on
-  // `editor.document` is what orders this after the load has applied the body,
-  // so the save writes back exactly what was read.
-  useEffect(() => {
-    if (!sealPlaintextRef.current || contentLoading || !dekRef.current) return;
-    // canUndo means the user has already drawn something, and their own save
-    // encrypts the newer content anyway.
-    if (editor.canUndo) return;
-    sealPlaintextRef.current = false;
-    saveMutation.mutate();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor.document, contentLoading]);
-
-  // Broadcast local edits to connected peers in real time.
-  // Gated on editor.canUndo for the same reason as autosave: canUndo is false
-  // after setDocument() (remote apply or initial load) and true only after
-  // user-driven changes, so this never echoes remote updates back to the server.
-  useEffect(() => {
-    if (!diagramId || !editor.canUndo) return;
-    collab.broadcastDocument(editor.document);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor.document, diagramId]);
+  }, [diagramId, live.status]);
 
   // ── Keyboard shortcuts ─────────────────────────────────────────────────────
   // None of these run while typing in a field (the command catalog says so).
@@ -851,10 +545,23 @@ export function DiagramEditor() {
     return null;
   }
 
-  if (isLoading) {
+  if (live.status.state === 'loading') {
     return (
       <div className={styles.loading}>
         <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  // Not a blank canvas: whatever is drawn on that would be saved over the file.
+  if (live.status.state === 'error') {
+    return (
+      <div className={styles.foreign}>
+        <p className={styles.foreignBody}>{live.status.message}</p>
+        <div className={styles.foreignActions}>
+          <Button variant="primary" onClick={() => window.location.reload()}>Reload</Button>
+          <Button variant="secondary" onClick={exitEditor}>Back to Diagrams</Button>
+        </div>
       </div>
     );
   }
@@ -1042,8 +749,8 @@ export function DiagramEditor() {
         canRedo={editor.canRedo}
         onUndo={editor.undo}
         onRedo={editor.redo}
-        onSave={() => saveMutation.mutate()}
-        isSaving={saveMutation.isPending}
+        onSave={() => { void live.save(); }}
+        isSaving={live.isSaving}
         onToggleComments={() => panels.toggle('comments')}
         showComments={panels.isOpen('comments')}
         onToggleData={() => panels.toggle('data')}
@@ -1063,7 +770,7 @@ export function DiagramEditor() {
         onSendBackward={() => { editor.sendBackward(Array.from(selection.shapeIds)); Array.from(selection.connectorIds).forEach((id) => editor.updateConnector(id, { zIndex: 0 })); }}
         onBringToFront={() => { editor.bringToFront(Array.from(selection.shapeIds)); Array.from(selection.connectorIds).forEach((id) => editor.updateConnector(id, { zIndex: 1 })); }}
         onSendToBack={() => { editor.sendToBack(Array.from(selection.shapeIds)); Array.from(selection.connectorIds).forEach((id) => editor.updateConnector(id, { zIndex: 0 })); }}
-        remoteUsers={collab.remoteUsers}
+        remoteUsers={live.remoteUsers}
         onShare={() => setShowShareDialog(true)}
         drawColor={drawColor}
         onDrawColorChange={setDrawColor}
@@ -1119,7 +826,7 @@ export function DiagramEditor() {
                 viewport={editor.document.viewport}
                 selection={selection}
                 mode={mode}
-                remoteUsers={collab.remoteUsers}
+                remoteUsers={live.remoteUsers.filter((u) => u.pageId === activePageId)}
                 onSelect={(sel) => setSelection(sel)}
                 onModeChange={setMode}
                 onViewportChange={(v) => editor.setViewport(v)}
@@ -1142,7 +849,7 @@ export function DiagramEditor() {
                   const id = editor.addConnector('straight', sourceId, targetId, startX, startY, endX, endY, sourcePort, targetPort);
                   setSelection({ shapeIds: new Set(), connectorIds: new Set([id]) });
                 }}
-                onCanvasMouseMove={(pos) => collab.sendCursor(pos)}
+                onCanvasMouseMove={(pos) => live.sendCursor(pos, activePageId)}
                 onAddStroke={(stroke: FreehandStroke) => editor.addStroke(stroke)}
                 onRemoveStrokesUnder={handleRemoveStrokesUnder}
                 drawColor={drawColor}
@@ -1228,7 +935,7 @@ export function DiagramEditor() {
         />
       )}
 
-      <VersionConflictDialog guard={versionGuard} noun="diagram" onSave={() => saveMutation.mutate()} />
+      <VersionConflictDialog guard={live.guard} noun="diagram" onSave={() => { void live.save(); }} />
     </div>
   );
 }

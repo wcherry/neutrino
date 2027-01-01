@@ -16,7 +16,6 @@ import { useSheetPresence, type CellSyncItem } from '@/hooks/useSheetPresence';
 import { useSlidePresence } from '@/hooks/useSlidePresence';
 import { usePresence } from '@/hooks/usePresence';
 import { useContentVersionGuard, type ContentVersionGuard } from '@/hooks/useContentVersionGuard';
-import { useDiagramCollab } from '@/app/(apps)/diagrams/editor/hooks/useDiagramCollab';
 
 const TOKEN = 'test-token';
 
@@ -386,27 +385,6 @@ describe('usePresence — following without edit access', () => {
   });
 });
 
-describe('useDiagramCollab — following without edit access', () => {
-  it('sends no changes and still shows other people\'s', async () => {
-    const onRemoteDocument = vi.fn();
-    const hook = renderHook(() =>
-      useDiagramCollab({ diagramId: 'g1', userName: 'Me', authToken: TOKEN, enabled: true, onRemoteDocument })
-    );
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-    const ws = FakeWebSocket.instances[0];
-    await act(async () => { ws.onopen?.(); ws.receive(READ_ONLY); });
-    await act(async () => { ws.receive(peerAwareness('peer-1')); });
-    act(() => { hook.result.current.broadcastDocument({ mine: true } as never); });
-
-    const peer = new Y.Doc();
-    peer.getText('content').insert(0, '{"theirs":true}');
-    await act(async () => { ws.receive(syncMessage(2, Y.encodeStateAsUpdate(peer))); });
-    expect(onRemoteDocument).toHaveBeenLastCalledWith({ theirs: true });
-    act(() => { hook.unmount(); });
-    expect(syncMessages(ws, 2)).toHaveLength(0);
-  });
-});
-
 // ---------------------------------------------------------------------------
 // The saved file wins: telling the server which version the room holds
 // ---------------------------------------------------------------------------
@@ -422,22 +400,16 @@ function trail(ws: FakeWebSocket): (string | number)[] {
   });
 }
 
-describe.each(['docs', 'diagrams'] as const)('file version — %s', (app) => {
+describe('file version', () => {
   async function open() {
     const fileVersion: { current: number | undefined } = { current: undefined };
     const onReplaced = vi.fn();
     const ydoc = new Y.Doc();
-    let n = 0;
     const hook = renderHook(() => {
-      const shared = { userName: 'Me', authToken: TOKEN, enabled: true, fileVersion, onReplaced };
-      /* eslint-disable react-hooks/rules-of-hooks -- `app` never changes within a test */
-      if (app === 'docs') {
-        usePresence({ ...shared, docId: 'd1', editor: null, ydoc });
-        return () => { ydoc.getText('content').insert(0, 'x'); };
-      }
-      const { broadcastDocument } = useDiagramCollab({ ...shared, diagramId: 'g1' });
-      return () => { broadcastDocument({ n: n++ } as never); };
-      /* eslint-enable react-hooks/rules-of-hooks */
+      usePresence({
+        docId: 'd1', userName: 'Me', authToken: TOKEN, enabled: true, fileVersion, onReplaced, editor: null, ydoc,
+      });
+      return () => { ydoc.getText('content').insert(0, 'x'); };
     });
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     const ws = FakeWebSocket.instances[0];
@@ -519,16 +491,12 @@ const EDITORS = {
       docId: 'f', userName: 'Me', authToken: TOKEN, editor: null, enabled: true, ydoc: YDOC,
       fileVersion: HELD, versionGuard,
     }),
-  useDiagrams: (versionGuard: ContentVersionGuard) =>
-    useDiagramCollab({
-      diagramId: 'f', userName: 'Me', authToken: TOKEN, enabled: true, fileVersion: HELD, versionGuard,
-    }),
 };
 const YDOC = new Y.Doc();
 const HELD = { current: 5 as number | undefined };
 
 describe.each(Object.keys(EDITORS) as (keyof typeof EDITORS)[])('%s — each other\'s saves', (app) => {
-  const shared = app === 'useDocs' || app === 'useDiagrams';
+  const shared = app === 'useDocs';
 
   async function connect() {
     const hook = renderHook(() => {

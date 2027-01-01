@@ -212,4 +212,26 @@ describe('RelayClient', () => {
     expect(socket().sent.length).toBe(before + 1);
     expect(socket().last()).toMatchObject({ t: 'update', id });
   });
+
+  it('says which epoch it is on, and ends when the file has moved to another', () => {
+    for (const news of [{ t: 'epoch', epoch: 9 }, { t: 'error', code: 'BAD_EPOCH', message: 'x' }]) {
+      const onSuperseded = vi.fn();
+      const { socket, timers } = setup({ epoch: 7, onSuperseded });
+      socket().open();
+      expect(socket().last()).toEqual({ t: 'hello', since: 0, epoch: 7 });
+      socket().receive(news);
+      expect(onSuperseded).toHaveBeenCalledTimes(1);
+      expect(socket().readyState).toBe(3);
+      expect(timers).toHaveLength(0);
+    }
+  });
+
+  it('refuses an update too large to relay without sending any of it', async () => {
+    const { client, socket } = setup();
+    socket().open();
+    socket().receive({ t: 'sync', updates: [], head: 0 });
+    expect(client.send(new Uint8Array(1_100_000))).toBe(false);
+    expect(client.pending).toBe(0);
+    expect(client.send(enc('small'))).toBe(true);
+  });
 });

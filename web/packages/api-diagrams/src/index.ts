@@ -195,6 +195,8 @@ export interface DiagramResponse extends DiagramMetaResponse {
   contentUrl: string;
   /** Path to write diagram content directly to the drive API (multipart PUT). */
   contentWriteUrl: string;
+  /** Owners and editors; the relay and the autosave endpoint allow the same. */
+  canEdit: boolean;
 }
 
 export interface CreateDiagramRequest {
@@ -268,6 +270,8 @@ interface DriveFileDto {
   updatedAt: string;
   contentVersion: number;
   coverThumbnailUrl?: string | null;
+  /** Left out for a file of one's own. */
+  yourRole?: string;
 }
 
 /**
@@ -301,6 +305,7 @@ function toDiagram(file: DriveFileDto, format: DiagramFormat): DiagramResponse {
     ...toDiagramMeta(file, format),
     contentUrl: `/api/v1/drive/files/${file.id}`,
     contentWriteUrl: `/api/v1/drive/files/${file.id}/versions`,
+    canEdit: ['owner', 'editor'].includes(file.yourRole ?? 'owner'),
   };
 }
 
