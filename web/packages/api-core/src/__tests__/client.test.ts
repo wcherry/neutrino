@@ -268,6 +268,44 @@ describe('refreshTokens', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  // The usual state: the refresh token is in a cookie, and only the access token shows.
+  it('refreshes with the cookie alone', async () => {
+    localStorage.removeItem('refresh_token');
+    localStorage.setItem('access_token', 'access-1');
+    const { refreshToken: _, ...answer } = tokens(2);
+    const fetchMock = vi.fn(async (..._args: unknown[]) => respond(answer));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await refreshTokens()).toEqual(answer);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.body).toBe('{}');
+    expect(init.headers).toMatchObject({ 'X-Session-Cookie': '1' });
+    expect(localStorage.getItem('access_token')).toBe('access-2');
+  });
+
+  it('forgets a stored refresh token once the server has put it in the cookie', async () => {
+    const { refreshToken: _, ...answer } = tokens(2);
+    vi.stubGlobal('fetch', vi.fn(async () => respond(answer)));
+
+    await refreshTokens();
+    expect(localStorage.getItem('refresh_token')).toBeNull();
+  });
+
+  it('tries the cookie again when another tab refreshed meanwhile', async () => {
+    localStorage.removeItem('refresh_token');
+    localStorage.setItem('access_token', 'access-1');
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        localStorage.setItem('access_token', 'access-9');
+        return reject();
+      })
+      .mockImplementationOnce(async () => respond(tokens(10)));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await refreshTokens()).toEqual(tokens(10));
+  });
+
   it('does not call the server without a stored token', async () => {
     localStorage.removeItem('refresh_token');
     const fetchMock = vi.fn(async () => respond(tokens(2)));

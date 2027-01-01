@@ -9,6 +9,7 @@ use super::dto::{
     UserProfileDetailsResponse, UserProfileResponse,
 };
 use super::service::AuthService;
+use super::session_cookie;
 
 use crate::shared::{ApiError, AuthenticatedUser};
 use actix_web::{delete, get, patch, post, put, web};
@@ -167,7 +168,27 @@ pub async fn change_password(
 
 // ── Login ─────────────────────────────────────────────────────────────────────
 
+/// The answer to a sign-in or a refresh, with the refresh token moved to a cookie if the browser
+/// asked for that.
+fn with_session<T: serde::Serialize>(
+    state: &AuthApiState,
+    req: &actix_web::HttpRequest,
+    mut body: T,
+    token: impl FnOnce(&mut T) -> Option<&mut Option<String>>,
+) -> actix_web::HttpResponse {
+    let mut res = actix_web::HttpResponse::Ok();
+    if session_cookie::wanted(req) {
+        if let Some(token) = token(&mut body).and_then(Option::take) {
+            res.cookie(session_cookie::set(req, &token, state.auth_service.refresh_expiry_secs()));
+        }
+    }
+    res.json(body)
+}
+
 /// Exchange email and password for an access and refresh token pair.
+///
+/// A browser that sends `X-Session-Cookie: 1` gets the refresh token as an `HttpOnly` cookie instead
+/// of in the answer.
 ///
 /// When the account has TOTP enabled and no `totp_code` is supplied, the call succeeds with
 /// `requiresTwoFactor: true` and no tokens; retry with the code to finish. The device name,
@@ -188,7 +209,7 @@ pub async fn login(
     state: web::Data<AuthApiState>,
     req: actix_web::HttpRequest,
     body: web::Json<LoginRequest>,
-) -> Result<web::Json<LoginResponse>, ApiError> {
+) -> Result<actix_web::HttpResponse, ApiError> {
     let device_name = req
         .headers()
         .get("X-Device-Name")
@@ -213,7 +234,9 @@ pub async fn login(
         ip_address,
         from.as_deref(),
     )?;
-    Ok(web::Json(response))
+    Ok(with_session(&state, &req, response, |r| {
+        r.auth.as_mut().map(|a| &mut a.refresh_token)
+    }))
 }
 
 // ── Refresh ───────────────────────────────────────────────────────────────────
@@ -222,6 +245,10 @@ pub async fn login(
 ///
 /// Refresh tokens are single-use: the presented token is deleted and a new one is returned
 /// alongside the access token. Expired tokens are dropped and rejected with a 401.
+///
+/// With `X-Session-Cookie: 1` the token may come from the cookie sign-in set, and the new one goes
+/// back the same way. A token in the body is used first, which is how a browser that still holds one
+/// moves it to the cookie.
 #[utoipa::path(
     post,
     path = "/api/v1/auth/refresh",
@@ -235,10 +262,44 @@ pub async fn login(
 #[post("/refresh")]
 pub async fn refresh(
     state: web::Data<AuthApiState>,
+    req: actix_web::HttpRequest,
     body: web::Json<RefreshRequest>,
-) -> Result<web::Json<AuthResponse>, ApiError> {
-    let response = state.auth_service.refresh(body.into_inner())?;
-    Ok(web::Json(response))
+) -> Result<actix_web::HttpResponse, ApiError> {
+    let token = body
+        .into_inner()
+        .refresh_token
+        .or_else(|| session_cookie::read(&req))
+        .ok_or_else(|| ApiError::unauthorized("Refresh token required"))?;
+    let response = state.auth_service.refresh(&token)?;
+    Ok(with_session(&state, &req, response, |r| Some(&mut r.refresh_token)))
+}
+
+// ── Sign out ──────────────────────────────────────────────────────────────────
+
+/// End this session: its refresh token stops working and the cookie is cleared.
+///
+/// Takes the token from the body or the cookie, as refresh does, and needs no access token, which
+/// may have expired. Always succeeds; a session that is already over is what was asked for.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/logout",
+    request_body = RefreshRequest,
+    responses((status = 204, description = "Signed out")),
+    tag = "auth"
+)]
+#[post("/logout")]
+pub async fn logout(
+    state: web::Data<AuthApiState>,
+    req: actix_web::HttpRequest,
+    body: Option<web::Json<RefreshRequest>>,
+) -> Result<actix_web::HttpResponse, ApiError> {
+    let sent = body.and_then(|b| b.into_inner().refresh_token);
+    for token in [sent, session_cookie::read(&req)].into_iter().flatten() {
+        state.auth_service.sign_out(&token)?;
+    }
+    Ok(actix_web::HttpResponse::NoContent()
+        .cookie(session_cookie::clear(&req))
+        .finish())
 }
 
 // ── Me ────────────────────────────────────────────────────────────────────────
@@ -1008,6 +1069,7 @@ pub fn configure(conf: &mut web::ServiceConfig) {
             .service(signup_policy)
             .service(login)
             .service(refresh)
+            .service(logout)
             .service(change_password)
             .service(me)
             .service(delete_own_account)
@@ -1051,6 +1113,7 @@ pub fn configure(conf: &mut web::ServiceConfig) {
         signup_policy,
         login,
         refresh,
+        logout,
         change_password,
         me,
         delete_own_account,

@@ -11,6 +11,8 @@ const request = vi.fn();
 vi.mock('@neutrino/api-core', () => ({
   request: (path: string, options?: RequestInit) => request(path, options),
   refreshTokens: vi.fn(),
+  sessionCookieHeader: () => ({}),
+  storeTokens: (t: { accessToken: string }) => localStorage.setItem('access_token', t.accessToken),
   ApiClientError: class extends Error {},
 }));
 

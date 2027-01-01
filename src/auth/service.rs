@@ -346,7 +346,7 @@ impl AuthService {
         Ok(LoginResponse {
             auth: Some(AuthResponse {
                 access_token,
-                refresh_token: refresh_token_raw.to_string(),
+                refresh_token: Some(refresh_token_raw.to_string()),
                 token_type: "Bearer".to_string(),
                 expires_in: self.token_service.access_expiry_secs(),
             }),
@@ -354,8 +354,17 @@ impl AuthService {
         })
     }
 
-    pub fn refresh(&self, req: RefreshRequest) -> Result<AuthResponse, ApiError> {
-        let token_hash = hash_token(&req.refresh_token);
+    /// End the session `refresh_token` belongs to. An unknown token is not an error: that session
+    /// is over already.
+    pub fn sign_out(&self, refresh_token: &str) -> Result<(), ApiError> {
+        if let Some(stored) = self.repo.find_refresh_token_by_hash(&hash_token(refresh_token))? {
+            self.repo.delete_refresh_token(&stored.id)?;
+        }
+        Ok(())
+    }
+
+    pub fn refresh(&self, refresh_token: &str) -> Result<AuthResponse, ApiError> {
+        let token_hash = hash_token(refresh_token);
 
         let now = Utc::now().naive_utc();
         let stored_token =
@@ -400,10 +409,15 @@ impl AuthService {
 
         Ok(AuthResponse {
             access_token,
-            refresh_token: new_refresh_token_raw.to_string(),
+            refresh_token: Some(new_refresh_token_raw.to_string()),
             token_type: "Bearer".to_string(),
             expires_in: self.token_service.access_expiry_secs(),
         })
+    }
+
+    /// How long a refresh token lasts.
+    pub fn refresh_expiry_secs(&self) -> i64 {
+        self.token_service.refresh_expiry_secs() as i64
     }
 
     pub fn get_profile(&self, user_id: &str) -> Result<UserProfileResponse, ApiError> {
@@ -1366,7 +1380,7 @@ mod tests {
         assert!(!resp.requires_two_factor);
         let auth = resp.auth.unwrap();
         assert!(!auth.access_token.is_empty());
-        assert!(!auth.refresh_token.is_empty());
+        assert!(!auth.refresh_token.unwrap().is_empty());
         assert_eq!(auth.token_type, "Bearer");
     }
 
@@ -1388,6 +1402,21 @@ mod tests {
     }
 
     #[test]
+    fn signing_out_ends_that_session_only() {
+        let svc = make_service();
+        svc.register(reg("out@test.com", "password123", "Out")).unwrap();
+        let session = || {
+            let res = svc.login(login_req("out@test.com", "password123"), None, None, None, None);
+            res.unwrap().auth.unwrap().refresh_token.unwrap()
+        };
+        let (here, elsewhere) = (session(), session());
+        svc.sign_out(&here).unwrap();
+        svc.sign_out(&here).unwrap();
+        assert_eq!(svc.refresh(&here).unwrap_err().status, 401);
+        assert!(svc.refresh(&elsewhere).is_ok());
+    }
+
+    #[test]
     fn login_unknown_user_returns_401() {
         let svc = make_service();
         let err = svc
@@ -1406,24 +1435,20 @@ mod tests {
         let login_resp = svc
             .login(login_req("dave@test.com", "password123"), None, None, None, None)
             .unwrap();
-        let old_refresh = login_resp.auth.unwrap().refresh_token;
+        let old_refresh = login_resp.auth.unwrap().refresh_token.unwrap();
 
         let result = svc
-            .refresh(RefreshRequest {
-                refresh_token: old_refresh.clone(),
-            })
+            .refresh(&old_refresh.clone())
             .unwrap();
         assert!(!result.access_token.is_empty());
-        assert_ne!(result.refresh_token, old_refresh, "Token should be rotated");
+        assert_ne!(result.refresh_token.unwrap(), old_refresh, "Token should be rotated");
     }
 
     #[test]
     fn refresh_with_invalid_token_returns_401() {
         let svc = make_service();
         let err = svc
-            .refresh(RefreshRequest {
-                refresh_token: "fake-token".to_string(),
-            })
+            .refresh(&"fake-token".to_string())
             .unwrap_err();
         assert_eq!(err.status, 401);
     }
@@ -1443,32 +1468,26 @@ mod tests {
         let login_resp = svc
             .login(login_req("eve@test.com", "password123"), None, None, None, None)
             .unwrap();
-        let refresh_token = login_resp.auth.unwrap().refresh_token;
+        let refresh_token = login_resp.auth.unwrap().refresh_token.unwrap();
 
         let first = svc
-            .refresh(RefreshRequest {
-                refresh_token: refresh_token.clone(),
-            })
+            .refresh(&refresh_token.clone())
             .unwrap();
         let second = svc
-            .refresh(RefreshRequest {
-                refresh_token: refresh_token.clone(),
-            })
+            .refresh(&refresh_token.clone())
             .unwrap();
 
-        assert_ne!(first.refresh_token, refresh_token);
-        assert_ne!(second.refresh_token, refresh_token);
+        let (first, second) = (first.refresh_token.unwrap(), second.refresh_token.unwrap());
+        assert_ne!(first, refresh_token);
+        assert_ne!(second, refresh_token);
         assert_ne!(
-            first.refresh_token, second.refresh_token,
+            first, second,
             "each caller should leave with a token of its own"
         );
         // Both successors are live sessions, so whichever one the client
         // happens to store keeps working.
-        for token in [first.refresh_token, second.refresh_token] {
-            svc.refresh(RefreshRequest {
-                refresh_token: token,
-            })
-            .unwrap();
+        for token in [first, second] {
+            svc.refresh(&token).unwrap();
         }
     }
 
@@ -1693,9 +1712,7 @@ mod tests {
 
         // The refresh token they were holding must not mint a new session.
         let err = svc
-            .refresh(RefreshRequest {
-                refresh_token: session.refresh_token,
-            })
+            .refresh(session.refresh_token.as_deref().unwrap())
             .unwrap_err();
         assert!(err.status == 401 || err.status == 403, "{}", err);
     }

@@ -72,7 +72,13 @@ const PUBLIC_PATHS = [
   '/terms/',
   '/share',
 ];
-type Tokens = { accessToken: string; refreshToken: string; tokenType: string; expiresIn: number };
+type Tokens = {
+  accessToken: string;
+  /** Absent when the server put it in a cookie. */
+  refreshToken?: string;
+  tokenType: string;
+  expiresIn: number;
+};
 
 let refreshInFlight: Promise<Tokens | null> | null = null;
 
@@ -101,6 +107,23 @@ export function getClientId(): string {
 function getClientIdHeader(): Record<string, string> {
   if (typeof window === 'undefined') return {};
   return { [CLIENT_ID_HEADER]: getClientId() };
+}
+
+/**
+ * Asks the server to keep the refresh token in a cookie scripts can't read, rather than hand it
+ * over. Only possible when the app is served by the server itself, which is every deployment; a
+ * build pointed at another origin keeps the token in `localStorage`.
+ */
+export function sessionCookieHeader(): Record<string, string> {
+  return BASE_URL === '' ? { 'X-Session-Cookie': '1' } : {};
+}
+
+/** Keeps what a sign-in or refresh returned. */
+export function storeTokens(tokens: Tokens): void {
+  localStorage.setItem('access_token', tokens.accessToken);
+  if (tokens.refreshToken) localStorage.setItem('refresh_token', tokens.refreshToken);
+  // It is in the cookie now, also when it was in here until this refresh.
+  else localStorage.removeItem('refresh_token');
 }
 
 export function getAuthHeader(): Record<string, string> {
@@ -156,18 +179,17 @@ function storedRefreshToken(): string | null {
   return token;
 }
 
-async function postRefresh(token: string): Promise<Tokens | null> {
+async function postRefresh(token: string | null): Promise<Tokens | null> {
   try {
     const res = await fetch(`${BASE_URL}${AUTH_REFRESH_PATH}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: token }),
+      headers: { 'Content-Type': 'application/json', ...sessionCookieHeader() },
+      body: JSON.stringify(token ? { refreshToken: token } : {}),
     });
 
     if (!res.ok) return null;
     const tokens = await res.json() as Tokens;
-    localStorage.setItem('access_token', tokens.accessToken);
-    localStorage.setItem('refresh_token', tokens.refreshToken);
+    storeTokens(tokens);
     return tokens;
   } catch {
     return null;
@@ -187,21 +209,28 @@ async function postRefresh(token: string): Promise<Tokens | null> {
  * the race comes up every quarter of an hour.
  *
  * The server now honours a token replayed within a short grace window, and
- * this is the other half: if the request failed and the stored refresh token
- * has changed underneath us, someone else has already rotated it, so retry
- * once with what they left rather than declaring the session dead.
+ * this is the other half: if the request failed and the stored tokens have
+ * changed underneath us, someone else has already rotated them, so retry once
+ * with what they left rather than declaring the session dead.
+ *
+ * The token is normally in a cookie this code can't see (`sessionCookieHeader`),
+ * so it is the access token that shows whether anybody is, or has just been,
+ * signed in. A refresh token found in `localStorage` is from before that and is
+ * sent once, which moves it to the cookie.
  */
 export async function refreshTokens(refreshToken?: string): Promise<Tokens | null> {
   if (typeof window === 'undefined') return null;
+  const before = localStorage.getItem('access_token');
   const token = refreshToken ?? storedRefreshToken();
-  if (!token) return null;
+  if (!token && (BASE_URL !== '' || !before)) return null;
 
   const tokens = await postRefresh(token);
   if (tokens) return tokens;
 
   const rotated = storedRefreshToken();
-  if (!rotated || rotated === token) return null;
-  return postRefresh(rotated);
+  if (rotated && rotated !== token) return postRefresh(rotated);
+  const after = localStorage.getItem('access_token');
+  return after && after !== before ? postRefresh(null) : null;
 }
 
 export async function refreshTokensOnce(): Promise<Tokens | null> {

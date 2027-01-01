@@ -10,6 +10,7 @@ pub mod password_policy;
 pub mod password_reset;
 pub mod repository;
 pub mod service;
+pub mod session_cookie;
 pub mod signup;
 pub mod signup_guard;
 pub mod tokens;
