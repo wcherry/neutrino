@@ -29,7 +29,7 @@ test('the wheel scrolls a long document inside the editor, not the window', asyn
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Document' }).click();
   const editor = page.locator('.ProseMirror');
-  await expect(editor).toBeVisible({ timeout: 15_000 });
+  await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
   await editor.click();
   await page.keyboard.type('Top line');
   for (let i = 0; i < 80; i++) await page.keyboard.press('Enter');

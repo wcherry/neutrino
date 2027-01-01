@@ -67,7 +67,7 @@ async function createDoc(page: Page): Promise<string> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Document' }).click();
   await expect(page).toHaveURL(/\/docs\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true', { timeout: 10_000 });
   const docId = new URL(page.url()).searchParams.get('id');
   expect(docId, 'doc id must be in the URL').toBeTruthy();
   return docId!;
@@ -208,7 +208,7 @@ test.describe('Document page setup', () => {
     await waitForWideSheet(page);
 
     await page.reload();
-    await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
     await waitForWideSheet(page);
     await openPageSetup(page);
 
@@ -255,7 +255,7 @@ test.describe('Document page setup', () => {
     await applyPageSetup(page, docId, { pageSize: 'a3', top: '0.250' });
 
     await page.reload();
-    await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
     // The body came back from the collab room…
     await expect(page.locator('.ProseMirror')).toContainText('Body text that puts the room ahead', {
       timeout: 15_000,
@@ -282,7 +282,7 @@ test.describe('Document page setup', () => {
     await openPageSetup(page);
     await applyPageSetup(page, docId, { orientation: 'landscape', left: '2.000' });
     await page.reload();
-    await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
 
     expect(
       docsCalls.filter((c) => c.includes('page-setup')),

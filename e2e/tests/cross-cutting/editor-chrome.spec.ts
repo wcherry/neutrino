@@ -39,7 +39,7 @@ async function openNew(page: Page, item: 'Document' | 'Spreadsheet'): Promise<vo
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: item }).click();
   if (item === 'Document') {
-    await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
   } else {
     await expect(page.locator('[data-type="cell"][id="A1"]')).toBeVisible({ timeout: 15_000 });
   }
@@ -74,7 +74,7 @@ test.describe('Toolbar customization', () => {
 
     // It follows the user: still hidden after a reload.
     await page.reload();
-    await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
     await expect(page.getByTitle('Text case')).toHaveCount(0);
 
     // Anywhere on the bar, not only on a tool: here its empty right-hand end.
