@@ -22,16 +22,13 @@ pub struct PhotosApiState {
 /// List the caller's photo library.
 ///
 /// Newest first, excluding trashed photos and — unless `archivedOnly` is set — archived ones.
-/// `starredOnly` narrows to favourites, and `personIds`/`excludePersonIds` filter by who appears
-/// in the photo, with the included IDs ANDed together.
+/// `starredOnly` narrows to favourites.
 #[utoipa::path(
     get,
     path = "/api/v1/photos",
     params(
         ("archivedOnly" = Option<bool>, Query, description = "Include archived photos"),
         ("starredOnly" = Option<bool>, Query, description = "Show only starred photos"),
-        ("personIds" = Option<String>, Query, description = "Comma-separated person IDs to filter by (AND logic)"),
-        ("excludePersonIds" = Option<String>, Query, description = "Comma-separated person IDs to exclude"),
         ("limit" = Option<i64>, Query, description = "Page size, 1..=1000. Omit for the whole library."),
         ("offset" = Option<i64>, Query, description = "How many photos to skip. Requires `limit`."),
         ("orderBy" = Option<String>, Query, description = "`createdAt` (default) or `captureDate` — sort by when the picture was taken, falling back to arrival for anything without an EXIF date."),
@@ -48,46 +45,17 @@ pub async fn list_photos(
     user: AuthenticatedUser,
     query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<web::Json<ListPhotosResponse>, ApiError> {
-    let parse_ids = |key: &str| -> Vec<String> {
-        query
-            .get(key)
-            .map(|v| {
-                v.split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-
-    let person_ids = parse_ids("personIds");
-    let exclude_person_ids = parse_ids("excludePersonIds");
-
-    let result = if !person_ids.is_empty() || !exclude_person_ids.is_empty() {
-        state
-            .photos_service
-            .list_photos_by_person_filter(&user, &person_ids, &exclude_person_ids)
-            .await?
-    } else {
-        let include_archived = query
-            .get("archivedOnly")
-            .map(|v| v == "true")
-            .unwrap_or(false);
-        let starred_only = query
-            .get("starredOnly")
-            .map(|v| v == "true")
-            .unwrap_or(false);
-        state
-            .photos_service
-            .list_photos(
-                &user,
-                include_archived,
-                starred_only,
-                order(&query),
-                page(&query),
-            )
-            .await?
-    };
+    let on = |key: &str| query.get(key).is_some_and(|v| v == "true");
+    let result = state
+        .photos_service
+        .list_photos(
+            &user,
+            on("archivedOnly"),
+            on("starredOnly"),
+            order(&query),
+            page(&query),
+        )
+        .await?;
     Ok(web::Json(result))
 }
 

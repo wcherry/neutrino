@@ -65,8 +65,7 @@ export default function PrivacyPage() {
       </p>
       <p>
         <strong>The people in your photos</strong> are found on your own device, if you ask Photos to. Who is in which
-        photo, what their faces look like and the names you give them are end-to-end encrypted. If you named people
-        before this changed, we may still hold a readable copy of that. We are deleting those copies.
+        photo, what their faces look like and the names you give them are end-to-end encrypted.
       </p>
       <p>Even with end-to-end encryption, our servers can see:</p>
       <ul>

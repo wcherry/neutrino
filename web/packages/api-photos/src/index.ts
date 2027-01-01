@@ -112,58 +112,6 @@ export interface UpdatePhotoRequest {
   isArchived?: boolean;
 }
 
-export interface FaceBoundingBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  confidence: number;
-  imageWidth: number;
-  imageHeight: number;
-}
-
-export interface FaceResponse {
-  id: string;
-  photoId: string;
-  boundingBox: FaceBoundingBox;
-  thumbnail: string | null;
-  thumbnailMimeType: string | null;
-  personId: string | null;
-  createdAt: string;
-}
-
-export interface ListFacesResponse {
-  faces: FaceResponse[];
-  total: number;
-}
-
-export interface DetectFacesResponse {
-  jobId: string;
-}
-
-export interface PersonFaceThumbnail {
-  id: string;
-  thumbnail: string | null;
-  thumbnailMimeType: string | null;
-}
-
-export interface PersonResponse {
-  id: string;
-  name: string | null;
-  coverFaceId: string | null;
-  coverThumbnail: string | null;
-  coverThumbnailMimeType: string | null;
-  faceCount: number;
-  faces: PersonFaceThumbnail[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ListPersonsResponse {
-  persons: PersonResponse[];
-  total: number;
-}
-
 export interface AlbumResponse {
   id: string;
   title: string;
@@ -296,25 +244,6 @@ export interface BackedUpPhotoItem {
 
 export interface BackedUpPhotosResponse {
   photos: BackedUpPhotoItem[];
-}
-
-export interface SuggestionResponse {
-  id: string;
-  faceId: string;
-  faceThumbnail: string | null;
-  faceThumbnailMimeType: string | null;
-  personId: string;
-  personName: string | null;
-  personThumbnail: string | null;
-  personThumbnailMimeType: string | null;
-  /** Similarity score 0–1; higher = better match */
-  confidence: number;
-  createdAt: string;
-}
-
-export interface ListSuggestionsResponse {
-  suggestions: SuggestionResponse[];
-  total: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -706,12 +635,6 @@ export const peopleApi = {
     );
     return version;
   },
-};
-
-/** What the server found before faces were found on the device: read once, to bring it over. */
-export const serverPeopleApi = {
-  listPersons: () => request<ListPersonsResponse>('/api/v1/photos/persons/list'),
-  listFaces: () => request<ListFacesResponse>('/api/v1/faces'),
 };
 
 export const albumsApi = {

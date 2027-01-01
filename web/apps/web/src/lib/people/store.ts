@@ -2,14 +2,13 @@
  * The people document while the app is open: read once, changed here, and saved sealed. When
  * another device saved in between, the two are combined and saved again.
  */
-import { isPeopleConflict, peopleApi, photosApi, albumsApi, serverPeopleApi } from '@neutrino/api-photos';
+import { isPeopleConflict, peopleApi } from '@neutrino/api-photos';
 import {
   activeKeyVersion, decryptFile, decryptFileKey, encryptFile, encryptFileKey, generateFileKey, initSodium,
   loadKeyPair, loadKeyPairForVersion,
 } from '@neutrino/e2e-crypto';
 import { emptyDocument, mergeDocuments, parseDocument, serializeDocument, type PeopleDocument } from './document';
 import { joinGroups } from './grouping';
-import { fromServer } from './view';
 
 export type PeopleState =
   | { status: 'loading' }
@@ -56,11 +55,7 @@ export class PeopleStore {
   private async read(): Promise<PeopleDocument> {
     await initSodium();
     const saved = await peopleApi.read();
-    if (!saved) {
-      const brought = await bringOver();
-      if (Object.keys(brought.people).length > 0) this.saveWithin(0);
-      return brought;
-    }
+    if (!saved) return emptyDocument();
     const pair = loadKeyPairForVersion(this.userId, saved.keyVersion);
     if (!pair) throw new Error('This device does not have the key they were saved with');
     const key = decryptFileKey(saved.wrappedKey, pair.publicKey, pair.secretKey);
@@ -123,15 +118,6 @@ export class PeopleStore {
       }
     }
   }
-}
-
-/** What the server had found and the user had named, from before this was done on the device. */
-async function bringOver(): Promise<PeopleDocument> {
-  const [{ persons }, { faces }] = await Promise.all([serverPeopleApi.listPersons(), serverPeopleApi.listFaces()]);
-  if (persons.length === 0) return emptyDocument();
-  const [library, { albums }] = await Promise.all([photosApi.listWholeLibrary(), albumsApi.listAlbums()]);
-  const albumsFor = new Set(albums.flatMap((a) => (a.isAuto && a.personId ? [a.personId] : [])));
-  return fromServer(persons, faces, albumsFor, library, Date.now());
 }
 
 let current: PeopleStore | undefined;

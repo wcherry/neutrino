@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const server = vi.hoisted(() => ({
   saved: null as null | { version: number; wrappedKey: string; keyVersion: number; sealed: Uint8Array },
-  persons: [] as unknown[], faces: [] as unknown[], library: [] as unknown[], albums: [] as unknown[],
   fail: 0, saves: 0,
 }));
 class Conflict extends Error {}
@@ -18,9 +17,6 @@ vi.mock('@neutrino/api-photos', () => ({
       return base + 1;
     },
   },
-  serverPeopleApi: { listPersons: async () => ({ persons: server.persons }), listFaces: async () => ({ faces: server.faces }) },
-  photosApi: { listWholeLibrary: async () => server.library },
-  albumsApi: { listAlbums: async () => ({ albums: server.albums }) },
 }));
 // Keys of version 1 only: a document sealed to another version cannot be opened here.
 vi.mock('@neutrino/e2e-crypto', () => ({
@@ -36,7 +32,6 @@ import { parseDocument, serializeDocument, type PeopleDocument } from '@/lib/peo
 import { renamePerson } from '@/lib/people/edits';
 import { needsLook, scanLibrary } from '@/lib/people/scan';
 import { PeopleStore } from '@/lib/people/store';
-import { viewPeople } from '@/lib/people/view';
 
 const seal = (doc: PeopleDocument) => serializeDocument(doc).map((x) => x ^ 0xff);
 const stored = () => parseDocument(server.saved!.sealed.map((x) => x ^ 0xff));
@@ -46,7 +41,7 @@ const photo = (n: number, over = {}) => ({ id: `p${n}`, fileId: `f${n}`, fileNam
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(server, { saved: null, persons: [], faces: [], library: [], albums: [], fail: 0, saves: 0 });
+  Object.assign(server, { saved: null, fail: 0, saves: 0 });
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -100,28 +95,8 @@ describe('saving', () => {
   });
 });
 
-describe('bringing over what the server had', () => {
-  it('keeps names, faces and albums, and seals them at once', async () => {
-    server.persons = [{ id: 'a', name: 'Ann' }, { id: 'x', name: null }];
-    const box = { x: 100, y: 50, width: 20, height: 25, confidence: 0.9, imageWidth: 200, imageHeight: 100 };
-    server.faces = [
-      { id: 'f1', photoId: 'p1', personId: 'a', boundingBox: box },
-      { id: 'f2', photoId: 'gone', personId: 'a', boundingBox: box },
-      { id: 'f3', photoId: 'p1', personId: null, boundingBox: { ...box, imageWidth: 0 } },
-    ];
-    server.library = [photo(1)];
-    server.albums = [{ isAuto: true, personId: 'a' }];
-    const s = new PeopleStore('u');
-    await s.load();
-    await vi.advanceTimersByTimeAsync(10);
-    const people = viewPeople(stored(), server.library as never);
-    expect(people).toMatchObject([{ id: 'a', name: 'Ann', album: true }]);
-    expect(people[0]!.faces).toMatchObject([{ id: 'f1', ratio: 2, box: { x: 0.5, y: 0.5, w: 0.1, h: 0.25 } }]);
-    // The faces are only positions so far, so the photo is still to be looked at.
-    expect(needsLook(stored(), photo(1))).toBe(true);
-  });
-
-  it('saves nothing for somebody the server knew nothing about', async () => {
+describe('somebody with nothing saved', () => {
+  it('starts empty, and nothing is saved until there is something', async () => {
     const s = new PeopleStore('u');
     await s.load();
     await vi.advanceTimersByTimeAsync(5000);

@@ -86,10 +86,7 @@ const USER_OWNED_TABLES: &[(&str, &str)] = &[
     // Photos
     ("photos", "user_id"),
     ("albums", "user_id"),
-    ("persons", "user_id"),
     ("locked_folder_settings", "user_id"),
-    ("training_signals", "user_id"),
-    ("user_recognition_thresholds", "user_id"),
     // Drive and documents
     ("files", "user_id"),
     ("folders", "user_id"),
@@ -240,7 +237,6 @@ fn purge_account(
         for (table, column) in [
             ("photo_edits", "photo_id"),
             ("album_photos", "photo_id"),
-            ("faces", "photo_id"),
         ] {
             rows += diesel::sql_query(format!(
                 "DELETE FROM {table} WHERE {column} IN (SELECT id FROM photos WHERE user_id = ?)"
@@ -250,11 +246,6 @@ fn purge_account(
         }
         rows += diesel::sql_query(
             "DELETE FROM album_photos WHERE album_id IN (SELECT id FROM albums WHERE user_id = ?)",
-        )
-        .bind::<Text, _>(user_id)
-        .execute(conn)?;
-        rows += diesel::sql_query(
-            "DELETE FROM face_suggestions WHERE person_id IN (SELECT id FROM persons WHERE user_id = ?)",
         )
         .bind::<Text, _>(user_id)
         .execute(conn)?;
