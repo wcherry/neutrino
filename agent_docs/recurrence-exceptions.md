@@ -88,8 +88,8 @@ occurrence already has one, or the start the client expanded it to otherwise.
   occurrence, in the same way, and deletes the exceptions from there on. At or before the first
   occurrence, it deletes the whole series.
 
-Attachments and linked reminders stay with the old series. A reminder is linked to an event id,
-not an occurrence, and moving one would guess.
+Attachments stay with the old series. Linked reminders go on with the new one, and stay with the
+old one as well while it has a time left (see "Reminders of a repeating event").
 
 ### All events
 
@@ -123,6 +123,25 @@ choices, so reminders read like events.
 - `POST /reminders/{id}/occurrence` with `{ title?, dueTime?, timezone }` makes a one-off
   reminder from the current occurrence with the changes, then skips the series as above. Both
   happen in one transaction. Returns `{ reminder, series }`. This is "edit this reminder".
+
+### Reminders of a repeating event
+
+A reminder linked to a repeating event, with no rule of its own, is also one row, due before one
+occurrence. The server moves it (`calendar::reminders::following`, every five minutes), so every
+client sees an ordinary reminder that was given another time:
+
+- `lead_seconds` is how long before the start it goes off. Clients send only a due time, so the
+  server works it out from that: for the first occurrence from then on. It is worked out again when
+  the due time is edited. A reminder a day ahead of a weekday event may therefore be taken for one
+  at the start of the day before's, which goes off on the same days but for one in the week.
+- Once it has gone off, it moves to the next occurrence when the one it was about is over, or
+  halfway to when it is next due if that is sooner. Until then it stays, overdue, as before. Phones
+  schedule their own alerts and need to hear of the next in good time.
+- Cancelled occurrences are passed over, and moved ones have it at their own time. If the event is
+  moved, the reminder moves with it.
+- Ticking it off moves it to the next occurrence. Ticking off one that isn't due yet does nothing:
+  "Mark as done" on an old notification must not lose the next. To stop it, delete it.
+- After the last occurrence it stays, overdue, until ticked off.
 
 ## Expanding with exceptions: both clients, the same way
 

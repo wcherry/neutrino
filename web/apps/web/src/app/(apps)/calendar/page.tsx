@@ -39,6 +39,7 @@ import WeekView from './WeekView';
 import AgendaView from './AgendaView';
 import NewEventModal from './NewEventModal';
 import ReminderModal from './ReminderModal';
+import { isNewlyDue } from './reminderNotices';
 import { RemindersSidebar } from './RemindersSidebar';
 import { CalendarsSidebar } from './CalendarsSidebar';
 import { InvitationsModal, InvitationsPanel, useInvitations } from './invitations';
@@ -253,11 +254,8 @@ export default function CalendarPage() {
     if (!remindersData || notifPermission !== 'granted') return;
     const now = new Date();
     for (const r of remindersData.reminders) {
-      if (r.completed || notifiedIds.current.has(r.id)) continue;
-      if (new Date(r.dueTime) <= now) {
-        new Notification('Reminder', { body: r.title, tag: r.id });
-        notifiedIds.current.add(r.id);
-      }
+      if (r.completed || !isNewlyDue(r, notifiedIds.current, now)) continue;
+      new Notification('Reminder', { body: r.title, tag: r.id });
     }
     try {
       localStorage.setItem(

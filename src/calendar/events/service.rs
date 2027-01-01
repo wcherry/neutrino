@@ -13,6 +13,7 @@ use crate::calendar::events::{
     series::{self, Shape},
 };
 use crate::calendar::events::availability::Availability;
+use crate::calendar::reminders::following;
 use crate::schema::events;
 use crate::shared::{ApiError, AuthenticatedUser};
 use chrono::{NaiveDateTime, Utc};
@@ -457,6 +458,7 @@ impl EventsService {
                 &Shape::of(&created, attendees),
                 now,
             )?;
+            following::carry_over(conn, &series, at, &created, now)?;
             invitations::carry_over(conn, series_id, &created, now)?;
             if changes.invite_guests {
                 invitations::invite(conn, self.verification, &created, now)?;
