@@ -32,7 +32,7 @@ async function openNewDoc(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Document' }).click();
   await expect(page).toHaveURL(/\/docs\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Docs' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Docs', exact: true })).toBeVisible({ timeout: 10_000 });
   // Wait for the ProseMirror editor to be ready
   await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 10_000 });
 }

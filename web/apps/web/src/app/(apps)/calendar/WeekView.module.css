@@ -50,7 +50,7 @@
   width: 24px;
   height: 24px;
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   border-radius: 50%;
   font-size: var(--font-size-13);
   margin-top: 2px;
@@ -202,7 +202,7 @@
   font-size: var(--font-size-10);
   font-weight: 600;
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   border: none;
   cursor: pointer;
   z-index: var(--z-layer-10);
@@ -222,7 +222,7 @@
 
 .overflowIndicatorTop:hover,
 .overflowIndicatorBottom:hover {
-  background: var(--color-primary-dark, var(--palette-blue-48));
+  background: var(--color-accent-hover);
 }
 
 /* ── Event chips ──────────────────────────────────────────────────────── */

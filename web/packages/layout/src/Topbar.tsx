@@ -291,10 +291,11 @@ export function Topbar({
               onClick={() => setUserMenuOpen((v) => !v)}
               aria-expanded={userMenuOpen}
               aria-haspopup="true"
-              aria-label="User menu"
+             
             >
-              <Avatar name={user.name} src={user.avatarSrc} size="sm" />
+              <span aria-hidden="true"><Avatar name={user.name} src={user.avatarSrc} size="sm" /></span>
               <span className={styles['user-name']}>{user.name}</span>
+              <span className="u-sr-only">User menu</span>
               <ChevronDown size={14} aria-hidden="true" />
             </button>
 

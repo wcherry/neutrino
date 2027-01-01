@@ -40,26 +40,13 @@ have no OOXML equivalent — they are live pointers at other Drive files: `neutr
 image references, sheet and diagram embeds, and the theme preset name. Those ride in a
 `customXml/` part, which Word preserves across an edit.
 
-Sheets and Slides are not there yet. What those editors can *write* is narrower than what
-they can hold — not because the format is narrow, but because their serializers do not
-emit it: `buildXlsxWorksheet` writes cell values and nothing else, so column widths, cell
-fills, charts and conditional formats have nowhere to go. Storing only the OOXML would
-delete all of that on the first autosave.
-
-So an `.xlsx` or `.pptx` also carries one extra part, `neutrino/model.json`, with the
-editor's full-fidelity model, and those editors prefer it on open — nothing is lost saving
-in Neutrino, and nothing is lost opening a file from elsewhere either, since a package
-without that part is simply parsed as OOXML. A workbook round-tripped through Excel comes
-back without it (Excel discards parts it does not recognise) and is read the same way. A
-model that no longer matches the package around it is ignored rather than trusted;
-`web/apps/web/src/lib/ooxmlContainer.ts` has the details.
-
-That extra part is a stopgap, not the design — Docs has already left it behind, and a
-`.docx` saved before it did is migrated by its next save. Every field the remaining
-writers learn to emit improves what Excel and PowerPoint see, with no risk to what
-Neutrino reads back, and the model can shrink as they catch up. Until then a Neutrino
-spreadsheet opened elsewhere is correct values with no formatting —
-**interoperability is bounded by the writers, not by the storage format.**
+**So are Sheets and Slides.** A spreadsheet is written with its formats, charts and rules as
+Excel's own (`web/apps/web/src/lib/ooxml/xlsx/`), and a deck with its pictures, gradients, theme,
+master, notes and transitions as PowerPoint's own (`web/apps/web/src/lib/ooxml/pptx/`). What
+PowerPoint has no form for, such as which Drive file an element shows, is in the tags it keeps
+with each shape. [agent_docs/pptx-format.md](agent_docs/pptx-format.md) lists what maps to what.
+A `.pptx` also still carries a copy of the deck in `neutrino/model.json`, for phone apps
+released before that.
 
 Documents written before this — `application/x-neutrino-doc` and friends — are still
 read and written in that format. Nothing is migrated. Diagrams and Drawing have no
@@ -282,9 +269,9 @@ which is how Docker/Kubernetes secrets are mounted — e.g. `JWT_SECRET_PATH=/ru
 | `TEMP_MAX_AGE_SECS` | `21600` | How long a staging file must be untouched before a sweep removes it |
 | `REPROCESS_INTERVAL_SECS` | `1800` | How often Photos reprocesses pending face-learning work |
 | `STORAGE_ENCRYPTION_KEY` | *(optional)* | Base64 32 bytes; enables AES-GCM at-rest encryption for the server-side private store |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(optional)* | Google OAuth, for calendar sync |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(optional)* | Google OAuth, for calendar sync. The consent screen needs the scopes `openid`, `email`, `calendar.events.readonly` and `calendar.events` |
 | `GOOGLE_REDIRECT_URI` | `<origin>/calendar/settings/oauth/google/callback` | Google OAuth redirect URI. Derived from the address the browser reached the app on, so it normally needs no setting — register that URL in the Google console. Set it only to override |
-| `OUTLOOK_CLIENT_ID` / `OUTLOOK_CLIENT_SECRET` | *(optional)* | Microsoft OAuth, for calendar sync |
+| `OUTLOOK_CLIENT_ID` / `OUTLOOK_CLIENT_SECRET` | *(optional)* | Microsoft OAuth, for calendar sync. The app registration needs the delegated permissions `Calendars.Read`, `Calendars.ReadWrite`, `User.Read` and `offline_access` |
 | `OUTLOOK_REDIRECT_URI` | `<origin>/calendar/settings/oauth/outlook/callback` | Microsoft OAuth redirect URI, derived the same way — register that URL in the Azure portal |
 | `ANTHROPIC_API_KEY` | *(deprecated)* | No longer read. The AI features take their provider and API key from **Settings → AI Assistant**, per user — see [AI features](#ai-features) |
 | `MAIL_TRANSPORT` | *(inferred)* | How notification email goes out: `resend`, `smtp` or `outbox`. Unset, it is `resend` if `RESEND_API_KEY` is set, else `smtp` if `SMTP_HOST` is, else `outbox`. A transport that is chosen but missing a required setting stops the server at startup |

@@ -15,10 +15,14 @@ import { requestEncryptionGate } from '@/components/E2EEUnlockGate';
 import { KeyManagementPanel } from './KeyManagementPanel';
 import { CalendarAppsSection } from './CalendarAppsSection';
 import { HolidaysSection } from './HolidaysSection';
+import { ExportSection } from './ExportSection';
+import { PushSection } from './PushSection';
+import { stopPush } from '@/lib/push';
 import { SavedPlacesSection } from './SavedPlacesSection';
 import { PROVIDER_LABELS, connectFailureMessage } from './connectErrors';
 import { AppleConnectModal } from './AppleConnectModal';
 import { YahooConnectModal } from './YahooConnectModal';
+import { TwoWaySync } from './TwoWaySync';
 import { AI_KEY_PAGES } from '@/lib/aiKeyPages';
 import { useAiSettings, type AiSettings } from '@/hooks/useAiSettings';
 import { usePhotoSettings } from '@/hooks/usePhotoSettings';
@@ -151,6 +155,7 @@ function ConnectionRow({
           </button>
         )}
       </div>
+      {connected && <TwoWaySync connection={connection} />}
     </div>
   );
 }
@@ -538,6 +543,7 @@ const qc = useQueryClient();
       void import('@/lib/livePhotos/clipLoader').then((m) => m.resetLiveClipCache());
       await clearSearchIndex().catch(() => {});
       await import('@/lib/offlineFiles').then((m) => m.forgetOfflineFiles());
+      await stopPush(false);
       // The React Query cache is deliberately left alone, as sign-out leaves
       // it: clearing it makes every mounted query on the shell refetch, and
       // with the tokens already gone each one 401s into the client's own
@@ -642,8 +648,8 @@ const qc = useQueryClient();
             </p>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Provider</label>
-              <select
+              <label htmlFor="settings-provider" className={styles.formLabel}>Provider</label>
+              <select id="settings-provider"
                 className={styles.formInput}
                 value={aiProvider}
                 disabled={aiProviderLocked}
@@ -657,8 +663,8 @@ const qc = useQueryClient();
             </div>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>API key</label>
-              <input
+              <label htmlFor="settings-api-key" className={styles.formLabel}>API key</label>
+              <input id="settings-api-key"
                 className={styles.formInput}
                 type="password"
                 value={aiApiKey}
@@ -737,6 +743,8 @@ const qc = useQueryClient();
       {/* ── Notifications tab ───────────────────────────────────────────── */}
       {activeTab === 'notifications' && (
         <div className={styles.content}>
+          <PushSection />
+
           <section className={styles.section}>
             <h2 className={styles.sectionTitle}>Email notifications</h2>
             <div className={styles.checkList}>
@@ -917,8 +925,8 @@ const qc = useQueryClient();
             <h2 className={styles.sectionTitle}>Account</h2>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Email</label>
-              <input
+              <label htmlFor="settings-email" className={styles.formLabel}>Email</label>
+              <input id="settings-email"
                 className={styles.formInput}
                 type="email"
                 value={user?.email ?? ''}
@@ -941,6 +949,8 @@ const qc = useQueryClient();
               </Link>
             </div>
           </section>
+
+          <ExportSection />
 
           {/* ── Danger zone ─────────────────────────────────────────── */}
           <section className={styles.section}>
@@ -1066,9 +1076,9 @@ const qc = useQueryClient();
 
             {showExportKey && (
               <div className={styles.formGroup}>
-                <label className={styles.formLabel}>Your encryption key — keep this secret</label>
+                <label htmlFor="settings-your-encryption-key-keep-this-secret" className={styles.formLabel}>Your encryption key — keep this secret</label>
                 <div className={styles.keyExportRow}>
-                  <textarea
+                  <textarea id="settings-your-encryption-key-keep-this-secret"
                     className={styles.keyExportBox}
                     value={exportedKeyJson}
                     readOnly
@@ -1085,8 +1095,8 @@ const qc = useQueryClient();
             )}
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Import key from another device</label>
-              <textarea
+              <label htmlFor="settings-import-key-from-another-device" className={styles.formLabel}>Import key from another device</label>
+              <textarea id="settings-import-key-from-another-device"
                 className={styles.keyExportBox}
                 placeholder='Paste exported key JSON here…'
                 value={importKeyValue}

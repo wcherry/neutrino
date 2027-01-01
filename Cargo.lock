@@ -2221,6 +2221,8 @@ dependencies = [
  "rand_core 0.6.4",
  "regex",
  "reqwest",
+ "ring",
+ "rrule",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2554,6 +2556,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "push-relay"
+version = "0.1.0"
+dependencies = [
+ "actix-web",
+ "base64",
+ "jsonwebtoken",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.1.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2786,6 +2804,19 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rrule"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "720acfb4980b9d8a6a430f6d7a11933e701ebbeba5eee39cc9d8c5f932aaff74"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "log",
+ "regex",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

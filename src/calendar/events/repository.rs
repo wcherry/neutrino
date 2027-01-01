@@ -40,6 +40,10 @@ impl EventsRepository {
         conn.immediate_transaction(f)
     }
 
+    pub fn read<T>(&self, f: impl FnOnce(&mut SqliteConnection) -> Result<T, ApiError>) -> Result<T, ApiError> {
+        f(&mut *self.get_conn()?)
+    }
+
     pub fn find_by_user(
         &self,
         user_id: &str,
@@ -318,11 +322,19 @@ impl EventsRepository {
     /// Removes rows deleted before `cutoff` for good. Returns how many went.
     pub fn purge_deleted_before(&self, cutoff: NaiveDateTime) -> Result<usize, ApiError> {
         let mut conn = self.get_conn()?;
-        diesel::delete(events::table.filter(events::deleted_at.lt(cutoff)))
+        // Their guests were told long ago.
+        diesel::sql_query(
+            "DELETE FROM event_invitations WHERE event_id IN (SELECT id FROM events WHERE deleted_at < ?)",
+        )
+        .bind::<diesel::sql_types::Timestamp, _>(cutoff)
+        .execute(&mut conn)?;
+        let purged = diesel::delete(events::table.filter(events::deleted_at.lt(cutoff)))
             .execute(&mut conn)
             .map_err(|e| {
                 tracing::error!("DB purge deleted events error: {:?}", e);
                 ApiError::internal("Database error")
-            })
+            })?;
+        crate::calendar::connections::two_way::links::purge(&mut conn)?;
+        Ok(purged)
     }
 }

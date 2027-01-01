@@ -128,7 +128,7 @@
   border: none;
   border-radius: calc(7px * var(--radius-scale));
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   font-size: var(--font-size-13);
   font-weight: 600;
   cursor: pointer;
@@ -136,7 +136,7 @@
 }
 
 .applyBtn:hover:not(:disabled) {
-  background: var(--color-primary-hover, var(--palette-blue-48));
+  background: var(--color-accent-hover);
 }
 
 .applyBtn:disabled {
@@ -237,7 +237,7 @@
 
 .pillActive {
   border-color: var(--color-primary);
-  background: var(--palette-sky-97);
+  background: var(--color-accent-subtle);
   color: var(--color-primary);
 }
 

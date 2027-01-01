@@ -1,58 +1,82 @@
-use crate::calendar::reminders::repository::RemindersRepository;
-use chrono::Utc;
+//! Pushes reminders when they are due (`agent_docs/push-notifications.md`).
+//!
+//! The phones schedule their own, and an open page shows its own; this is what reaches a browser
+//! with the app closed. A repeating reminder is due again once the one before it is dealt with,
+//! which clears `notified_at`.
+
 use std::sync::Arc;
-use tokio::time::{interval, Duration};
-use tracing::{error, info, warn};
 
-/// Polls the reminders table every `poll_secs` seconds.
-/// For each due reminder (due_time <= now, not completed, not yet notified):
-///   - logs the notification (email/push hooks can be wired in here later)
-///   - stamps notified_at so it isn't re-fired
-///
-/// For recurring reminders (with an RRULE), advancing due_time is Phase 8 work;
-/// for now they are treated like one-time reminders once the engine fires.
-pub async fn run(repo: Arc<RemindersRepository>, poll_secs: u64) {
-    let mut ticker = interval(Duration::from_secs(poll_secs));
-    info!("Reminder engine started (poll interval: {}s)", poll_secs);
+use chrono::{Duration, NaiveDateTime, Utc};
+use diesel::prelude::*;
 
+use crate::calendar::reminders::model::ReminderRecord;
+use crate::push::sender::Push;
+use crate::push::store::{self as push_store, Category, News};
+use crate::schema::{calendars, events, reminders};
+use crate::shared::ApiError;
+
+const PERIOD: std::time::Duration = std::time::Duration::from_secs(10);
+/// A reminder found later than this, because the server was down, is no longer news.
+const TOO_LATE: Duration = Duration::hours(12);
+
+pub async fn run(push: Arc<Push>) {
+    let mut tick = tokio::time::interval(PERIOD);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        ticker.tick().await;
-
-        let now = Utc::now().naive_utc();
-
-        let due = match repo.find_due(now) {
-            Ok(r) => r,
-            Err(e) => {
-                error!("Reminder engine: failed to query due reminders: {:?}", e);
-                continue;
-            }
-        };
-
-        if due.is_empty() {
-            continue;
-        }
-
-        info!("Reminder engine: {} reminder(s) due", due.len());
-
-        for reminder in due {
-            // --- Notification dispatch -----------------------------------
-            // Replace this log line with real delivery (email, push, in-app)
-            // once the notification infrastructure is available.
-            warn!(
-                reminder_id = %reminder.id,
-                user_id     = %reminder.user_id,
-                title       = %reminder.title,
-                due_time    = %reminder.due_time,
-                "REMINDER FIRED — notification pending delivery"
-            );
-            // ------------------------------------------------------------
-
-            if let Err(e) = repo.mark_notified(&reminder.id, now) {
-                error!(
-                    reminder_id = %reminder.id,
-                    "Reminder engine: failed to mark reminder notified: {:?}", e
-                );
-            }
+        tick.tick().await;
+        let push = push.clone();
+        let done = tokio::task::spawn_blocking(move || push.db(|c| round(c, Utc::now().naive_utc()))).await;
+        match done {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::error!(error = ?e, "reminders: a round failed"),
+            Err(e) => tracing::error!(error = %e, "reminders: a round failed"),
         }
     }
+}
+
+/// Queue every reminder that has come due, once.
+pub fn round(conn: &mut SqliteConnection, now: NaiveDateTime) -> Result<(), ApiError> {
+    let due: Vec<ReminderRecord> = reminders::table
+        .filter(reminders::due_time.le(now))
+        .filter(reminders::completed.eq(false))
+        .filter(reminders::notified_at.is_null())
+        .select(ReminderRecord::as_select())
+        .load(conn)?;
+    for reminder in due {
+        if now - reminder.due_time < TOO_LATE && is_shown(conn, &reminder)? {
+            let news = News {
+                // The id, as the calendar page tags its own: with it open, the two are one.
+                tag: reminder.id.clone(),
+                title: reminder.title.clone(),
+                body: "Reminder".into(),
+                path: "/calendar".into(),
+            };
+            push_store::queue(conn, &reminder.user_id, Category::Reminder, &news, now)?;
+        }
+        // Not `updated_at`: nothing about the reminder has changed for the user.
+        diesel::update(reminders::table.find(&reminder.id))
+            .set(reminders::notified_at.eq(Some(now)))
+            .execute(conn)?;
+    }
+    Ok(())
+}
+
+/// Not for an event that is gone, or in a calendar the user has hidden. The phones do the same.
+fn is_shown(conn: &mut SqliteConnection, reminder: &ReminderRecord) -> Result<bool, ApiError> {
+    let Some(event_id) = &reminder.linked_event_id else {
+        return Ok(true);
+    };
+    let event: Option<(Option<String>, Option<NaiveDateTime>, bool)> = events::table
+        .find(event_id)
+        .select((events::calendar_id, events::deleted_at, events::cancelled))
+        .first(conn)
+        .optional()?;
+    let Some((calendar_id, None, false)) = event else {
+        return Ok(false);
+    };
+    let visible: Option<bool> = match calendar_id {
+        Some(id) => calendars::table.find(id).select(calendars::visible).first(conn).optional()?,
+        None => None,
+    };
+    Ok(visible.unwrap_or(true))
 }

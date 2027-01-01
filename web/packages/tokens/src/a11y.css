@@ -67,3 +67,15 @@ html:root[data-contrast='more'] {
 
 /* Reduce transparency (`a11y.reduceTransparency`) maps onto `data-transparency`, which
    looks.css already honours: `on` → "off", `off` → "on" (overriding the OS). */
+
+/* ── Keyboard focus ──────────────────────────────────────────────────────────
+   Every control shows the ring when it is reached from the keyboard, whatever its own rule says
+   about `outline`, and one that is hidden until the pointer is over it appears. A text field is
+   left to its own style: its caret and border already show where the focus is. */
+html:root
+  :is(button, a, select, summary, [tabindex='0'], [role='button'], [role='tab'], [role='option'], [role^='menuitem'], [role='switch'],
+    input:is([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])):not([contenteditable='true'], canvas):focus-visible {
+  outline: 2px solid var(--accent-ui);
+  outline-offset: 2px;
+  opacity: 1;
+}

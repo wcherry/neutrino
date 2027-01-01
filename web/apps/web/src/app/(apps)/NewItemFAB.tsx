@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useDismiss } from '@neutrino/commands';
 import { useRouter, usePathname } from 'next/navigation';
 import { Bell, CalendarPlus, FileText, FolderPlus, FolderUp, GitBranch, ListChecks, NotebookPen, Plus, Presentation, Table2, Upload, Paintbrush } from 'lucide-react';
 import { useToast } from '@neutrino/ui';
@@ -43,6 +44,7 @@ export function NewItemFAB({ variant = 'topbar', compact = false }: NewItemFABPr
   const pathname = usePathname();
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  useDismiss(() => setOpen(false), open);
   const [pending, setPending] = useState(false);
   const [enabledApps] = usePreference('apps.enabled');
 

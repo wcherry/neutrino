@@ -196,8 +196,8 @@ export default function ProfilePage() {
           <h2 className={styles.sectionTitle}>About</h2>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Display name</label>
-            <input
+            <label htmlFor="profile-display-name" className={styles.formLabel}>Display name</label>
+            <input id="profile-display-name"
               className={styles.formInput}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -206,8 +206,8 @@ export default function ProfilePage() {
           </div>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Bio</label>
-            <textarea
+            <label htmlFor="profile-bio" className={styles.formLabel}>Bio</label>
+            <textarea id="profile-bio"
               className={styles.formTextarea}
               value={bio}
               onChange={(e) => setBio(e.target.value)}
@@ -217,8 +217,8 @@ export default function ProfilePage() {
           </div>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Website</label>
-            <input
+            <label htmlFor="profile-website" className={styles.formLabel}>Website</label>
+            <input id="profile-website"
               className={styles.formInput}
               type="url"
               value={website}
@@ -228,8 +228,8 @@ export default function ProfilePage() {
           </div>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Full-size profile image URL</label>
-            <input
+            <label htmlFor="profile-full-size-profile-image-url" className={styles.formLabel}>Full-size profile image URL</label>
+            <input id="profile-full-size-profile-image-url"
               className={styles.formInput}
               type="url"
               value={profileImage}
@@ -244,8 +244,8 @@ export default function ProfilePage() {
           <h2 className={styles.sectionTitle}>Locale</h2>
           <div className={styles.threeCol}>
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Language</label>
-              <input
+              <label htmlFor="profile-language" className={styles.formLabel}>Language</label>
+              <input id="profile-language"
                 className={styles.formInput}
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
@@ -253,8 +253,8 @@ export default function ProfilePage() {
               />
             </div>
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Timezone</label>
-              <input
+              <label htmlFor="profile-timezone" className={styles.formLabel}>Timezone</label>
+              <input id="profile-timezone"
                 className={styles.formInput}
                 value={timezone}
                 onChange={(e) => setTimezone(e.target.value)}
@@ -262,8 +262,8 @@ export default function ProfilePage() {
               />
             </div>
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Country</label>
-              <input
+              <label htmlFor="profile-country" className={styles.formLabel}>Country</label>
+              <input id="profile-country"
                 className={styles.formInput}
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
@@ -279,8 +279,9 @@ export default function ProfilePage() {
           <div className={styles.twoCol}>
             {SOCIAL_PLATFORMS.map(({ key, label, placeholder }) => (
               <div key={key} className={styles.formGroup}>
-                <label className={styles.formLabel}>{label}</label>
+                <label htmlFor={`profile-social-${key}`} className={styles.formLabel}>{label}</label>
                 <input
+                  id={`profile-social-${key}`}
                   className={styles.formInput}
                   type="url"
                   value={socialLinks[key] ?? ''}

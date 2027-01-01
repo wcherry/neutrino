@@ -21,6 +21,8 @@
  * `mapping.ts` explains what is left over and why it goes to `customXml`.
  */
 
+import { LIVE_STATE_PART, liveStatePart } from '@/lib/ooxmlContainer';
+import type { LiveStamp } from '@/lib/liveStamp';
 import type { JSZipObject } from 'jszip';
 import {
   BUILTIN_FORMATS, CF_HEAT_MAP_PRESETS, CF_ICON_SET, CF_OPERATOR, CF_THEME_COLORS,
@@ -425,6 +427,11 @@ async function writeSheet(
   if (clipped.length) extra.clipped = clipped.sort();
 
   const heights = sheet.rowHeights ?? {};
+  // A row can have a height and nothing in it.
+  for (const key of Object.keys(heights)) {
+    const r = Number(key) + 1;
+    if (r > 0 && !rows.has(r)) rows.set(r, []);
+  }
   const rowParts: string[] = [];
   for (const r of [...rows.keys()].sort((a, b) => a - b)) {
     if ((rowParts.length & 63) === 0 && slicer.due()) await slicer.yield();
@@ -565,8 +572,10 @@ export function tabNames(sheets: SheetData[]): string[] {
  * pivot tables, images and anything else another tool put there. Without it the
  * workbook is written from the model alone, which is what a new spreadsheet and
  * a CSV import both want.
+ *
+ * `live` is the live state to store with it (`agent_docs/live-sheets.md`); a copy or an export has none.
  */
-export async function writeXlsx(file: SheetFile, keep?: Uint8Array): Promise<Uint8Array> {
+export async function writeXlsx(file: SheetFile, keep?: Uint8Array, live?: LiveStamp): Promise<Uint8Array> {
   const JSZip = (await import('jszip')).default;
   const zip = new JSZip();
 
@@ -640,6 +649,8 @@ export async function writeXlsx(file: SheetFile, keep?: Uint8Array): Promise<Uin
       + `<Relationship Id="rId1" Type="${NS_REL}/customXmlProps" Target="itemProps1.xml"/></Relationships>`);
   }
 
+  if (live) zip.file(LIVE_STATE_PART, liveStatePart(live));
+
   // ── Parts from a package this is replacing that nothing here understands.
   const carried = keep ? await carryForeignParts(zip, keep) : [];
 
@@ -661,6 +672,7 @@ export async function writeXlsx(file: SheetFile, keep?: Uint8Array): Promise<Uin
     + '<Default Extension="xml" ContentType="application/xml"/>'
     + '<Default Extension="png" ContentType="image/png"/>'
     + '<Default Extension="jpeg" ContentType="image/jpeg"/>'
+    + (live ? '<Default Extension="json" ContentType="application/json"/>' : '')
     + `${overrides}</Types>`);
 
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });

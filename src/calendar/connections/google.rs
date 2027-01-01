@@ -9,12 +9,31 @@ use url::Url;
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
-const SCOPES: &str = "https://www.googleapis.com/auth/calendar";
+/// Where the calendar API is.
+pub const API: &str = "https://www.googleapis.com/calendar/v3";
+
+/// Enough to show events. Changing them is asked for only when sync is to go both ways.
+const READ_SCOPE: &str = "https://www.googleapis.com/auth/calendar.events.readonly";
+const WRITE_SCOPE: &str = "https://www.googleapis.com/auth/calendar.events";
+/// What every sign-in asked for before there was a choice.
+const FULL_SCOPE: &str = "https://www.googleapis.com/auth/calendar";
+
+/// Whether a sign-in may change events. Google lets people untick what was asked for, so this is
+/// read from its answer.
+pub fn can_write(tokens: &TokenResponse) -> bool {
+    tokens
+        .scope
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .any(|s| s == WRITE_SCOPE || s == FULL_SCOPE)
+}
 
 pub fn build_auth_url(
     cfg: &OAuthConfig,
     redirect_uri: &str,
     state: &str,
+    write: bool,
 ) -> Result<String, ApiError> {
     let client_id = cfg.google_client_id.as_deref().ok_or_else(|| {
         ApiError::bad_request("Google OAuth not configured (GOOGLE_CLIENT_ID missing)")
@@ -25,7 +44,8 @@ pub fn build_auth_url(
         .append_pair("client_id", client_id)
         .append_pair("redirect_uri", redirect_uri)
         .append_pair("response_type", "code")
-        .append_pair("scope", SCOPES)
+        // The address is what tells one account from another when it is connected again.
+        .append_pair("scope", &format!("openid email {}", if write { WRITE_SCOPE } else { READ_SCOPE }))
         .append_pair("access_type", "offline")
         .append_pair("prompt", "consent")
         .append_pair("state", state);
@@ -47,6 +67,8 @@ pub struct TokenResponse {
     pub refresh_token: Option<String>,
     pub expires_in: Option<i64>,
     pub token_type: String,
+    /// What was granted, space-separated.
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -165,14 +187,23 @@ pub async fn ensure_valid_token(
 
 // ── Events API ────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoogleDateTime {
     pub date_time: Option<String>,
     pub date: Option<String>,
+    pub time_zone: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GooglePerson {
+    /// This is the user whose calendar it is.
+    #[serde(rename = "self")]
+    pub is_self: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
 pub struct GoogleEvent {
@@ -181,10 +212,18 @@ pub struct GoogleEvent {
     pub summary: Option<String>,
     pub description: Option<String>,
     pub location: Option<String>,
-    pub start: GoogleDateTime,
-    pub end: GoogleDateTime,
+    /// Of a deleted event only the id is sure to be there.
+    pub start: Option<GoogleDateTime>,
+    pub end: Option<GoogleDateTime>,
     pub recurrence: Option<Vec<String>>,
-    pub organizer: Option<serde_json::Value>,
+    pub organizer: Option<GooglePerson>,
+    pub guests_can_modify: Option<bool>,
+    pub locked: Option<bool>,
+    pub etag: Option<String>,
+    pub updated: Option<String>,
+    /// For a changed or deleted occurrence: its series, and when it was to start.
+    pub recurring_event_id: Option<String>,
+    pub original_start_time: Option<GoogleDateTime>,
     /// `opaque` (busy, the default) or `transparent` (free).
     pub transparency: Option<String>,
     /// `default`, `outOfOffice`, `focusTime`, `workingLocation`…
@@ -192,7 +231,7 @@ pub struct GoogleEvent {
     pub attendees: Option<Vec<GoogleAttendee>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoogleAttendee {
     /// This attendee is the user whose calendar it is.
@@ -221,40 +260,48 @@ struct EventListResponse {
     next_sync_token: Option<String>,
 }
 
-/// Fetch all events from Google Calendar, using incremental sync when a cursor exists.
-/// Returns (events, next_sync_token).
-#[allow(unused_assignments)]
+pub struct Fetched {
+    pub events: Vec<GoogleEvent>,
+    pub next_sync_token: Option<String>,
+    /// The times asked for, when everything was: a pull from a sync token has none.
+    pub window: Option<(NaiveDateTime, NaiveDateTime)>,
+}
+
+/// The code of the error for a sync token Google has forgotten: start again without one.
+pub const SYNC_TOKEN_EXPIRED: &str = "SYNC_TOKEN_EXPIRED";
+
+/// Fetch all events from Google Calendar, using incremental sync when a cursor exists. With
+/// `occurrences`, each occurrence of a series is an event of its own; without, a series is one
+/// event, followed by the occurrences that differ from it. A sync token only works with the
+/// choice it was made with.
 pub async fn fetch_events(
     http: &reqwest::Client,
+    api: &str,
     access_token: &str,
     sync_cursor: Option<&str>,
-) -> Result<(Vec<GoogleEvent>, Option<String>), ApiError> {
+    occurrences: bool,
+) -> Result<Fetched, ApiError> {
     let mut all_events = Vec::new();
-    let mut next_sync_token = None;
     let mut page_token: Option<String> = None;
+    let now = Utc::now().naive_utc();
+    // A year back and two ahead.
+    let window = (now - chrono::Duration::days(365), now + chrono::Duration::days(730));
 
-    loop {
-        let mut url =
-            Url::parse("https://www.googleapis.com/calendar/v3/calendars/primary/events").unwrap();
+    let next_sync_token = loop {
+        let mut url = Url::parse(&format!("{api}/calendars/primary/events"))
+            .map_err(|_| ApiError::internal("Invalid Google API address"))?;
 
         {
             let mut q = url.query_pairs_mut();
             q.append_pair("maxResults", "250");
-            q.append_pair("singleEvents", "true");
-            q.append_pair("orderBy", "startTime");
+            q.append_pair("singleEvents", if occurrences { "true" } else { "false" });
+            // Not `orderBy`: Google doesn't allow it with a sync token.
 
             if let Some(cursor) = sync_cursor {
                 q.append_pair("syncToken", cursor);
             } else {
-                // Full sync: look 1 year back and 2 years forward
-                let min = (Utc::now() - chrono::Duration::days(365))
-                    .format("%Y-%m-%dT%H:%M:%SZ")
-                    .to_string();
-                let max = (Utc::now() + chrono::Duration::days(730))
-                    .format("%Y-%m-%dT%H:%M:%SZ")
-                    .to_string();
-                q.append_pair("timeMin", &min);
-                q.append_pair("timeMax", &max);
+                q.append_pair("timeMin", &window.0.format("%Y-%m-%dT%H:%M:%SZ").to_string());
+                q.append_pair("timeMax", &window.1.format("%Y-%m-%dT%H:%M:%SZ").to_string());
             }
 
             if let Some(pt) = &page_token {
@@ -274,7 +321,7 @@ pub async fn fetch_events(
 
         if resp.status() == reqwest::StatusCode::GONE {
             // Sync token expired – caller should do a full sync
-            return Err(ApiError::bad_request("Google sync token expired"));
+            return Err(ApiError::new(502, SYNC_TOKEN_EXPIRED, "Google sync token expired"));
         }
 
         if !resp.status().is_success() {
@@ -289,15 +336,17 @@ pub async fn fetch_events(
         })?;
 
         all_events.extend(body.items.unwrap_or_default());
-        next_sync_token = body.next_sync_token;
-
         match body.next_page_token {
             Some(pt) => page_token = Some(pt),
-            None => break,
+            None => break body.next_sync_token,
         }
-    }
+    };
 
-    Ok((all_events, next_sync_token))
+    Ok(Fetched {
+        events: all_events,
+        next_sync_token,
+        window: sync_cursor.is_none().then_some(window),
+    })
 }
 
 /// Fetch the authenticated user's profile email.

@@ -3,6 +3,8 @@ pub mod calendars;
 pub mod connections;
 pub mod dav;
 pub mod events;
+pub mod export;
+pub mod invitations;
 pub mod recurrence;
 pub mod reminder_engine;
 pub mod reminders;
@@ -21,6 +23,8 @@ pub fn configure(conf: &mut web::ServiceConfig) {
             .configure(attachments::api::configure)
             .configure(connections::api::configure)
             .configure(tasks::api::configure)
-            .configure(task_places::api::configure),
+            .configure(task_places::api::configure)
+            .configure(invitations::api::configure)
+            .configure(export::configure),
     );
 }

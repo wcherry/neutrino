@@ -179,6 +179,42 @@ diesel::table! {
 }
 
 diesel::table! {
+    event_invitations (id) {
+        id -> Text,
+        event_id -> Text,
+        organizer_id -> Text,
+        email -> Text,
+        user_id -> Nullable<Text>,
+        reply -> Text,
+        told_reply -> Text,
+        guest_event_id -> Nullable<Text>,
+        sent_hash -> Nullable<Text>,
+        sequence -> Integer,
+        checked_at -> Nullable<Timestamp>,
+        attempts -> Integer,
+        next_try_at -> Nullable<Timestamp>,
+        withdrawn_at -> Nullable<Timestamp>,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    invitation_messages (id) {
+        id -> Text,
+        organizer_id -> Text,
+        email -> Text,
+        sent_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    invitation_blocks (email) {
+        email -> Text,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     calendar_connections (id) {
         id -> Text,
         user_id -> Text,
@@ -191,6 +227,25 @@ diesel::table! {
         updated_at -> Timestamp,
         email -> Nullable<Text>,
         caldav_url -> Nullable<Text>,
+        two_way -> Bool,
+        can_write -> Bool,
+        pushed_at -> Nullable<Timestamp>,
+        write_error -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    calendar_links (event_id) {
+        event_id -> Text,
+        user_id -> Text,
+        provider -> Text,
+        external_id -> Nullable<Text>,
+        series_external_id -> Nullable<Text>,
+        create_key -> Text,
+        read_only -> Bool,
+        local_base -> Nullable<Text>,
+        remote_base -> Nullable<Text>,
+        href -> Nullable<Text>,
     }
 }
 
@@ -1353,6 +1408,59 @@ diesel::table! {
 // ── Joinable relationships ────────────────────────────────────────────────────
 
 // Auth
+// ── Push notifications ───────────────────────────────────────────────────────
+
+diesel::table! {
+    push_devices (id) {
+        id -> Text,
+        user_id -> Text,
+        kind -> Text,
+        address -> Text,
+        app -> Nullable<Text>,
+        token_hash -> Text,
+        name -> Text,
+        created_at -> Timestamp,
+        seen_seq -> BigInt,
+        told_seq -> BigInt,
+        attempts -> Integer,
+        next_try_at -> Nullable<Timestamp>,
+    }
+}
+
+diesel::table! {
+    push_messages (seq) {
+        seq -> BigInt,
+        user_id -> Text,
+        tag -> Text,
+        title -> Text,
+        body -> Text,
+        path -> Text,
+        created_at -> Timestamp,
+        hold_until -> Nullable<Timestamp>,
+    }
+}
+
+diesel::table! {
+    push_settings (user_id) {
+        user_id -> Text,
+        reminders -> Bool,
+        shares -> Bool,
+        comments -> Bool,
+        requests -> Bool,
+        invitations -> Bool,
+        quiet_from -> Nullable<Integer>,
+        quiet_to -> Nullable<Integer>,
+        timezone -> Text,
+    }
+}
+
+diesel::table! {
+    server_keys (name) {
+        name -> Text,
+        value -> Text,
+    }
+}
+
 diesel::joinable!(refresh_tokens -> users (user_id));
 diesel::joinable!(user_key_vaults -> users (user_id));
 diesel::joinable!(user_key_unlocks -> users (user_id));
@@ -1490,6 +1598,10 @@ diesel::allow_tables_to_appear_in_same_query!(
     // Auth
     users,
     refresh_tokens,
+    push_devices,
+    push_messages,
+    push_settings,
+    server_keys,
     totp_backup_codes,
     user_profiles,
     password_policies,
@@ -1506,7 +1618,11 @@ diesel::allow_tables_to_appear_in_same_query!(
     reminders,
     event_attachments,
     event_attendees,
+    event_invitations,
+    invitation_messages,
+    invitation_blocks,
     calendar_connections,
+    calendar_links,
     task_lists,
     tasks,
     task_attachments,

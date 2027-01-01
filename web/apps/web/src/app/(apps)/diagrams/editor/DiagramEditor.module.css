@@ -79,7 +79,7 @@
   border-radius: calc(8px * var(--radius-scale));
   /* The file may be transparent or drawn for a light ground, so it is given one
      rather than being read against whatever the theme happens to be. */
-  background: var(--palette-gray-100);
+  background: var(--color-surface);
 }
 
 .foreignTitle {

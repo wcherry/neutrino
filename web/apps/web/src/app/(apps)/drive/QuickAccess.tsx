@@ -98,7 +98,6 @@ export function QuickAccess({
                     type="button"
                     className={styles.card}
                     onClick={() => onOpen(file)}
-                    aria-label={`Open ${file.name}`}
                   >
                     <span className={styles.preview} aria-hidden="true">
                       {thumb ? (
@@ -115,7 +114,8 @@ export function QuickAccess({
                     <span className={styles.meta}>
                       <span style={{ color: tint }} className={styles.icon}><Icon size={18} strokeWidth={1.8} /></span>
                       <span className={styles.text}>
-                        <span className={styles.name}>{file.name}</span>
+                        <span className="u-sr-only">Open </span>
+                        <span className={styles.name}>{file.name}</span>{' '}
                         <span className={styles.when}>
                           {reason === 'starred' && <Star size={11} className={styles.star} aria-label="Starred" />}
                           Edited · {formatFriendlyDate(file.updatedAt)}

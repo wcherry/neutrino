@@ -35,6 +35,7 @@ mod schema;
 mod search;
 mod shared;
 mod preferences;
+mod push;
 mod relay;
 mod branding;
 mod sheets;
@@ -521,7 +522,12 @@ async fn main() -> std::io::Result<()> {
     let cal_events_service = Arc::new(EventsService::new(
         cal_events_repo.clone(),
         cal_attendees_repo,
-    ));
+    ).with_verification(email_verification_mode));
+    let cal_invitations_state = web::Data::new(calendar::invitations::api::InvitationsApiState {
+        pool: pool.clone(),
+        secret: config.jwt_secret.clone(),
+    });
+    let cal_export_state = web::Data::new(calendar::export::CalendarExportState { pool: pool.clone() });
     let cal_calendars_service = Arc::new(CalendarsService::new(pool.clone()));
     let cal_calendars_state = web::Data::new(calendar::calendars::api::CalendarsApiState {
         calendars_service: cal_calendars_service.clone(),
@@ -558,6 +564,7 @@ async fn main() -> std::io::Result<()> {
     // Google, Outlook and Apple calendars are pulled every 15 minutes, as well as when a user
     // asks. The first sweep waits a full period, so a restart doesn't hit every provider at once,
     // and a slow sweep delays the next rather than letting missed ones fire back to back.
+    tokio::spawn(cal_connections_service.clone().run_sender());
     let sync_connections_service = cal_connections_service;
     tokio::spawn(async move {
         let period = std::time::Duration::from_secs(15 * 60);
@@ -600,10 +607,10 @@ async fn main() -> std::io::Result<()> {
     tokio::spawn(auth::access_tokens::audit::run_retention(access_tokens_service.clone()));
 
     // Reminder engine background worker
-    let engine_repo = cal_reminders_repo.clone();
-    tokio::spawn(async move {
-        calendar::reminder_engine::run(engine_repo, 60).await;
-    });
+    let push = Arc::new(push::sender::Push::new(pool.clone(), &config.public_url).expect("push notifications"));
+    let push_data = web::Data::new(push.clone());
+    tokio::spawn(push.clone().run());
+    tokio::spawn(calendar::reminder_engine::run(push.clone()));
 
     // Deleted events are kept for the changes feed, then purged once a day.
     tokio::spawn(async move {
@@ -746,7 +753,17 @@ async fn main() -> std::io::Result<()> {
         mailer.clone(),
         config.public_url.clone(),
         notification_hub.clone(),
-    ));
+    ).with_push(push.clone()));
+    tokio::spawn(
+        calendar::invitations::engine::Engine::new(
+            pool.clone(),
+            mailer.clone(),
+            drive_notification_service.clone(),
+            config.public_url.clone(),
+            config.jwt_secret.clone(),
+        )
+        .run(),
+    );
 
     // Feature flags (#185). The mechanism stays wired, but no feature is behind a flag while
     // Neutrino is in beta: flags are for after a stable public release. Rows rather than
@@ -1499,6 +1516,9 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(auth::app_passwords::api::AppPasswordsApiDoc::openapi());
         doc.merge(auth::access_tokens::api::AccessTokensApiDoc::openapi());
         doc.merge(calendar::events::api::EventsApiDoc::openapi());
+        doc.merge(calendar::invitations::api::InvitationsApiDoc::openapi());
+        doc.merge(calendar::export::CalendarExportApiDoc::openapi());
+        doc.merge(push::api::PushApiDoc::openapi());
         doc.merge(calendar::task_places::api::TaskPlacesApiDoc::openapi());
         doc.merge(calendar::reminders::api::RemindersApiDoc::openapi());
         doc.merge(calendar::attachments::api::AttachmentsApiDoc::openapi());
@@ -1602,6 +1622,9 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             // Calendar
             .app_data(cal_calendars_state.clone())
             .app_data(cal_events_state.clone())
+            .app_data(cal_invitations_state.clone())
+            .app_data(cal_export_state.clone())
+            .app_data(push_data.clone())
             .app_data(cal_task_places_state.clone())
             .app_data(cal_reminders_state.clone())
             .app_data(cal_attachments_state.clone())
@@ -1725,6 +1748,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     .configure(branding::api::configure_public)
                     .configure(search::api::configure)
                     .configure(calendar::configure)
+                    .configure(push::api::configure)
                     .configure(docs::configure)
                     .configure(relay::api::configure)
                     .configure(drive::configure)

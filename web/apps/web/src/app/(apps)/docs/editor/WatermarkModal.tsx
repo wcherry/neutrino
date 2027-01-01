@@ -25,8 +25,8 @@ export function WatermarkModal({
         <div className={styles.modalTitle}>Watermark &amp; page background</div>
 
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Watermark text</label>
-          <input
+          <label htmlFor="watermark-modal-watermark-text" className={styles.formLabel}>Watermark text</label>
+          <input id="watermark-modal-watermark-text"
             className={styles.formInput}
             type="text"
             value={watermark}
@@ -36,9 +36,9 @@ export function WatermarkModal({
         </div>
 
         <div className={styles.formRow}>
-          <label className={styles.formLabel}>Page background</label>
+          <label htmlFor="watermark-modal-page-background" className={styles.formLabel}>Page background</label>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <input
+            <input id="watermark-modal-page-background"
               type="color"
               value={bg}
               onChange={(e) => setBg(e.target.value)}

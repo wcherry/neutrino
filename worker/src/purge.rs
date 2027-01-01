@@ -77,8 +77,14 @@ const USER_OWNED_TABLES: &[(&str, &str)] = &[
     // passwords — leaving them behind would keep the one thing a purge is for
     // getting rid of, long after the account itself is gone.
     ("password_history", "user_id"),
+    ("push_devices", "user_id"),
+    ("push_messages", "user_id"),
+    ("push_settings", "user_id"),
     // Calendar
     ("events", "user_id"),
+    ("event_invitations", "organizer_id"),
+    ("event_invitations", "user_id"),
+    ("invitation_messages", "organizer_id"),
     ("reminders", "user_id"),
     ("calendar_connections", "user_id"),
     ("task_lists", "user_id"),

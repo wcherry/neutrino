@@ -28,6 +28,7 @@ export default defineConfig({
       // The subpaths first: a string alias matches as a prefix.
       '@neutrino/api-lists/base64': path.resolve('./packages/api-lists/src/base64.ts'),
       '@neutrino/api-lists/live': path.resolve('./packages/api-lists/src/live.ts'),
+      '@neutrino/api-lists/model': path.resolve('./packages/api-lists/src/model.ts'),
       '@neutrino/api-lists': path.resolve('./packages/api-lists/src/index.ts'),
       // Before the package's own entry, which would otherwise match this as a prefix.
       '@neutrino/api-photos/key-photo': path.resolve('./packages/api-photos/src/keyPhotoEntry.ts'),

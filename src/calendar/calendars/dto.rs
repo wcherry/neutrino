@@ -45,6 +45,9 @@ pub struct CalendarResponse {
     pub is_default: bool,
     /// Connection calendars: the provider (`google`, `outlook`, `apple`).
     pub source: Option<String>,
+    /// Connection calendars: changes to its events are sent back to the account. Off, they stay
+    /// in Neutrino.
+    pub two_way: bool,
     /// Holiday calendars: ISO 3166-1 alpha-2.
     pub country: Option<String>,
     pub region: Option<String>,

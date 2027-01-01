@@ -185,3 +185,9 @@ without duplicates:
   `MKCALENDAR`/`PROPPATCH` and querying open reminders.
 - Not run here: a real iPhone, macOS, Thunderbird or DAVx⁵, or a CalDAV conformance suite. Both
   are in the plan's test plan and should be done before relying on this.
+
+## Invited guests
+
+A CalDAV client's attendees are only a list; nobody is invited by it. Changing or deleting an event
+whose guests were invited in Neutrino does tell them. A guest's copy cannot be changed by a client,
+and deleting it declines (`calendar-invitations.md`).

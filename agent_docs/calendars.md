@@ -128,6 +128,7 @@ is left out, since its event is drawn. Nothing about this is stored: it is the t
 - The web has no event drag or ICS export today. When either arrives, both must respect
   `isReadOnlyEvent`; holidays are never stored, so an export of stored events leaves them out by
   construction.
-- A provider's calendar is not read-only: its events were editable before this change, and an
-  edit stays local (sync is one-way). Making it read-only would be a behaviour change of its own.
+- A provider's calendar is not read-only. With one-way sync, which every account starts with, an
+  edit to one of its events stays local; with two-way sync it goes back to the provider
+  (`two-way-calendar-sync.md`).
 - Calendars aren't in the events changes feed; a client re-lists them (they are few).

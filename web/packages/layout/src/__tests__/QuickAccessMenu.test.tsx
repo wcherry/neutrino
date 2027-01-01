@@ -30,7 +30,7 @@ describe('QuickAccessMenu', () => {
   it('sits between the bell and the avatar in both top bars', () => {
     const user = { name: 'Pat', email: 'pat@example.test' };
     const order = () =>
-      screen.getAllByRole('button').map((b) => b.getAttribute('aria-label')).filter((n) => /Notifications|Quick access|Account|User menu/i.test(n ?? ''));
+      screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent).filter((n) => /Notifications|Quick access|Account|User menu/i.test(n ?? ''));
 
     const classic = render(<Topbar user={user} quickAccess={{ items, onOpen: vi.fn() }} />);
     const classicOrder = order();

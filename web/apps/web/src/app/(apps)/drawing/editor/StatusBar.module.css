@@ -41,7 +41,7 @@
 
 .info {
   font-size: var(--font-size-11);
-  color: var(--color-neutral-400);
+  color: var(--color-text-muted);
   padding-left: 12px;
   white-space: nowrap;
 }

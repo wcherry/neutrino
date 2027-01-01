@@ -3,7 +3,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, CheckCircle, AlertTriangle, Info, X } from 'lucide-react';
-import { addKeyHandler, useDismiss } from '@neutrino/commands';
+import { addKeyHandler, focusBeforeMenu, useDismiss } from '@neutrino/commands';
 import { usePresence } from '../../motion/presence';
 import { Button } from '../primitives/Button';
 import type { ButtonVariant } from '../primitives/Button';
@@ -56,7 +56,7 @@ export function AlertDialog({
   useEffect(() => {
     if (!open) return;
 
-    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const previouslyFocused = focusBeforeMenu();
 
     const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
       'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'

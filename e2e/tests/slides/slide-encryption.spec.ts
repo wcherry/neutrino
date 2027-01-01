@@ -170,7 +170,7 @@ test.describe('Presentation E2EE encryption', () => {
     const slideId = new URL(page.url()).searchParams.get('id')!;
 
     // Wait for the back button to confirm the editor has loaded.
-    await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 10_000 });
 
     // Double-click the title text element to enter edit mode.
     const secretTitle = `secret-slide-title-${Date.now()}`;

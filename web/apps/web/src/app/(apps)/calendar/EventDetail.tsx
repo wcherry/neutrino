@@ -38,6 +38,7 @@ import { PreviewModal } from '../drive/PreviewModal';
 import type { CalendarResponse } from '@neutrino/api-calendar';
 import { fmtTime } from './calendarHelpers';
 import { DriveFilePicker } from './DriveFilePicker';
+import { EventPeople } from './invitations';
 import styles from './page.module.css';
 import { HOLIDAY_SOURCE, eventColorStyle } from './calendars';
 import { availabilityClass, availabilityLabel, availabilityOf } from './availability';
@@ -113,8 +114,8 @@ export function AddAttachmentModal({ onClose, onCreate, isPending }: AddAttachme
 
             {mode === 'note' ? (
               <div className={styles.formGroup}>
-                <label className={styles.formLabel}>Note</label>
-                <textarea
+                <label htmlFor="event-detail-note" className={styles.formLabel}>Note</label>
+                <textarea id="event-detail-note"
                   className={`${styles.formInput} ${styles.formTextarea}`}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
@@ -336,16 +337,7 @@ export function EventViewModal({ event, calendar, readOnly, onClose, onEdit, onD
           )}
 
           {/* Attendees */}
-          {event.attendees.length > 0 && (
-            <div style={{ marginTop: 10 }}>
-              <div className={styles.detailSectionLabel}>Guests ({event.attendees.length})</div>
-              <div className={styles.detailAttendeeList}>
-                {event.attendees.map((email) => (
-                  <div key={email} className={styles.detailAttendeePill}>{email}</div>
-                ))}
-              </div>
-            </div>
-          )}
+          <EventPeople event={event} onAnswered={onClose} />
 
           {/* Reminders */}
           {eventReminders.length > 0 && (
@@ -393,9 +385,11 @@ export function EventViewModal({ event, calendar, readOnly, onClose, onEdit, onD
               <Button variant="danger" onClick={() => { onDelete(event.id); onClose(); }}>
                 Delete
               </Button>
-              <Button variant="secondary" onClick={onEdit}>
-                Edit
-              </Button>
+              {!event.invitation && (
+                <Button variant="secondary" onClick={onEdit}>
+                  Edit
+                </Button>
+              )}
             </>
           )}
           <Button variant="primary" onClick={onClose}>
@@ -505,16 +499,7 @@ export function EventDetail({
         )}
 
         {/* Attendees */}
-        {event.attendees.length > 0 && (
-          <div style={{ marginTop: 10 }}>
-            <div className={styles.detailSectionLabel}>Guests ({event.attendees.length})</div>
-            <div className={styles.detailAttendeeList}>
-              {event.attendees.map((email) => (
-                <div key={email} className={styles.detailAttendeePill}>{email}</div>
-              ))}
-            </div>
-          </div>
-        )}
+        <EventPeople event={event} onAnswered={onClose} />
 
         {/* Event-linked reminders */}
         {eventReminders.length > 0 && (
@@ -566,7 +551,7 @@ export function EventDetail({
 
         {!readOnly && (
           <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
-            <Button onClick={() => onEdit(event)}>Edit</Button>
+            {!event.invitation && <Button onClick={() => onEdit(event)}>Edit</Button>}
             <Button onClick={() => onDelete(event.id)}>Delete Event</Button>
           </div>
         )}

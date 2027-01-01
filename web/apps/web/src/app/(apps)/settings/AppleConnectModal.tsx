@@ -38,16 +38,16 @@ export function AppleConnectModal({
         </p>
         <form id="apple-connect-form" onSubmit={handleSubmit} className={styles.form}>
           <div className={styles.group}>
-            <label className={styles.label}>CalDAV Server URL</label>
-            <input className={styles.input} value={caldavUrl} onChange={(e) => setCaldavUrl(e.target.value)} placeholder="https://caldav.icloud.com" required />
+            <label htmlFor="apple-connect-modal-cal-dav-server-url" className={styles.label}>CalDAV Server URL</label>
+            <input id="apple-connect-modal-cal-dav-server-url" className={styles.input} value={caldavUrl} onChange={(e) => setCaldavUrl(e.target.value)} placeholder="https://caldav.icloud.com" required />
           </div>
           <div className={styles.group}>
-            <label className={styles.label}>Apple ID (email)</label>
-            <input className={styles.input} type="email" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="you@icloud.com" autoFocus required />
+            <label htmlFor="apple-connect-modal-apple-id-email" className={styles.label}>Apple ID (email)</label>
+            <input id="apple-connect-modal-apple-id-email" className={styles.input} type="email" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="you@icloud.com" autoFocus required />
           </div>
           <div className={styles.group}>
-            <label className={styles.label}>App-specific password</label>
-            <input className={styles.input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="xxxx-xxxx-xxxx-xxxx" required />
+            <label htmlFor="apple-connect-modal-app-specific-password" className={styles.label}>App-specific password</label>
+            <input id="apple-connect-modal-app-specific-password" className={styles.input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="xxxx-xxxx-xxxx-xxxx" required />
           </div>
         </form>
       </ModalBody>

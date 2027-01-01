@@ -112,8 +112,8 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
       content: (
         <TabBody>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Width</label>
-            <input
+            <label htmlFor="image-properties-modal-width" className={styles.formLabel}>Width</label>
+            <input id="image-properties-modal-width"
               className={styles.formInput}
               value={width}
               placeholder="e.g. 300px, 50%, auto"
@@ -121,8 +121,8 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
             />
           </div>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Alignment</label>
-            <select
+            <label htmlFor="image-properties-modal-alignment" className={styles.formLabel}>Alignment</label>
+            <select id="image-properties-modal-alignment"
               className={styles.formSelect}
               value={alignment}
               onChange={(e) => setAlignment(e.target.value)}
@@ -141,8 +141,8 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
       content: (
         <TabBody>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Border</label>
-            <input
+            <label htmlFor="image-properties-modal-border" className={styles.formLabel}>Border</label>
+            <input id="image-properties-modal-border"
               className={styles.formInput}
               value={border}
               placeholder="e.g. 2px solid #333"
@@ -150,8 +150,8 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
             />
           </div>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Shadow</label>
-            <select
+            <label htmlFor="image-properties-modal-shadow" className={styles.formLabel}>Shadow</label>
+            <select id="image-properties-modal-shadow"
               className={styles.formSelect}
               value={shadow}
               onChange={(e) => setShadow(e.target.value)}
@@ -170,9 +170,9 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
       content: (
         <TabBody>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Brightness</label>
+            <label htmlFor="image-properties-modal-brightness" className={styles.formLabel}>Brightness</label>
             <div className={styles.sliderRow}>
-              <input
+              <input id="image-properties-modal-brightness"
                 type="range"
                 className={styles.formSlider}
                 min={50} max={150}
@@ -183,9 +183,9 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
             </div>
           </div>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Contrast</label>
+            <label htmlFor="image-properties-modal-contrast" className={styles.formLabel}>Contrast</label>
             <div className={styles.sliderRow}>
-              <input
+              <input id="image-properties-modal-contrast"
                 type="range"
                 className={styles.formSlider}
                 min={50} max={150}
@@ -196,9 +196,9 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
             </div>
           </div>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Saturation</label>
+            <label htmlFor="image-properties-modal-saturation" className={styles.formLabel}>Saturation</label>
             <div className={styles.sliderRow}>
-              <input
+              <input id="image-properties-modal-saturation"
                 type="range"
                 className={styles.formSlider}
                 min={0} max={200}
@@ -217,8 +217,8 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
       content: (
         <TabBody>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Alt text</label>
-            <input
+            <label htmlFor="image-properties-modal-alt-text" className={styles.formLabel}>Alt text</label>
+            <input id="image-properties-modal-alt-text"
               className={styles.formInput}
               value={alt}
               placeholder="Describe the image for accessibility"
@@ -226,8 +226,8 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
             />
           </div>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Title</label>
-            <input
+            <label htmlFor="image-properties-modal-title" className={styles.formLabel}>Title</label>
+            <input id="image-properties-modal-title"
               className={styles.formInput}
               value={title}
               placeholder="Tooltip shown on hover"
@@ -235,8 +235,8 @@ export function ImagePropertiesModal({ editor, initialAttrs, onClose }: Props) {
             />
           </div>
           <div className={styles.formRow}>
-            <label className={styles.formLabel}>Caption</label>
-            <input
+            <label htmlFor="image-properties-modal-caption" className={styles.formLabel}>Caption</label>
+            <input id="image-properties-modal-caption"
               className={styles.formInput}
               value={caption}
               placeholder="Optional caption text"

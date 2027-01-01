@@ -18,6 +18,7 @@
       "@neutrino/api-lists": ["../../packages/api-lists/src/index.ts"],
       "@neutrino/api-lists/base64": ["../../packages/api-lists/src/base64.ts"],
       "@neutrino/api-lists/live": ["../../packages/api-lists/src/live.ts"],
+      "@neutrino/api-lists/model": ["../../packages/api-lists/src/model.ts"],
       "@neutrino/api-drive": ["../../packages/api-drive/src/index.ts"],
       "@neutrino/api-photos/key-photo": ["../../packages/api-photos/src/keyPhotoEntry.ts"],
       "@neutrino/api-docs": ["../../packages/api-docs/src/index.ts"],

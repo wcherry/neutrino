@@ -229,7 +229,7 @@ test.describe('Docs grammar check', () => {
     await menuPanel.getByText('Edit', { exact: true }).hover();
 
     // Click "Grammar check" in the Edit submenu
-    await menuPanel.getByRole('button', { name: 'Grammar check' }).click();
+    await menuPanel.getByRole('menuitem', { name: 'Grammar check' }).click();
 
     // Grammar issues should now be visible
     await expect(editor.locator('.grammar-issue')).toBeVisible({ timeout: 5_000 });

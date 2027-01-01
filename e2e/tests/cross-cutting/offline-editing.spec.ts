@@ -20,8 +20,8 @@ interface Editor {
   noun: string;
   path: string;
   file: { name: string; mimeType: string };
-  type: (page: Page, text: string) => Promise<void>;
-  text: (page: Page) => ReturnType<Page['locator']>;
+  type: (page: Page, text: string, at?: string) => Promise<void>;
+  text: (page: Page, at?: string) => ReturnType<Page['locator']>;
 }
 
 const cell = (page: Page, ref: string) => page.locator(`[data-type="cell"][id="${ref}"]`);
@@ -43,14 +43,14 @@ const EDITORS: Record<'docs' | 'sheets' | 'notes', Editor> = {
     noun: 'spreadsheet',
     path: '/sheets/editor',
     file: { name: 'Offline.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
-    type: async (page, text) => {
-      await cell(page, 'A1').click();
+    type: async (page, text, at = 'A1') => {
+      await cell(page, at).click();
       const formula = page.getByTestId('formula-bar-input');
       const before = await formula.inputValue();
       await formula.fill(`${before} ${text}`.trim());
       await formula.press('Enter');
     },
-    text: (page) => cell(page, 'A1'),
+    text: (page, at = 'A1') => cell(page, at),
   },
   notes: {
     noun: 'note',
@@ -200,16 +200,18 @@ for (const editor of Object.values(EDITORS)) {
     await expect(page.getByText('Saved on this device').first()).toBeVisible({ timeout: LONG });
     await page.goto('about:blank');
 
-    await editor.type(elsewhere, `Elsewhere${tag}`);
+    // Two people in one cell: the later one wins, as in any spreadsheet. So each has their own.
+    await editor.type(elsewhere, `Elsewhere${tag}`, 'A2');
     const theirs = await settled(request, headers, id, before);
     await other.close();
 
     await context.setOffline(false);
     await page.goto(url);
-    if (editor.noun === 'document') {
-      for (const text of [`Before${tag}`, `During${tag}`, `Elsewhere${tag}`]) {
+    if (editor.noun !== 'note') {
+      for (const text of [`Before${tag}`, `During${tag}`]) {
         await expect(editor.text(page)).toContainText(text, { timeout: LONG });
       }
+      await expect(editor.text(page, 'A2')).toContainText(`Elsewhere${tag}`, { timeout: LONG });
       await expect.poll(() => version(request, headers, id), { timeout: LONG }).toBeGreaterThan(theirs);
       await expect(page.getByText('was changed somewhere else')).toHaveCount(0);
       return;

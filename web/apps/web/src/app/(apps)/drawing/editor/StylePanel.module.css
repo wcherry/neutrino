@@ -6,7 +6,7 @@
 
 .section {
   padding: 12px;
-  border-bottom: 1px solid var(--color-neutral-100);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .sectionTitle {
@@ -14,7 +14,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--color-neutral-400);
+  color: var(--color-text-muted);
   margin-bottom: 10px;
 }
 
@@ -31,7 +31,7 @@
 
 .label {
   font-size: var(--text-xs);
-  color: var(--color-neutral-700);
+  color: var(--color-text-primary);
   width: 44px;
   flex-shrink: 0;
 }
@@ -46,29 +46,31 @@
   width: 24px;
   height: 24px;
   border-radius: calc(4px * var(--radius-scale));
-  border: 1.5px solid var(--color-neutral-300);
+  border: 1.5px solid var(--color-border-strong);
   cursor: pointer;
   padding: 0;
-  background-image: linear-gradient(45deg, var(--color-neutral-200) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--color-neutral-200) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--color-neutral-200) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--color-neutral-200) 75%);
+  background-image: linear-gradient(45deg, var(--color-border) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--color-border) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--color-border) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--color-border) 75%);
   background-size: 6px 6px;
   background-position: 0 0, 0 3px, 3px -3px, -3px 0px;
 }
 
 .clearBtn {
   font-size: var(--font-size-13);
-  color: var(--color-neutral-400);
+  color: var(--color-text-muted);
   background: none;
   border: none;
   cursor: pointer;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0 2px;
   line-height: 1;
 }
 
 .clearBtn:hover {
-  color: var(--color-neutral-700);
+  color: var(--color-text-primary);
 }
 
 .lineStyleWrap {
@@ -83,17 +85,17 @@
   width: 100%;
   padding: 4px 6px;
   font-size: var(--font-size-11);
-  border: 1px solid var(--color-neutral-200);
+  border: 1px solid var(--color-border);
   border-radius: calc(4px * var(--radius-scale));
-  background: var(--color-neutral-50);
-  color: var(--color-neutral-700);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
   cursor: pointer;
   text-align: left;
 }
 
 .lineStyleBtn:hover {
-  background: var(--color-neutral-100);
-  border-color: var(--color-neutral-300);
+  background: var(--color-surface-hover);
+  border-color: var(--color-border-strong);
 }
 
 .lineStyleLabel {
@@ -106,8 +108,8 @@
   top: calc(100% + 2px);
   left: 0;
   right: 0;
-  background: var(--palette-gray-100);
-  border: 1px solid var(--color-neutral-200);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: calc(4px * var(--radius-scale));
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
   z-index: var(--z-sticky);
@@ -122,50 +124,50 @@
   padding: 6px 8px;
   border: none;
   background: none;
-  color: var(--color-neutral-700);
+  color: var(--color-text-primary);
   cursor: pointer;
   text-align: left;
 }
 
 .lineStyleOption:hover {
-  background: var(--color-neutral-100);
+  background: var(--color-surface-hover);
 }
 
 .lineStyleOptionActive {
-  background: var(--palette-sky-97);
-  color: var(--palette-blue-48);
+  background: var(--color-accent-subtle);
+  color: var(--color-accent-text);
 }
 
 .select {
   flex: 1;
   font-size: var(--text-xs);
-  border: 1px solid var(--color-neutral-200);
+  border: 1px solid var(--color-border);
   border-radius: calc(4px * var(--radius-scale));
   padding: 3px 6px;
-  background: var(--color-neutral-50);
-  color: var(--color-neutral-700);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
   outline: none;
 }
 
 .select:focus {
   border-color: var(--palette-blue-53);
-  background: var(--palette-gray-100);
+  background: var(--color-surface);
 }
 
 .numberInput {
   width: 72px;
   font-size: var(--text-xs);
-  border: 1px solid var(--color-neutral-200);
+  border: 1px solid var(--color-border);
   border-radius: calc(4px * var(--radius-scale));
   padding: 3px 2px 3px 6px;
-  background: var(--color-neutral-50);
-  color: var(--color-neutral-700);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
   outline: none;
 }
 
 .numberInput:focus {
   border-color: var(--palette-blue-53);
-  background: var(--palette-gray-100);
+  background: var(--color-surface);
 }
 
 .numberInput::-webkit-outer-spin-button,
@@ -177,6 +179,7 @@
 .shadowToggle {
   width: 14px;
   height: 14px;
+  margin: 5px;
   cursor: pointer;
   accent-color: var(--palette-blue-53);
 }
@@ -190,17 +193,17 @@
 .offsetInput {
   width: 52px;
   font-size: var(--text-xs);
-  border: 1px solid var(--color-neutral-200);
+  border: 1px solid var(--color-border);
   border-radius: calc(4px * var(--radius-scale));
   padding: 3px 2px 3px 6px;
-  background: var(--color-neutral-50);
-  color: var(--color-neutral-700);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
   outline: none;
 }
 
 .offsetInput:focus {
   border-color: var(--palette-blue-53);
-  background: var(--palette-gray-100);
+  background: var(--color-surface);
 }
 
 .offsetInput::-webkit-outer-spin-button,
@@ -222,29 +225,29 @@
   justify-content: center;
   padding: 5px 6px;
   border-radius: calc(5px * var(--radius-scale));
-  border: 1px solid var(--color-neutral-200);
-  background: var(--color-neutral-50);
-  color: var(--color-neutral-700);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
   font-size: var(--font-size-11);
   cursor: pointer;
 }
 
 .iconBtn:hover {
-  background: var(--color-neutral-100);
-  border-color: var(--color-neutral-300);
+  background: var(--color-surface-hover);
+  border-color: var(--color-border-strong);
 }
 
 .iconBtnActive {
-  background: var(--palette-sky-97);
-  border-color: var(--palette-sky-78);
-  color: var(--palette-blue-48);
+  background: var(--color-accent-subtle);
+  border-color: var(--color-border-strong);
+  color: var(--color-accent-text);
 }
 
 /* ── Segmented control ───────────────────────────────────── */
 
 .segmented {
   display: flex;
-  border: 1px solid var(--color-neutral-200);
+  border: 1px solid var(--color-border);
   border-radius: calc(4px * var(--radius-scale));
   overflow: hidden;
 }
@@ -256,17 +259,17 @@
   width: 26px;
   height: 22px;
   border: none;
-  background: var(--palette-gray-100);
-  color: var(--color-neutral-500);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
   cursor: pointer;
 }
 
 .segmentedBtn + .segmentedBtn {
-  border-left: 1px solid var(--color-neutral-200);
+  border-left: 1px solid var(--color-border);
 }
 
 .segmentedBtn:hover {
-  background: var(--color-neutral-100);
+  background: var(--color-surface-hover);
 }
 
 .segmentedBtnActive {
@@ -288,7 +291,7 @@
 
 .readonlyValue {
   font-size: var(--font-size-11);
-  color: var(--color-neutral-500);
+  color: var(--color-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -298,17 +301,17 @@
   margin: 4px 0 0;
   font-size: var(--font-size-10);
   line-height: 1.4;
-  color: var(--color-neutral-400);
+  color: var(--color-text-muted);
 }
 
 /* ── Filter stack ────────────────────────────────────────── */
 
 .filterCard {
-  border: 1px solid var(--color-neutral-200);
+  border: 1px solid var(--color-border);
   border-radius: calc(5px * var(--radius-scale));
   padding: 6px;
   margin-bottom: 8px;
-  background: var(--color-neutral-50);
+  background: var(--color-bg-subtle);
 }
 
 .filterHead {
@@ -322,7 +325,7 @@
   flex: 1;
   font-size: var(--font-size-11);
   font-weight: 500;
-  color: var(--color-neutral-700);
+  color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -332,7 +335,7 @@
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--color-neutral-400);
+  color: var(--color-text-muted);
   display: flex;
   align-items: center;
   padding: 1px;
@@ -340,8 +343,8 @@
 }
 
 .filterIconBtn:hover:not(:disabled) {
-  color: var(--color-neutral-700);
-  background: var(--color-neutral-200);
+  color: var(--color-text-primary);
+  background: var(--color-surface-raised);
 }
 
 .filterIconBtn:disabled {
@@ -350,8 +353,8 @@
 }
 
 .filterDelete:hover:not(:disabled) {
-  color: var(--palette-red-51);
-  background: var(--palette-red-94);
+  color: var(--color-error);
+  background: var(--color-error-subtle);
 }
 
 /* ── Snapping ────────────────────────────────────────────── */
@@ -364,11 +367,12 @@
 }
 
 .snapCheck {
+  min-height: 24px;
   display: flex;
   align-items: center;
   gap: 5px;
   font-size: var(--font-size-11);
-  color: var(--color-neutral-700);
+  color: var(--color-text-primary);
   cursor: pointer;
 }
 
@@ -383,7 +387,7 @@
 
 .propValue {
   font-size: var(--font-size-10);
-  color: var(--color-neutral-500);
+  color: var(--color-text-muted);
   width: 42px;
   text-align: right;
   flex-shrink: 0;

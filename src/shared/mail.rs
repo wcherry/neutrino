@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 
 use lettre::message::header::{ContentType, HeaderName, HeaderValue};
-use lettre::message::MultiPart;
+use lettre::message::{Attachment, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use serde::Serialize;
@@ -32,6 +32,8 @@ pub struct Message {
     pub html: Option<String>,
     /// Extra headers, such as `List-Unsubscribe`.
     pub headers: Vec<(String, String)>,
+    /// A calendar invitation: its iTIP method and the `.ics` file.
+    pub calendar: Option<(&'static str, String)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -151,6 +153,9 @@ impl Mailer {
                 if let Some(html) = &message.html {
                     record["html"] = html.clone().into();
                 }
+                if let Some((method, ics)) = &message.calendar {
+                    record["calendar"] = serde_json::json!({ "method": method, "ics": ics });
+                }
                 if !message.headers.is_empty() {
                     record["headers"] = headers_object(message.headers);
                 }
@@ -189,6 +194,23 @@ impl Mailer {
                     builder = builder.raw_header(HeaderValue::new(name, value));
                 }
                 let built = match message.html {
+                    Some(html) if message.calendar.is_some() => {
+                        let (method, ics) = message.calendar.unwrap_or_default();
+                        // The part mail programs read, beside the text it is another form of, and
+                        // the same as a file for those that only offer attachments.
+                        let kind = ContentType::parse(&calendar_type(method))
+                            .map_err(|e| MailError(format!("a bad content type: {e}")))?;
+                        let file = ContentType::parse("application/ics")
+                            .map_err(|e| MailError(format!("a bad content type: {e}")))?;
+                        builder.multipart(
+                            MultiPart::mixed()
+                                .multipart(
+                                    MultiPart::alternative_plain_html(message.body, html)
+                                        .singlepart(SinglePart::builder().header(kind).body(ics.clone())),
+                                )
+                                .singlepart(Attachment::new("invite.ics".into()).body(ics, file)),
+                        )
+                    }
                     Some(html) => {
                         builder.multipart(MultiPart::alternative_plain_html(message.body, html))
                     }
@@ -216,6 +238,14 @@ impl Mailer {
                 });
                 if let Some(html) = message.html {
                     body["html"] = html.into();
+                }
+                if let Some((method, ics)) = &message.calendar {
+                    use base64::Engine;
+                    body["attachments"] = serde_json::json!([{
+                        "filename": "invite.ics",
+                        "content": base64::engine::general_purpose::STANDARD.encode(ics),
+                        "content_type": calendar_type(method),
+                    }]);
                 }
                 if !message.headers.is_empty() {
                     body["headers"] = headers_object(message.headers);
@@ -256,6 +286,10 @@ impl Mailer {
             Mailer::Resend { .. } => "sending through Resend",
         }
     }
+}
+
+fn calendar_type(method: &str) -> String {
+    format!("text/calendar; charset=utf-8; method={method}")
 }
 
 fn headers_object(headers: Vec<(String, String)>) -> serde_json::Value {
@@ -334,6 +368,7 @@ mod tests {
                 body: "plain".into(),
                 html: Some("<p>html</p>".into()),
                 headers: vec![("List-Unsubscribe".into(), "<https://x/u>".into())],
+                calendar: None,
             })
             .await
             .unwrap();
@@ -386,5 +421,57 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1]["subject"], "two");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[actix_web::test]
+    async fn an_invitation_carries_its_calendar_file() {
+        let (url, seen) = fake_resend(200).await;
+        let message = Message {
+            to: "ada@example.com".into(),
+            subject: "Invitation: Lunch".into(),
+            body: "text".into(),
+            html: Some("<p>html</p>".into()),
+            headers: vec![("Reply-To".into(), "bob@example.com".into())],
+            calendar: Some(("REQUEST", "BEGIN:VCALENDAR\r\n".into())),
+        };
+        resend(url).send(message.clone()).await.unwrap();
+        let body = seen.lock().unwrap()[0].1.clone();
+        let file = &body["attachments"][0];
+        assert_eq!(file["filename"], "invite.ics");
+        assert_eq!(file["content"], "QkVHSU46VkNBTEVOREFSDQo=");
+        assert_eq!(file["content_type"], "text/calendar; charset=utf-8; method=REQUEST");
+
+        // The same over SMTP: a relay that keeps what it is handed.
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let relay = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, mut write) = socket.into_split();
+            let mut lines = BufReader::new(read).lines();
+            write.write_all(b"220 hi\r\n").await.unwrap();
+            let (mut data, mut got) = (false, String::new());
+            while let Ok(Some(line)) = lines.next_line().await {
+                let answer = match (data, line.as_str()) {
+                    (true, ".") => { data = false; "250 kept\r\n" }
+                    (true, _) => { got.push_str(&line); got.push('\n'); continue }
+                    (_, "DATA") => { data = true; "354 go on\r\n" }
+                    (_, "QUIT") => break,
+                    _ => "250 ok\r\n",
+                };
+                write.write_all(answer.as_bytes()).await.unwrap();
+                if got.len() > 0 && !data { break }
+            }
+            got
+        });
+        let transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1").port(port).build();
+        Mailer::Smtp { transport, from: "Neutrino <n@example.com>".into() }.send(message).await.unwrap();
+        let got = relay.await.unwrap();
+        for part in [
+            "Reply-To: bob@example.com", "multipart/mixed", "multipart/alternative", "Content-Type: text/plain",
+            "Content-Type: text/html", "Content-Type: text/calendar; charset=utf-8; method=REQUEST", "filename=\"invite.ics\"",
+        ] {
+            assert!(got.contains(part), "{part} in {got}");
+        }
     }
 }

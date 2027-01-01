@@ -715,18 +715,22 @@ fn update(id: &str) -> Value {
 }
 
 #[actix_web::test]
-async fn the_relay_serves_documents_and_diagrams_and_nothing_else_new() {
+async fn the_relay_serves_the_kinds_edited_live_and_no_others() {
     let server = Server::start().await;
     let path = format!("relay/file?token={}", server.token("editor"));
-    use crate::drive::storage::native_types::{DIAGRAM, DOCX, DOTX, LIST, PPTX, XLSX};
+    use crate::drive::storage::native_types::{
+        DIAGRAM, DOCX, DOTX, LIST, POTX, PPTX, XLSX, XLTX,
+    };
     for (mime, status) in [
         (LIST, 101),
         (DIAGRAM, 101),
         ("image/svg+xml", 101),
         (DOCX, 101),
         (DOTX, 101),
-        (XLSX, 404),
-        (PPTX, 404),
+        (XLSX, 101),
+        (XLTX, 101),
+        (PPTX, 101),
+        (POTX, 101),
         ("text/plain", 404),
     ] {
         server.set_kind(mime);

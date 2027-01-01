@@ -75,6 +75,13 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
     existingEvent?.availability ?? prefill?.availability ?? 'busy');
   const [attendees, setAttendees] = useState<string[]>(existingEvent?.attendees ?? prefill?.attendees ?? []);
   const [attendeeInput, setAttendeeInput] = useState('');
+  // Who saving with the box ticked would invite. It starts ticked for guests added here, not for
+  // ones already on the event: those may have come from an imported file.
+  const invited = new Set((existingEvent?.guests ?? []).filter((g) => !g.failed).map((g) => g.email));
+  const uninvited = scope === 'this' ? [] : attendees.filter((a) => !invited.has(a.trim().toLowerCase()));
+  const before = existingEvent?.attendees ?? prefill?.attendees ?? [];
+  const [inviteChoice, setInviteChoice] = useState<boolean | null>(null);
+  const inviteGuests = uninvited.length > 0 && (inviteChoice ?? !uninvited.some((a) => before.includes(a)));
   const [reminders, setReminders] = useState<ReminderEntry[]>([]);
   const [showAddAttachment, setShowAddAttachment] = useState(false);
   // Pending attachments for create mode (no eventId yet — applied after event creation)
@@ -175,6 +182,7 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
       location: location.trim() || null,
       availability,
       attendees,
+      ...(inviteGuests ? { inviteGuests } : {}),
       recurrenceRule: recurrenceRule(),
       timezone: allDay ? null : Intl.DateTimeFormat().resolvedOptions().timeZone,
     };
@@ -201,8 +209,8 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
           {scope && <div className={styles.formHint} data-testid="edit-scope">Saving to: {scopeLabel(scope, 'event')}</div>}
           {/* Title */}
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Title</label>
-            <input
+            <label htmlFor="new-event-modal-title" className={styles.formLabel}>Title</label>
+            <input id="new-event-modal-title"
               className={styles.formInput}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -215,8 +223,8 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
           {/* Start / End */}
           <div className={styles.formRow}>
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Start</label>
-              <input
+              <label htmlFor="new-event-modal-start" className={styles.formLabel}>Start</label>
+              <input id="new-event-modal-start"
                 className={styles.formInput}
                 type={allDay ? 'date' : 'datetime-local'}
                 value={start}
@@ -224,8 +232,8 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
               />
             </div>
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>End</label>
-              <input
+              <label htmlFor="new-event-modal-end" className={styles.formLabel}>End</label>
+              <input id="new-event-modal-end"
                 className={styles.formInput}
                 type={allDay ? 'date' : 'datetime-local'}
                 value={end}
@@ -292,8 +300,8 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
 
           {/* Location */}
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Location</label>
-            <input
+            <label htmlFor="new-event-modal-location" className={styles.formLabel}>Location</label>
+            <input id="new-event-modal-location"
               className={styles.formInput}
               value={location}
               onChange={(e) => setLocation(e.target.value)}
@@ -303,8 +311,8 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
 
           {/* Description */}
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Description</label>
-            <textarea
+            <label htmlFor="new-event-modal-description" className={styles.formLabel}>Description</label>
+            <textarea id="new-event-modal-description"
               className={`${styles.formInput} ${styles.formTextarea}`}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -315,10 +323,11 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
 
           {/* Attendees */}
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Guests</label>
+            <label htmlFor="new-event-modal-guests" className={styles.formLabel}>Guests</label>
             <div className={styles.attendeeInput}>
               <UserPlus size={14} className={styles.attendeeIcon} />
               <input
+                id="new-event-modal-guests"
                 className={styles.attendeeInputField}
                 type="email"
                 value={attendeeInput}
@@ -333,12 +342,18 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
                 {attendees.map((email) => (
                   <div key={email} className={styles.attendeeChip}>
                     <span>{email}</span>
-                    <button type="button" onClick={() => removeAttendee(email)} className={styles.attendeeRemoveBtn}>
+                    <button type="button" onClick={() => removeAttendee(email)} className={styles.attendeeRemoveBtn} aria-label={`Remove ${email}`}>
                       <X size={10} />
                     </button>
                   </div>
                 ))}
               </div>
+            )}
+            {uninvited.length > 0 && (
+              <label className={styles.formHint}>
+                <input type="checkbox" checked={inviteGuests} onChange={(e) => setInviteChoice(e.target.checked)} />{' '}
+                Send an invitation to {uninvited.join(', ')}
+              </label>
             )}
           </div>
 
@@ -412,6 +427,7 @@ export default function NewEventModal({ defaultDate, prefill, existingEvent, sco
             })}
             {unusedPresets.length > 0 && (
               <select
+                aria-label="Add reminder"
                 className={styles.formInput}
                 value=""
                 onChange={(e) => {

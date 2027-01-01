@@ -52,7 +52,7 @@
   width: 32px;
   height: 32px;
   background: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   border-radius: var(--radius-md);
   display: grid;
   place-items: center;
@@ -123,7 +123,7 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-4);
   background: var(--screen-primary-bg, var(--color-accent));
-  color: var(--screen-primary-fg, var(--palette-gray-100));
+  color: var(--screen-primary-fg, var(--color-text-on-accent));
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   border-radius: var(--radius-md);
@@ -145,7 +145,7 @@
   gap: var(--space-2);
   padding: var(--space-3) var(--space-6);
   background: var(--screen-primary-bg, var(--color-accent));
-  color: var(--screen-primary-fg, var(--palette-gray-100));
+  color: var(--screen-primary-fg, var(--color-text-on-accent));
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
   border-radius: var(--radius-lg);
@@ -694,7 +694,7 @@
 
 .codeWindowTitle {
   font-size: var(--text-xs);
-  color: rgb(255 255 255 / 0.4);
+  color: rgb(255 255 255 / 0.65);
   margin-left: var(--space-2);
   font-weight: var(--font-medium);
   font-family: var(--font-mono);
@@ -781,7 +781,7 @@
 .roadmapItemDone .roadmapDot {
   background: var(--color-accent);
   border-color: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
 }
 
 .roadmapItemDone::before {
@@ -1247,7 +1247,7 @@
 
 .roadmapColumnBadgeDone {
   background: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
 }
 
 .roadmapColumnBadgeNext {

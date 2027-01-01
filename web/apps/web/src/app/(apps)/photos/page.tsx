@@ -674,6 +674,8 @@ export default function PhotosPage() {
           <div className={styles.personFilterDropdown} ref={personFilterRef}>
             <button
               className={styles.filterDropdownTrigger}
+              aria-label="Filter by People"
+              aria-expanded={personFilterOpen}
               onClick={() => {
                 setPersonFilterOpen((v) => !v);
                 setPersonFilterSearch('');
@@ -832,10 +834,8 @@ export default function PhotosPage() {
       ) : items.length === 0 ? (
         <div
           className={styles.uploadZone}
-          onClick={() => uploadInputRef.current?.click()}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => e.key === 'Enter' && uploadInputRef.current?.click()}
+          // For the pointer only: the button inside is what the keyboard reaches.
+          onClick={activeTab === 'all' ? () => uploadInputRef.current?.click() : undefined}
         >
           <ImageIcon size={48} className={styles.emptyIcon} />
           <p className={styles.uploadZoneText}>

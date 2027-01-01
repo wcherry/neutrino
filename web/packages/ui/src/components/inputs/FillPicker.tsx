@@ -447,6 +447,8 @@ export function FillPicker({
         style={isCompact ? bgPreviewStyle(background, resolvedImage) : undefined}
         onClick={() => setOpen((v) => !v)}
         title="Fill"
+        aria-haspopup="dialog"
+        aria-expanded={open}
       >
         {!isCompact && (
           <>

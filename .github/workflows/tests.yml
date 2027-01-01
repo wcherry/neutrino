@@ -85,5 +85,6 @@ jobs:
             tests/docs/doc-lifecycle.spec.ts tests/docs/doc-encryption.spec.ts
             tests/sheets/sheet-lifecycle.spec.ts tests/sheets/sheet-encryption.spec.ts
             tests/slides/slide-lifecycle.spec.ts tests/notes/note-lifecycle.spec.ts
-            tests/cross-cutting/multi-user-sharing.spec.ts
+            tests/cross-cutting/multi-user-sharing.spec.ts tests/cross-cutting/accessibility.spec.ts
+            tests/cross-cutting/accessibility-scan.spec.ts --grep-invert @full
           artifact: browser-smoke

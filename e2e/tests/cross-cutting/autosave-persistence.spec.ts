@@ -78,7 +78,7 @@ test.describe('Autosave persistence — slides', () => {
     await page.getByRole('button', { name: 'Create new item' }).click();
     await page.getByRole('menuitem', { name: 'Presentation' }).click();
     await expect(page).toHaveURL(/\/slides\/editor\/?\?id=/, { timeout: 15_000 });
-    await expect(page.getByRole('button', { name: 'Slides' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Slides', exact: true })).toBeVisible({ timeout: 10_000 });
 
     // Fill in the title
     await page.getByPlaceholder('Untitled presentation').fill('Autosave Slide Title');

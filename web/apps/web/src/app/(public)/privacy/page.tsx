@@ -33,8 +33,8 @@ export default function PrivacyPage() {
       <ul>
         <li>
           Your files, documents, spreadsheets, presentations, notes, drawings, diagrams and photos
-          are end-to-end encrypted on your device. We store them but cannot read them, with two
-          exceptions for now, described below: live editing with other people, and preview pictures.
+          are end-to-end encrypted on your device. We store them but cannot read them, with one
+          exception for now, described below: preview pictures.
         </li>
         <li>Some information is not end-to-end encrypted; it is listed below.</li>
         <li>We do not sell your information, show ads, or use analytics or tracking tools.</li>
@@ -50,13 +50,9 @@ export default function PrivacyPage() {
         key.
       </p>
       <p>
-        <strong>Live editing in Sheets and Slides is an exception for now.</strong> While several
-        people have the same spreadsheet or presentation open in the web app, the changes they make
-        pass through our servers in a form we can read, so that each sees the others&apos; work. We
-        do not store them, and the saved file itself stays end-to-end encrypted. We are changing
-        this so that it is end-to-end encrypted too.
-        Documents and diagrams no longer do, but we may still hold a readable copy of one from the
-        last time it was edited before this changed. We are deleting those copies.
+        <strong>Live editing with other people</strong> is end-to-end encrypted too. It was not always, and we may
+        still hold a readable copy of a document or diagram from the last time it was edited before this changed. We
+        are deleting those copies.
       </p>
       <p>
         <strong>Preview pictures are an exception for now.</strong> The small picture that Drive and
@@ -110,13 +106,27 @@ export default function PrivacyPage() {
         <li>your settings and preferences.</li>
       </ul>
 
+      <h3>Event invitations</h3>
+      <p>
+        If you invite someone to an event, we store their email address and their reply. If they have
+        no Neutrino account, we email them the event&apos;s details with your name and email address.
+        Every such email has a link to stop further invitations; we then keep the address only to
+        honour that. An address you add to an event without inviting it is sent nothing.
+      </p>
+
       <h3>Connected calendar accounts</h3>
       <p>
         If you connect a Google, Microsoft Outlook, Apple iCloud or Yahoo calendar, we store the access
-        credentials that let the Service read and update that calendar for you: an OAuth token
+        credentials that let the Service use that calendar for you: an OAuth token
         for Google and Microsoft, or the app password you enter for Apple or Yahoo. We copy your
         events into your Neutrino calendar and refresh them periodically while the account is
         connected. Disconnecting the account in Settings deletes the stored credentials.
+      </p>
+      <p>
+        We change nothing in the connected account unless you turn on sending your changes back,
+        in Settings. While that is on, the events you add, change or delete in that account&apos;s
+        calendar in Neutrino are sent to the provider, which may tell the events&apos; guests. We
+        ask Google or Microsoft for permission to change events only when you turn it on.
       </p>
       <p>
         Neutrino&apos;s use and transfer of information received from Google APIs adheres to the{' '}
@@ -161,6 +171,12 @@ export default function PrivacyPage() {
         <li>
           <strong>Email.</strong> Account and invitation emails are sent through Resend, which
           receives the recipient&apos;s address and the message.
+        </li>
+        <li>
+          <strong>Notifications.</strong> If you turn on notifications for a device, we store the
+          address its browser&apos;s maker (such as Google, Apple or Mozilla) gave it. We send a
+          signal to that address with nothing in it, and your device fetches the notification from
+          us. Signing out or turning notifications off deletes the address.
         </li>
         <li>
           <strong>Calendar providers.</strong> When you connect Google, Microsoft or Apple, we

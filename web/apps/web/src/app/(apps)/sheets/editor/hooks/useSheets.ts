@@ -1,174 +1,177 @@
 'use client';
 
-import { useRef, useState, useEffect, useCallback } from 'react';
+import { useRef, useState, useLayoutEffect, useCallback, useMemo } from 'react';
 import type { CellProps } from '../types';
 import { refreshAcrossSheets } from '../recalculate';
+import { newSheetId } from '../live/liveWorkbook';
+
+/**
+ * Something every tab has its own of: its cells, its column widths, its charts. `value` is the one on
+ * screen, `current` the same for code that runs between renders, and `all` everyone's, by tab, where
+ * that of the tab on screen is only up to date after `flushActiveSheet`.
+ */
+export interface SheetPart<T> {
+    all: React.MutableRefObject<T[]>;
+    current: React.MutableRefObject<T>;
+    value: T;
+    set: React.Dispatch<React.SetStateAction<T>>;
+    blank: () => T;
+}
+
+/** A tab, and its value of every part, in the order of `parts`. */
+export interface SheetTab { id: string; name: string; color: string | null; values: readonly unknown[] }
 
 export function useSheets({
-    dataRef,
-    colWidthsRef,
-    rowHeightsRef,
-    setData,
-    setColWidths,
-    setRowHeights,
-    dirtyRef,
+    cells,
+    parts: otherParts,
+    activeSheetIndexRef,
     resetHistoryAndSelection,
 }: {
-    dataRef: React.MutableRefObject<Map<string, CellProps>>;
-    colWidthsRef: React.MutableRefObject<Map<number, number>>;
-    rowHeightsRef: React.MutableRefObject<Map<number, number>>;
-    setData: React.Dispatch<React.SetStateAction<Map<string, CellProps>>>;
-    setColWidths: React.Dispatch<React.SetStateAction<Map<number, number>>>;
-    setRowHeights: React.Dispatch<React.SetStateAction<Map<number, number>>>;
-    dirtyRef: React.MutableRefObject<boolean>;
+    cells: SheetPart<Map<string, CellProps>>;
+    parts: SheetPart<any>[];
+    activeSheetIndexRef: React.MutableRefObject<number>;
     resetHistoryAndSelection: () => void;
 }) {
-    const sheetsDataRef = useRef<Map<string, CellProps>[]>([new Map()]);
-    const sheetsColWidthsRef = useRef<Map<number, number>[]>([new Map()]);
-    const sheetsRowHeightsRef = useRef<Map<number, number>[]>([new Map()]);
+    // The parts are the same ones on every render; only their `value` changes.
+    const parts: SheetPart<any>[] = [cells, ...otherParts];
+    const partsRef = useRef(parts);
+    partsRef.current = parts;
+    const sheetsDataRef = cells.all;
 
+    /** Tabs move and come and go under others' hands; an id says which is which. */
+    const sheetIdsRef = useRef<string[]>(['s1']);
     const [sheetNames, setSheetNames] = useState<string[]>(['Sheet 1']);
     const sheetNamesRef = useRef<string[]>(['Sheet 1']);
     const [sheetColors, setSheetColors] = useState<(string | null)[]>([null]);
     const sheetColorsRef = useRef<(string | null)[]>([null]);
     const [activeSheetIndex, setActiveSheetIndex] = useState(0);
-    const activeSheetIndexRef = useRef(0);
 
-    useEffect(() => { sheetNamesRef.current = sheetNames; }, [sheetNames]);
-    useEffect(() => { sheetColorsRef.current = sheetColors; }, [sheetColors]);
+    useLayoutEffect(() => { sheetNamesRef.current = sheetNames; }, [sheetNames]);
+    useLayoutEffect(() => { sheetColorsRef.current = sheetColors; }, [sheetColors]);
+    const shownRef = useRef<unknown[]>([]);
+    useLayoutEffect(() => {
+        // Another tab is about to be shown, and `current` is that one's already.
+        if (activeSheetIndex !== activeSheetIndexRef.current) return;
+        partsRef.current.forEach((part, k) => {
+            if (shownRef.current[k] !== part.value) part.current.current = part.value;
+            shownRef.current[k] = part.value;
+        });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeSheetIndex, ...parts.map(p => p.value)]);
 
-    // Syncs the currently active sheet's live data back into the per-sheet arrays.
-    // Must be called before reading from sheetsDataRef in any operation that
-    // switches the active sheet or serialises all sheets (save, export, print).
+    // Syncs the tab on screen back into the per-tab arrays. Must be called before reading from them.
     const flushActiveSheet = useCallback(() => {
-        sheetsDataRef.current[activeSheetIndexRef.current] = dataRef.current;
-        sheetsColWidthsRef.current[activeSheetIndexRef.current] = colWidthsRef.current;
-        sheetsRowHeightsRef.current[activeSheetIndexRef.current] = rowHeightsRef.current;
-    }, [dataRef, colWidthsRef, rowHeightsRef]);
+        for (const { all, current } of partsRef.current) all.current[activeSheetIndexRef.current] = current.current;
+    }, [activeSheetIndexRef]);
+
+    /** Bring tab `index` on screen, from the arrays. */
+    const show = useCallback((index: number) => {
+        activeSheetIndexRef.current = index;
+        setActiveSheetIndex(index);
+        for (const { all, current, set, blank } of partsRef.current) {
+            const value = all.current[index] ??= blank();
+            current.current = value;
+            set(value);
+        }
+    }, [activeSheetIndexRef]);
+
+    const label = useCallback((names: string[], colors: (string | null)[]) => {
+        sheetNamesRef.current = names;
+        sheetColorsRef.current = colors;
+        setSheetNames(names);
+        setSheetColors(colors);
+    }, []);
 
     const switchSheet = useCallback((newIndex: number) => {
         flushActiveSheet();
         // The sheet about to be shown may read the one just edited.
         sheetsDataRef.current = refreshAcrossSheets(sheetsDataRef.current, sheetNamesRef.current);
-        activeSheetIndexRef.current = newIndex;
-        setActiveSheetIndex(newIndex);
-        setData(sheetsDataRef.current[newIndex]);
-        setColWidths(sheetsColWidthsRef.current[newIndex] ?? new Map());
-        setRowHeights(sheetsRowHeightsRef.current[newIndex] ?? new Map());
+        show(newIndex);
         resetHistoryAndSelection();
-    }, [flushActiveSheet, setData, setColWidths, setRowHeights, resetHistoryAndSelection]);
+    }, [flushActiveSheet, sheetsDataRef, show, resetHistoryAndSelection]);
 
-    const addSheet = useCallback(() => {
-        const newIndex = sheetsDataRef.current.length;
-        sheetsDataRef.current.push(new Map());
-        sheetsColWidthsRef.current.push(new Map());
-        sheetsRowHeightsRef.current.push(new Map());
-        setSheetNames(prev => [...prev, `Sheet ${newIndex + 1}`]);
-        setSheetColors(prev => [...prev, null]);
-        dirtyRef.current = true;
-        switchSheet(newIndex);
-    }, [dirtyRef, switchSheet]);
-
-    const commitRename = useCallback((index: number, value: string) => {
-        setSheetNames(prev => prev.map((n, i) => (i === index ? value.trim() || n : n)));
-        dirtyRef.current = true;
-    }, [dirtyRef]);
-
-    const deleteSheet = useCallback((index: number) => {
-        // Use ref so the callback never captures stale state length.
-        if (sheetsDataRef.current.length <= 1) return;
+    /** Adds a tab at the end and shows it. `values` are its own of the first few parts. */
+    const append = useCallback((name: string, color: string | null, values: unknown[]) => {
         flushActiveSheet();
-        sheetsDataRef.current.splice(index, 1);
-        sheetsColWidthsRef.current.splice(index, 1);
-        sheetsRowHeightsRef.current.splice(index, 1);
-        const wasActive = activeSheetIndexRef.current === index;
-        let newActiveIndex = activeSheetIndexRef.current;
-        if (wasActive) {
-            newActiveIndex = index > 0 ? index - 1 : 0;
-        } else if (activeSheetIndexRef.current > index) {
-            newActiveIndex = activeSheetIndexRef.current - 1;
-        }
-        setSheetNames(prev => prev.filter((_, i) => i !== index));
-        setSheetColors(prev => prev.filter((_, i) => i !== index));
-        dirtyRef.current = true;
-        activeSheetIndexRef.current = newActiveIndex;
-        setActiveSheetIndex(newActiveIndex);
-        if (wasActive) {
-            setData(sheetsDataRef.current[newActiveIndex]);
-            setColWidths(sheetsColWidthsRef.current[newActiveIndex] ?? new Map());
-            setRowHeights(sheetsRowHeightsRef.current[newActiveIndex] ?? new Map());
-            resetHistoryAndSelection();
-        }
-    }, [dirtyRef, flushActiveSheet, setData, setColWidths, setRowHeights, resetHistoryAndSelection]);
+        partsRef.current.forEach(({ all, blank }, k) => all.current.push(values[k] ?? blank()));
+        sheetIdsRef.current = [...sheetIdsRef.current, newSheetId()];
+        label([...sheetNamesRef.current, name], [...sheetColorsRef.current, color]);
+        switchSheet(sheetIdsRef.current.length - 1);
+    }, [flushActiveSheet, label, switchSheet]);
 
+    const addSheet = useCallback(() => append(`Sheet ${sheetIdsRef.current.length + 1}`, null, []), [append]);
+    const addSheetWithData = useCallback((name: string, data: Map<string, CellProps>) => append(name, null, [new Map(data)]), [append]);
     const duplicateSheet = useCallback((index: number) => {
         flushActiveSheet();
-        const newIndex = sheetsDataRef.current.length;
-        sheetsDataRef.current.push(new Map(sheetsDataRef.current[index]));
-        sheetsColWidthsRef.current.push(new Map(sheetsColWidthsRef.current[index]));
-        sheetsRowHeightsRef.current.push(new Map(sheetsRowHeightsRef.current[index]));
-        setSheetNames(prev => [...prev, `${prev[index]} (copy)`]);
-        setSheetColors(prev => [...prev, prev[index] ?? null]);
-        dirtyRef.current = true;
-        switchSheet(newIndex);
-    }, [dirtyRef, flushActiveSheet, switchSheet]);
+        append(`${sheetNamesRef.current[index]} (copy)`, sheetColorsRef.current[index] ?? null,
+            partsRef.current.map(({ all }) => all.current[index]));
+    }, [append, flushActiveSheet]);
 
-    const addSheetWithData = useCallback((name: string, data: Map<string, CellProps>) => {
+    const commitRename = useCallback((index: number, value: string) => {
+        label(sheetNamesRef.current.map((n, i) => (i === index ? value.trim() || n : n)), sheetColorsRef.current);
+    }, [label]);
+
+    /** Shows `next` in place of the tabs there are, which keep their own values where they stay. */
+    const arrange = useCallback((next: SheetTab[]) => {
         flushActiveSheet();
-        const newIndex = sheetsDataRef.current.length;
-        sheetsDataRef.current.push(new Map(data));
-        sheetsColWidthsRef.current.push(new Map());
-        sheetsRowHeightsRef.current.push(new Map());
-        setSheetNames(prev => [...prev, name]);
-        setSheetColors(prev => [...prev, null]);
-        dirtyRef.current = true;
-        switchSheet(newIndex);
-    }, [dirtyRef, flushActiveSheet, switchSheet]);
-
-    const replaceAllSheets = useCallback((newSheets: { name: string; data: Map<string, CellProps> }[]) => {
-        if (newSheets.length === 0) return;
-        sheetsDataRef.current = newSheets.map(s => new Map(s.data));
-        sheetsColWidthsRef.current = newSheets.map(() => new Map());
-        sheetsRowHeightsRef.current = newSheets.map(() => new Map());
-        setSheetNames(newSheets.map(s => s.name));
-        setSheetColors(newSheets.map(() => null));
-        dirtyRef.current = true;
-        activeSheetIndexRef.current = 0;
-        setActiveSheetIndex(0);
-        setData(sheetsDataRef.current[0]);
-        setColWidths(new Map());
-        setRowHeights(new Map());
+        const ids = sheetIdsRef.current;
+        const active = ids[activeSheetIndexRef.current];
+        partsRef.current.forEach(({ all }, k) => {
+            const old = all.current;
+            all.current = next.map(tab => (ids.includes(tab.id) ? old[ids.indexOf(tab.id)] : tab.values[k]));
+        });
+        sheetIdsRef.current = next.map(tab => tab.id);
+        label(next.map(tab => tab.name), next.map(tab => tab.color));
+        const index = sheetIdsRef.current.indexOf(active);
+        if (index >= 0) {
+            activeSheetIndexRef.current = index;
+            setActiveSheetIndex(index);
+            return;
+        }
+        show(Math.min(activeSheetIndexRef.current, next.length - 1));
         resetHistoryAndSelection();
-    }, [dirtyRef, setData, setColWidths, setRowHeights, resetHistoryAndSelection]);
+    }, [activeSheetIndexRef, flushActiveSheet, label, show, resetHistoryAndSelection]);
+
+    const tabs = useCallback((): SheetTab[] => sheetIdsRef.current.map((id, i) => ({
+        id, name: sheetNamesRef.current[i], color: sheetColorsRef.current[i] ?? null, values: [],
+    })), []);
+
+    const deleteSheet = useCallback((index: number) => {
+        if (sheetIdsRef.current.length <= 1) return;
+        // Leaves the tab before the deleted one on screen.
+        if (activeSheetIndexRef.current === index && index > 0) switchSheet(index - 1);
+        arrange(tabs().filter((_, i) => i !== index));
+    }, [activeSheetIndexRef, arrange, switchSheet, tabs]);
 
     const moveSheet = useCallback((index: number, direction: 'left' | 'right') => {
         const target = direction === 'left' ? index - 1 : index + 1;
-        if (target < 0 || target >= sheetsDataRef.current.length) return;
-        flushActiveSheet();
-        [sheetsDataRef.current[index], sheetsDataRef.current[target]] =
-            [sheetsDataRef.current[target], sheetsDataRef.current[index]];
-        [sheetsColWidthsRef.current[index], sheetsColWidthsRef.current[target]] =
-            [sheetsColWidthsRef.current[target], sheetsColWidthsRef.current[index]];
-        [sheetsRowHeightsRef.current[index], sheetsRowHeightsRef.current[target]] =
-            [sheetsRowHeightsRef.current[target], sheetsRowHeightsRef.current[index]];
-        setSheetNames(prev => { const n = [...prev]; [n[index], n[target]] = [n[target], n[index]]; return n; });
-        setSheetColors(prev => { const c = [...prev]; [c[index], c[target]] = [c[target], c[index]]; return c; });
-        dirtyRef.current = true;
-        if (activeSheetIndexRef.current === index) {
-            activeSheetIndexRef.current = target;
-            setActiveSheetIndex(target);
-        } else if (activeSheetIndexRef.current === target) {
-            activeSheetIndexRef.current = index;
-            setActiveSheetIndex(index);
-        }
-    }, [dirtyRef, flushActiveSheet]);
+        const next = tabs();
+        if (target < 0 || target >= next.length) return;
+        [next[index], next[target]] = [next[target], next[index]];
+        arrange(next);
+    }, [arrange, tabs]);
 
-    return {
+    /** Other tabs altogether. Without an id each is a new one. */
+    const replaceTabs = useCallback((next: (Omit<SheetTab, 'id'> & { id?: string })[]) => {
+        if (next.length === 0) return;
+        const index = Math.min(activeSheetIndexRef.current, next.length - 1);
+        partsRef.current.forEach(({ all, blank }, k) => { all.current = next.map(tab => tab.values[k] ?? blank()); });
+        sheetIdsRef.current = next.map(tab => tab.id ?? newSheetId());
+        label(next.map(tab => tab.name), next.map(tab => tab.color));
+        show(index);
+    }, [activeSheetIndexRef, label, show]);
+
+    const replaceAllSheets = useCallback((newSheets: { name: string; data: Map<string, CellProps> }[]) => {
+        if (newSheets.length === 0) return;
+        activeSheetIndexRef.current = 0;
+        replaceTabs(newSheets.map(s => ({ name: s.name, color: null, values: [new Map(s.data)] })));
+        resetHistoryAndSelection();
+    }, [activeSheetIndexRef, replaceTabs, resetHistoryAndSelection]);
+
+    return useMemo(() => ({
         sheetsDataRef,
-        sheetsColWidthsRef,
-        sheetsRowHeightsRef,
+        sheetIdsRef,
         sheetNames,
-        setSheetNames,
         sheetNamesRef,
         sheetColors,
         setSheetColors,
@@ -180,9 +183,12 @@ export function useSheets({
         addSheet,
         addSheetWithData,
         replaceAllSheets,
+        replaceTabs,
+        arrange,
         commitRename,
         deleteSheet,
         duplicateSheet,
         moveSheet,
-    };
+    }), [sheetsDataRef, sheetNames, sheetColors, activeSheetIndex, activeSheetIndexRef, flushActiveSheet, switchSheet, addSheet,
+        addSheetWithData, replaceAllSheets, replaceTabs, arrange, commitRename, deleteSheet, duplicateSheet, moveSheet]);
 }

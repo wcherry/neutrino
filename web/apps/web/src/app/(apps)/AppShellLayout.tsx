@@ -25,6 +25,7 @@ import {
   commandSpec,
   detectPlatform,
   formatChord,
+  installMenuKeys,
   keysFor,
   runCommandById,
   useCommands,
@@ -78,6 +79,7 @@ import { usePreferencesSync } from '@/lib/preferencesSync';
 import { preferences, usePreference, usePreferencesLoaded } from '@neutrino/preferences';
 import { readInstanceBrand } from '@/lib/instanceBrand';
 import { applyLayout, readLayout } from '@/lib/sidebarLayout';
+import { usePageTitle } from '@/lib/pageTitle';
 import shellStyles from './AppShellLayout.module.css';
 
 /** The editors, which get the editor frame in the new shell: no top bar, their title bar first. */
@@ -113,6 +115,8 @@ function toTopbarResult(hit: SearchHit): TopbarSearchResult {
 function notificationHref(n: NotificationItem): string | undefined {
   const payload = n.payload as Record<string, string>;
   const { resourceType, resourceId, mimeType, teamId } = payload;
+  if (n.eventType === 'event_invited') return '/calendar?invitations=1';
+  if (n.eventType.startsWith('event_')) return '/calendar';
   if (!resourceId) return undefined;
   // A key request is answered from the team's Files; an approved one opens the file.
   if (n.eventType === 'team_key_approved') return `/open/file/${encodeURIComponent(resourceId)}`;
@@ -180,6 +184,8 @@ const WelcomeWizard = dynamic<WelcomeWizardProps>(
 export function AppShellLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  usePageTitle(pathname);
+  useEffect(() => installMenuKeys(), []);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' });
@@ -502,6 +508,8 @@ export function AppShellLayout({ children }: { children: React.ReactNode }) {
       }
     }
     await offline.forgetOfflineFiles();
+    // While still signed in: the server has to be told.
+    await import('@/lib/push').then((m) => m.stopPush());
     await authApi.logout().catch(() => {});
     // Decrypted image bytes and this account's Attachments folder id are held
     // in module state, which outlives the route change.

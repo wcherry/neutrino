@@ -146,6 +146,19 @@ export function ShapePanel({ onAddShape, configOpen, onConfigOpenChange }: Shape
     setDragKey(key);
   }
 
+  /** Reordering without a pointer: past the neighbour that is shown, not one that is hidden. */
+  function handleGripKey(e: React.KeyboardEvent, key: string) {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const shown = orderedSections.map((s) => s.key);
+    const neighbour = shown[shown.indexOf(key) + (e.key === 'ArrowUp' ? -1 : 1)];
+    if (!neighbour) return;
+    const order = libs.libraryOrder.filter((k) => k !== key);
+    order.splice(order.indexOf(neighbour) + (e.key === 'ArrowUp' ? 0 : 1), 0, key);
+    libs.reorderLibraries(order);
+  }
+
   function handleGripDragEnd() {
     draggingSection.current = false;
     setDragKey(null);
@@ -204,8 +217,11 @@ export function ShapePanel({ onAddShape, configOpen, onConfigOpenChange }: Shape
           draggable
           onDragStart={(e) => handleGripDragStart(e, key)}
           onDragEnd={handleGripDragEnd}
-          title="Drag to reorder"
-          aria-label="Drag to reorder library"
+          onKeyDown={(e) => handleGripKey(e, key)}
+          role="button"
+          tabIndex={0}
+          title="Drag to reorder, or use the up and down arrow keys"
+          aria-label={`Move ${label}: up and down arrow keys`}
         >
           <GripVertical size={11} />
         </span>
@@ -287,8 +303,11 @@ export function ShapePanel({ onAddShape, configOpen, onConfigOpenChange }: Shape
                     draggable
                     onDragStart={(e) => handleGripDragStart(e, section.key)}
                     onDragEnd={handleGripDragEnd}
-                    title="Drag to reorder"
-                    aria-label="Drag to reorder library"
+                    onKeyDown={(e) => handleGripKey(e, section.key)}
+                    role="button"
+                    tabIndex={0}
+                    title="Drag to reorder, or use the up and down arrow keys"
+                    aria-label={`Move ${lib.name}: up and down arrow keys`}
                   >
                     <GripVertical size={11} />
                   </span>

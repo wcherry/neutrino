@@ -42,7 +42,7 @@
 
 .active {
   background-color: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   border-color: var(--color-accent);
 }
 

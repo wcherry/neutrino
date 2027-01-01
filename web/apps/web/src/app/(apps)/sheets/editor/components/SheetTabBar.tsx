@@ -53,7 +53,6 @@ type Props = {
     sheetColors: (string | null)[];
     setSheetColors: React.Dispatch<React.SetStateAction<(string | null)[]>>;
     activeSheetIndex: number;
-    dirtyRef: React.MutableRefObject<boolean>;
     onSwitchSheet: (index: number) => void;
     onAddSheet: () => void;
     onDeleteSheet: (index: number) => void;
@@ -68,7 +67,6 @@ export function SheetTabBar({
     sheetColors,
     setSheetColors,
     activeSheetIndex,
-    dirtyRef,
     onSwitchSheet,
     onAddSheet,
     onDeleteSheet,
@@ -196,7 +194,6 @@ export function SheetTabBar({
                                         title={color}
                                         onClick={() => {
                                             setSheetColors(prev => prev.map((c, i) => i === contextMenu.index ? color : c));
-                                            dirtyRef.current = true;
                                             setContextMenu(null);
                                         }}
                                     />
@@ -206,7 +203,6 @@ export function SheetTabBar({
                                     title="No color"
                                     onClick={() => {
                                         setSheetColors(prev => prev.map((c, i) => i === contextMenu.index ? null : c));
-                                        dirtyRef.current = true;
                                         setContextMenu(null);
                                     }}
                                 >✕</button>

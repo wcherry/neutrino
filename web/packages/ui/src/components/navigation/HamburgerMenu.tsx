@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Menu, ChevronRight } from 'lucide-react';
+import { focusFirstItem, useDismiss } from '@neutrino/commands';
 import styles from './HamburgerMenu.module.css';
 
 // ── Menu item types ───────────────────────────────────────────────────────
@@ -15,6 +16,15 @@ export type HamburgerMenuItem =
 
 function PanelItem({ item, onClose }: { item: HamburgerMenuItem; onClose: () => void }) {
   const [subOpen, setSubOpen] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const subRef = useRef<HTMLDivElement>(null);
+  /** Opened with a key, so the focus follows into it. */
+  const byKey = useRef(false);
+
+  useEffect(() => {
+    if (subOpen && byKey.current && subRef.current) focusFirstItem(subRef.current);
+    byKey.current = false;
+  }, [subOpen]);
 
   if (item.kind === 'separator') {
     return <div className={styles.sep} />;
@@ -23,14 +33,34 @@ function PanelItem({ item, onClose }: { item: HamburgerMenuItem; onClose: () => 
   if (item.kind === 'submenu') {
     return (
       <div
+        ref={rowRef}
         className={`${styles.item} ${styles.hasSubmenu}`}
+        role="menuitem"
+        tabIndex={-1}
+        aria-label={item.label}
+        aria-haspopup="menu"
+        aria-expanded={subOpen}
+        onClick={(e) => { if (!subRef.current?.contains(e.target as Node)) setSubOpen(true); }}
+        onKeyDown={(e) => {
+          const inside = !!subRef.current?.contains(e.target as Node);
+          if (!inside && (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ')) {
+            byKey.current = true;
+            if (subOpen && subRef.current) focusFirstItem(subRef.current);
+            setSubOpen(true);
+          } else if (inside && e.key === 'ArrowLeft') {
+            setSubOpen(false);
+            rowRef.current?.focus();
+          } else return;
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         onMouseEnter={() => setSubOpen(true)}
         onMouseLeave={() => setSubOpen(false)}
       >
         <span>{item.label}</span>
         <ChevronRight size={13} className={styles.submenuArrow} />
         {subOpen && (
-          <div className={styles.submenuPanel}>
+          <div ref={subRef} className={styles.submenuPanel} role="menu" aria-label={item.label}>
             {item.items.map((child, i) => (
               <PanelItem key={i} item={child} onClose={onClose} />
             ))}
@@ -42,6 +72,8 @@ function PanelItem({ item, onClose }: { item: HamburgerMenuItem; onClose: () => 
 
   return (
     <button
+      type="button"
+      role="menuitem"
       className={`${styles.item}${item.danger ? ` ${styles.danger}` : ''}`}
       disabled={item.disabled}
       onClick={() => { item.action(); onClose(); }}
@@ -65,6 +97,7 @@ export function HamburgerMenu({ items, 'data-tour': tour }: HamburgerMenuProps) 
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   const close = () => setOpen(false);
+  useDismiss(close, open);
 
   useEffect(() => {
     if (!open) return;
@@ -85,14 +118,14 @@ export function HamburgerMenu({ items, 'data-tour': tour }: HamburgerMenuProps) 
         title="Menu"
         aria-label="Open menu"
         aria-expanded={open}
-        aria-haspopup="true"
+        aria-haspopup="menu"
         data-tour={tour}
       >
         <Menu size={18} />
       </button>
 
       {open && (
-        <div className={styles.panel} role="menu">
+        <div className={styles.panel} role="menu" aria-label="Menu">
           {items.map((item, i) => (
             <PanelItem key={i} item={item} onClose={close} />
           ))}

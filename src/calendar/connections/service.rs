@@ -1,9 +1,10 @@
 use crate::calendar::connections::dto::{
     ConnectAppleRequest, ConnectYahooRequest, ConnectionResponse, ListConnectionsResponse, OAuthInitResponse,
-    TriggerSyncRequest,
+    TriggerSyncRequest, TwoWayResponse,
 };
 use crate::calendar::connections::model::{ConnectionRecord, NewConnectionRecord};
 use crate::calendar::connections::repository::ConnectionsRepository;
+use crate::calendar::connections::two_way::{self, engine, links};
 use crate::calendar::connections::{caldav, google, outlook};
 use crate::calendar::events::availability::Availability;
 use crate::calendar::events::model::NewEventRecord;
@@ -11,7 +12,8 @@ use crate::calendar::events::repository::EventsRepository;
 use crate::config::OAuthConfig;
 use crate::shared::{ApiError, AuthenticatedUser};
 use chrono::Utc;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 pub struct ConnectionsService {
@@ -19,6 +21,28 @@ pub struct ConnectionsService {
     events_repo: Arc<EventsRepository>,
     oauth: OAuthConfig,
     http: reqwest::Client,
+    google_api: String,
+    outlook_api: String,
+    /// One sync of an account at a time: two at once would each send the same new event.
+    running: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The sign-ins under way, by the `state` each was sent off with.
+    sign_ins: Mutex<HashMap<String, SignIn>>,
+}
+
+/// A sign-in at Google or Microsoft that a user started here.
+struct SignIn {
+    user_id: String,
+    started: std::time::Instant,
+    /// It was started to turn two-way sync on.
+    turn_on: bool,
+}
+
+/// How long somebody may take over a provider's consent screens.
+const SIGN_IN_TIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// The providers whose calendars sync both ways.
+fn two_way_available(provider: &str) -> bool {
+    matches!(provider, "google" | "outlook" | "apple" | "yahoo")
 }
 
 impl ConnectionsService {
@@ -32,7 +56,23 @@ impl ConnectionsService {
             events_repo,
             oauth,
             http: reqwest::Client::new(),
+            google_api: google::API.to_string(),
+            outlook_api: outlook::API.to_string(),
+            running: Mutex::default(),
+            sign_ins: Mutex::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_google_api(mut self, api: &str) -> Self {
+        self.google_api = api.to_string();
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_outlook_api(mut self, api: &str) -> Self {
+        self.outlook_api = api.to_string();
+        self
     }
 
     // ── List ─────────────────────────────────────────────────────────────────
@@ -46,6 +86,34 @@ impl ConnectionsService {
         Ok(ListConnectionsResponse { connections })
     }
 
+    // ── Signing in ────────────────────────────────────────────────────────────
+
+    /// The `state` to send a user off to a provider with. It comes back with them, and is what
+    /// shows that this user asked for the sign-in: an authorization code alone could be anybody's,
+    /// and would put their account where this user's events are read from and sent to.
+    pub(super) fn start_sign_in(&self, user_id: &str, turn_on: bool) -> String {
+        let state = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let mut under_way = self.sign_ins.lock().unwrap();
+        under_way.retain(|_, s| s.started.elapsed() < SIGN_IN_TIME);
+        under_way.insert(
+            state.clone(),
+            SignIn { user_id: user_id.to_string(), started: std::time::Instant::now(), turn_on },
+        );
+        state
+    }
+
+    /// The sign-in that `state` was made for, which must be `user_id`'s when that is known. Good
+    /// for one use.
+    fn finish_sign_in(&self, state: Option<&str>, user_id: Option<&str>) -> Result<SignIn, ApiError> {
+        self.sign_ins
+            .lock()
+            .unwrap()
+            .remove(state.unwrap_or_default())
+            .filter(|s| s.started.elapsed() < SIGN_IN_TIME)
+            .filter(|s| user_id.is_none_or(|id| id == s.user_id))
+            .ok_or_else(|| ApiError::bad_request("That sign-in has expired. Connect the account again"))
+    }
+
     // ── Google OAuth ──────────────────────────────────────────────────────────
 
     /// `origin` is the origin the browser reached us on; it decides the redirect
@@ -56,21 +124,41 @@ impl ConnectionsService {
         user_id: &str,
         origin: Option<&str>,
     ) -> Result<OAuthInitResponse, ApiError> {
-        let state = format!("{}:{}", user_id, Uuid::new_v4());
-        let redirect_uri = self.oauth.google_redirect_uri(origin);
-        let auth_url = google::build_auth_url(&self.oauth, &redirect_uri, &state)?;
+        // Signing in again to an account that syncs both ways has to allow both again.
+        let write = self
+            .repo
+            .find_by_user_provider(user_id, "google")?
+            .is_some_and(|c| c.two_way);
+        let auth_url = self.google_auth_url(user_id, origin, write, false)?;
         Ok(OAuthInitResponse { auth_url })
     }
 
+    fn google_auth_url(
+        &self,
+        user_id: &str,
+        origin: Option<&str>,
+        write: bool,
+        turn_on: bool,
+    ) -> Result<String, ApiError> {
+        let state = self.start_sign_in(user_id, turn_on);
+        let redirect_uri = self.oauth.google_redirect_uri(origin);
+        google::build_auth_url(&self.oauth, &redirect_uri, &state, write)
+    }
+
+    /// `user_id` is the caller's, when they are signed in; the redirect endpoint, which the browser
+    /// reaches with no JWT, goes by `state` alone.
     pub async fn connect_google(
         &self,
-        user: &AuthenticatedUser,
+        user_id: Option<&str>,
         origin: Option<&str>,
         code: &str,
+        state: Option<&str>,
     ) -> Result<ConnectionResponse, ApiError> {
+        let sign_in = self.finish_sign_in(state, user_id)?;
         let redirect_uri = self.oauth.google_redirect_uri(origin);
         let tokens = google::exchange_code(&self.oauth, &self.http, &redirect_uri, code).await?;
 
+        let can_write = google::can_write(&tokens);
         let email = google::fetch_user_email(&self.http, &tokens.access_token).await;
         let expires_at = tokens
             .expires_in
@@ -78,7 +166,7 @@ impl ConnectionsService {
 
         let record = NewConnectionRecord {
             id: Uuid::new_v4().to_string(),
-            user_id: user.user_id.clone(),
+            user_id: sign_in.user_id,
             provider: "google".to_string(),
             access_token: tokens.access_token,
             refresh_token: tokens.refresh_token,
@@ -88,6 +176,8 @@ impl ConnectionsService {
             updated_at: Utc::now().naive_utc(),
             email,
             caldav_url: None,
+            two_way: can_write && sign_in.turn_on,
+            can_write,
         };
 
         self.save(record)
@@ -95,29 +185,44 @@ impl ConnectionsService {
 
     // ── Outlook OAuth ─────────────────────────────────────────────────────────
 
-    /// As [`ConnectionsService::initiate_google`]. The caller's id goes in the
-    /// state so the redirect endpoint — which the browser reaches with no JWT —
-    /// still knows whose connection this is.
+    /// As [`ConnectionsService::initiate_google`].
     pub fn initiate_outlook(
         &self,
         user_id: &str,
         origin: Option<&str>,
     ) -> Result<OAuthInitResponse, ApiError> {
-        let state = format!("{}:{}", user_id, Uuid::new_v4());
-        let redirect_uri = self.oauth.outlook_redirect_uri(origin);
-        let auth_url = outlook::build_auth_url(&self.oauth, &redirect_uri, &state)?;
+        let write = self
+            .repo
+            .find_by_user_provider(user_id, "outlook")?
+            .is_some_and(|c| c.two_way);
+        let auth_url = self.outlook_auth_url(user_id, origin, write, false)?;
         Ok(OAuthInitResponse { auth_url })
+    }
+
+    fn outlook_auth_url(
+        &self,
+        user_id: &str,
+        origin: Option<&str>,
+        write: bool,
+        turn_on: bool,
+    ) -> Result<String, ApiError> {
+        let state = self.start_sign_in(user_id, turn_on);
+        let redirect_uri = self.oauth.outlook_redirect_uri(origin);
+        outlook::build_auth_url(&self.oauth, &redirect_uri, &state, write)
     }
 
     pub async fn connect_outlook(
         &self,
-        user: &AuthenticatedUser,
+        user_id: Option<&str>,
         origin: Option<&str>,
         code: &str,
+        state: Option<&str>,
     ) -> Result<ConnectionResponse, ApiError> {
+        let sign_in = self.finish_sign_in(state, user_id)?;
         let redirect_uri = self.oauth.outlook_redirect_uri(origin);
         let tokens = outlook::exchange_code(&self.oauth, &self.http, &redirect_uri, code).await?;
 
+        let can_write = outlook::can_write(&tokens);
         let email = outlook::fetch_user_email(&self.http, &tokens.access_token).await;
         let expires_at = tokens
             .expires_in
@@ -125,7 +230,7 @@ impl ConnectionsService {
 
         let record = NewConnectionRecord {
             id: Uuid::new_v4().to_string(),
-            user_id: user.user_id.clone(),
+            user_id: sign_in.user_id,
             provider: "outlook".to_string(),
             access_token: tokens.access_token,
             refresh_token: tokens.refresh_token,
@@ -135,6 +240,8 @@ impl ConnectionsService {
             updated_at: Utc::now().naive_utc(),
             email,
             caldav_url: None,
+            two_way: can_write && sign_in.turn_on,
+            can_write,
         };
 
         self.save(record)
@@ -165,6 +272,8 @@ impl ConnectionsService {
             updated_at: Utc::now().naive_utc(),
             email,
             caldav_url: Some(req.caldav_url),
+            two_way: false,
+            can_write: true,
         };
 
         self.save(record)
@@ -195,7 +304,7 @@ impl ConnectionsService {
         let token = caldav::encode_credentials(username, &password);
 
         // Listing the calendars is the check, and shows that a sync will find them.
-        caldav::find_calendars(&self.http, server, &token, caldav::yahoo_home(server, username))
+        caldav::find_account(&self.http, server, &token, caldav::yahoo_home(server, username))
             .await
             .map_err(|e| match e.code.as_ref() {
                 caldav::PASSWORD_REFUSED => ApiError::bad_request(
@@ -218,13 +327,29 @@ impl ConnectionsService {
             updated_at: now,
             email: Some(username.to_string()),
             caldav_url: Some(server.to_string()),
+            two_way: false,
+            can_write: true,
         })
     }
 
     /// Stores a new connection and makes the calendar its events will sync into. Made now rather
     /// than on the first sync so the account shows up at once, in the calendar list and in
     /// Settings, with a colour the user can change before any event has arrived.
-    fn save(&self, record: NewConnectionRecord) -> Result<ConnectionResponse, ApiError> {
+    ///
+    /// Signing in again to the same account leaves two-way sync as it was, and what was changed
+    /// here in the meantime is still sent. Anything known about a different account is forgotten:
+    /// its events must not be looked for, or deleted, in this one.
+    pub(super) fn save(&self, mut record: NewConnectionRecord) -> Result<ConnectionResponse, ApiError> {
+        let before = self.repo.find_by_user_provider(&record.user_id, &record.provider)?;
+        match before.filter(|b| same_account(b, &record)) {
+            Some(before) if before.two_way => {
+                record.two_way = record.can_write;
+                record.created_at = before.created_at;
+            }
+            _ => self.events_repo.transaction(|conn| {
+                links::drop_account(conn, &record.user_id, &record.provider)
+            })?,
+        }
         let saved = self.repo.upsert(record)?;
         self.events_repo
             .provider_calendar_id(&saved.user_id, &saved.provider)?;
@@ -238,7 +363,185 @@ impl ConnectionsService {
         user: &AuthenticatedUser,
         connection_id: &str,
     ) -> Result<(), ApiError> {
-        self.repo.delete(connection_id, &user.user_id)
+        let conn = self.repo.find_by_id(connection_id, &user.user_id)?;
+        self.repo.delete(connection_id, &user.user_id)?;
+        self.events_repo
+            .transaction(|db| links::drop_account(db, &conn.user_id, &conn.provider))
+    }
+
+    // ── Two-way sync ──────────────────────────────────────────────────────────
+
+    /// Turns two-way sync on or off. Without permission to change events, answers with where to
+    /// ask for it, and it is turned on when that comes back.
+    pub async fn set_two_way(
+        &self,
+        user: &AuthenticatedUser,
+        connection_id: &str,
+        enabled: bool,
+        origin: Option<&str>,
+    ) -> Result<TwoWayResponse, ApiError> {
+        let running = self.lock_for(connection_id);
+        let _one = running.lock().await;
+        let conn = self.repo.find_by_id(connection_id, &user.user_id)?;
+        if enabled && !two_way_available(&conn.provider) {
+            return Err(ApiError::bad_request("This account’s calendar can’t be synced both ways yet"));
+        }
+        if enabled && !conn.can_write {
+            let auth_url = match conn.provider.as_str() {
+                "outlook" => self.outlook_auth_url(&user.user_id, origin, true, true)?,
+                _ => self.google_auth_url(&user.user_id, origin, true, true)?,
+            };
+            return Ok(TwoWayResponse { connection: conn_to_response(conn), auth_url: Some(auth_url) });
+        }
+        if conn.two_way != enabled {
+            self.repo.set_two_way(&conn, enabled)?;
+        }
+        let conn = self.repo.find_by_id(connection_id, &user.user_id)?;
+        Ok(TwoWayResponse { connection: conn_to_response(conn), auth_url: None })
+    }
+
+    fn lock_for(&self, connection_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut running = self.running.lock().unwrap();
+        // Nobody holds these any more.
+        running.retain(|_, lock| Arc::strong_count(lock) > 1);
+        running.entry(connection_id.to_string()).or_default().clone()
+    }
+
+    /// Syncs one connection, after any sync of it already running. `None` if it has been
+    /// disconnected since `conn` was read.
+    async fn sync_alone(&self, conn: ConnectionRecord, only_send: bool) -> Result<Option<usize>, ApiError> {
+        let running = self.lock_for(&conn.id);
+        let _one = running.lock().await;
+        // The sync that was running may have changed its tokens and cursor.
+        let conn = match self.repo.find_by_id(&conn.id, &conn.user_id) {
+            Ok(conn) => conn,
+            Err(e) if e.status == 404 => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if only_send {
+            if !conn.two_way {
+                return Ok(None);
+            }
+            return self.sync_two_way(conn, true).await.map(Some);
+        }
+        self.sync_connection(conn).await.map(Some)
+    }
+
+    /// Sends changes made here a few seconds after they are made, for as long as the server runs.
+    /// It looks for changed events rather than being told of them, so that nothing that changes
+    /// an event has to know about this.
+    pub async fn run_sender(self: Arc<Self>) {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            self.send_changes().await;
+        }
+    }
+
+    pub(super) async fn send_changes(&self) {
+        let waiting = match self.repo.with_changes() {
+            Ok(waiting) => waiting,
+            Err(e) => return tracing::error!("Looking for calendar changes to send failed: {:?}", e),
+        };
+        for conn in waiting {
+            let (id, provider) = (conn.id.clone(), conn.provider.clone());
+            if let Err(e) = self.sync_alone(conn, true).await {
+                // Tried again by the next sweep, or after the next change.
+                tracing::warn!(connection_id = %id, "Sending changes to {} failed: {}", provider, e);
+            }
+        }
+    }
+
+    async fn sync_two_way(&self, conn: ConnectionRecord, only_send: bool) -> Result<usize, ApiError> {
+        // First, so that a failure isn't tried again every few seconds, and so that a change made
+        // while this runs is.
+        self.repo.set_pushed_at(&conn.id, Utc::now().naive_utc())?;
+        match conn.provider.as_str() {
+            "google" => {
+                let remote = two_way::google::Google {
+                    http: &self.http,
+                    api: &self.google_api,
+                    access_token: self.google_token(&conn).await?,
+                };
+                self.both_ways(conn, &remote, only_send).await
+            }
+            "outlook" => {
+                let remote = two_way::outlook::Outlook {
+                    http: &self.http,
+                    api: &self.outlook_api,
+                    access_token: self.outlook_token(&conn).await?,
+                    known: self.events_repo.read(|db| links::series_or_not(db, &conn.user_id, &conn.provider))?,
+                };
+                self.both_ways(conn, &remote, only_send).await
+            }
+            "apple" => self.caldav_both_ways::<two_way::caldav::Apple>(conn, only_send).await,
+            "yahoo" => self.caldav_both_ways::<two_way::caldav::Yahoo>(conn, only_send).await,
+            other => {
+                tracing::warn!("{} doesn't sync both ways", other);
+                Ok(0)
+            }
+        }
+    }
+
+    async fn caldav_both_ways<S: two_way::caldav::Server>(
+        &self,
+        conn: ConnectionRecord,
+        only_send: bool,
+    ) -> Result<usize, ApiError> {
+        let (server, home) = caldav_server(&conn);
+        let hrefs = self.events_repo.read(|db| links::hrefs(db, &conn.user_id, &conn.provider))?;
+        let emails = [caldav::decode_credentials(&conn.access_token).map(|(username, _)| username), conn.email.clone()];
+        let remote = two_way::caldav::CalDav::<S>::new(
+            &self.http,
+            server,
+            home,
+            conn.access_token.clone(),
+            emails.into_iter().flatten().collect(),
+            hrefs,
+        );
+        self.both_ways(conn, &remote, only_send).await
+    }
+
+    async fn both_ways<R: two_way::Remote>(
+        &self,
+        conn: ConnectionRecord,
+        remote: &R,
+        only_send: bool,
+    ) -> Result<usize, ApiError> {
+        let account = engine::Account {
+            calendar_id: self.events_repo.provider_calendar_id(&conn.user_id, &conn.provider)?,
+            user_id: conn.user_id.clone(),
+            provider: conn.provider.clone(),
+            connected_at: conn.created_at,
+        };
+        let mut cursor = conn.sync_cursor.clone();
+        let mut synced = 0;
+        let mut refused = None;
+        // With no cursor nothing has come in yet, and what is there has to be known first.
+        let mut read_first = !only_send || cursor.is_none();
+        // Again when something changed there in between. If it keeps changing, the next sync goes on.
+        for _ in 0..3 {
+            if read_first {
+                let pull = remote.pull(cursor.as_deref()).await?;
+                synced += engine::receive(&self.events_repo, &account, &pull)?;
+                if pull.cursor.is_some() {
+                    self.repo.update_sync_cursor(&conn.id, pull.cursor.clone())?;
+                    cursor = pull.cursor;
+                }
+            }
+            let sent = engine::send(&self.events_repo, remote, &account).await?;
+            synced += sent.synced;
+            refused = sent.refused.or(refused);
+            if !sent.behind {
+                break;
+            }
+            read_first = true;
+        }
+        if refused.is_some() || (synced > 0 && conn.write_error.is_some()) {
+            self.repo.set_write_error(&conn.id, refused.as_deref())?;
+        }
+        Ok(synced)
     }
 
     // ── Sync trigger ──────────────────────────────────────────────────────────
@@ -260,8 +563,8 @@ impl ConnectionsService {
         let mut failure = None;
         for conn in connections {
             let provider = conn.provider.clone();
-            match self.sync_connection(conn).await {
-                Ok(n) => total += n,
+            match self.sync_alone(conn, false).await {
+                Ok(n) => total += n.unwrap_or(0),
                 Err(e) => {
                     tracing::error!("{} sync error: {:?}", provider, e);
                     failure = Some(e);
@@ -286,8 +589,8 @@ impl ConnectionsService {
         for conn in self.repo.find_all()? {
             let (id, user_id, provider) =
                 (conn.id.clone(), conn.user_id.clone(), conn.provider.clone());
-            match self.sync_connection(conn).await {
-                Ok(n) => synced += n,
+            match self.sync_alone(conn, false).await {
+                Ok(n) => synced += n.unwrap_or(0),
                 Err(e) => {
                     failed += 1;
                     tracing::warn!(
@@ -306,6 +609,9 @@ impl ConnectionsService {
     // ── Internal sync ─────────────────────────────────────────────────────────
 
     async fn sync_connection(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
+        if conn.two_way {
+            return self.sync_two_way(conn, false).await;
+        }
         match conn.provider.as_str() {
             "google" => self.sync_google(conn).await,
             "outlook" => self.sync_outlook(conn).await,
@@ -317,7 +623,8 @@ impl ConnectionsService {
         }
     }
 
-    async fn sync_google(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
+    /// An access token that works, refreshed if it has to be.
+    async fn google_token(&self, conn: &ConnectionRecord) -> Result<String, ApiError> {
         let (access_token, new_expiry, new_refresh) = google::ensure_valid_token(
             &self.oauth,
             &self.http,
@@ -331,26 +638,27 @@ impl ConnectionsService {
             self.repo.update_tokens(
                 &conn.id,
                 access_token.clone(),
-                new_refresh.or(conn.refresh_token),
+                new_refresh.or(conn.refresh_token.clone()),
                 new_expiry.or(conn.expires_at),
             )?;
         }
+        Ok(access_token)
+    }
 
-        let (events, next_cursor) = match google::fetch_events(
-            &self.http,
-            &access_token,
-            conn.sync_cursor.as_deref(),
-        )
-        .await
-        {
-            Ok(r) => r,
-            Err(e) if e.to_string().contains("sync token expired") => {
-                // Reset cursor and do full sync
-                self.repo.update_sync_cursor(&conn.id, None)?;
-                google::fetch_events(&self.http, &access_token, None).await?
-            }
-            Err(e) => return Err(e),
-        };
+    async fn sync_google(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
+        let access_token = self.google_token(&conn).await?;
+        let fetch = |cursor| google::fetch_events(&self.http, &self.google_api, &access_token, cursor, true);
+        let google::Fetched { events, next_sync_token: next_cursor, window } =
+            match fetch(conn.sync_cursor.as_deref()).await {
+                Ok(r) => r,
+                Err(e) if e.code == google::SYNC_TOKEN_EXPIRED => {
+                    // Reset cursor and do full sync
+                    self.repo.update_sync_cursor(&conn.id, None)?;
+                    fetch(None).await?
+                }
+                Err(e) => return Err(e),
+            };
+        let present: std::collections::HashSet<String> = events.iter().map(|e| e.id.clone()).collect();
 
         tracing::info!(
             "Google sync: {} events for user {}",
@@ -371,10 +679,10 @@ impl ConnectionsService {
                 continue;
             }
 
-            let Some((start, all_day)) = google::parse_google_dt(&ev.start) else {
+            let Some((start, all_day)) = ev.start.as_ref().and_then(google::parse_google_dt) else {
                 continue;
             };
-            let Some((end, _)) = google::parse_google_dt(&ev.end) else {
+            let Some((end, _)) = ev.end.as_ref().and_then(google::parse_google_dt) else {
                 continue;
             };
 
@@ -417,6 +725,18 @@ impl ConnectionsService {
             count += 1;
         }
 
+        // Read in full, whatever isn't there has been deleted: while a sync token had expired, or
+        // as the one event for a series that two-way sync kept.
+        if let Some(window) = window {
+            self.events_repo.delete_missing_from_sync(
+                &conn.user_id,
+                "google",
+                conn.created_at,
+                window,
+                &present,
+            )?;
+        }
+
         if next_cursor.is_some() {
             self.repo.update_sync_cursor(&conn.id, next_cursor)?;
         }
@@ -424,13 +744,15 @@ impl ConnectionsService {
         Ok(count)
     }
 
-    async fn sync_outlook(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
+    /// An access token that works, refreshed if it has to be.
+    async fn outlook_token(&self, conn: &ConnectionRecord) -> Result<String, ApiError> {
         let (access_token, new_expiry, new_refresh) = outlook::ensure_valid_token(
             &self.oauth,
             &self.http,
             &conn.access_token,
             conn.refresh_token.as_deref(),
             conn.expires_at,
+            conn.can_write,
         )
         .await?;
 
@@ -438,13 +760,17 @@ impl ConnectionsService {
             self.repo.update_tokens(
                 &conn.id,
                 access_token.clone(),
-                new_refresh.or(conn.refresh_token),
+                new_refresh.or(conn.refresh_token.clone()),
                 new_expiry.or(conn.expires_at),
             )?;
         }
+        Ok(access_token)
+    }
 
-        let (events, next_cursor) =
-            outlook::fetch_events(&self.http, &access_token, conn.sync_cursor.as_deref()).await?;
+    async fn sync_outlook(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
+        let access_token = self.outlook_token(&conn).await?;
+        let outlook::Fetched { events, next_link: next_cursor, window } =
+            outlook::fetch_events(&self.http, &self.outlook_api, &access_token, conn.sync_cursor.as_deref()).await?;
 
         tracing::info!(
             "Outlook sync: {} events for user {}",
@@ -457,6 +783,7 @@ impl ConnectionsService {
             .provider_calendar_id(&conn.user_id, "outlook")?;
         let now = Utc::now().naive_utc();
         let mut count = 0usize;
+        let present: std::collections::HashSet<String> = events.iter().map(|e| e.id.clone()).collect();
         for ev in events {
             if outlook::is_removed(&ev) {
                 self.events_repo
@@ -465,10 +792,10 @@ impl ConnectionsService {
                 continue;
             }
 
-            let Some(start) = outlook::parse_outlook_dt(&ev.start) else {
+            let Some(start) = ev.start.as_ref().and_then(outlook::parse_outlook_dt) else {
                 continue;
             };
-            let Some(end) = outlook::parse_outlook_dt(&ev.end) else {
+            let Some(end) = ev.end.as_ref().and_then(outlook::parse_outlook_dt) else {
                 continue;
             };
 
@@ -500,6 +827,17 @@ impl ConnectionsService {
             count += 1;
         }
 
+        // As for Google.
+        if let Some(window) = window {
+            self.events_repo.delete_missing_from_sync(
+                &conn.user_id,
+                "outlook",
+                conn.created_at,
+                window,
+                &present,
+            )?;
+        }
+
         if next_cursor.is_some() {
             self.repo.update_sync_cursor(&conn.id, next_cursor)?;
         }
@@ -508,17 +846,8 @@ impl ConnectionsService {
     }
 
     async fn sync_caldav(&self, conn: ConnectionRecord) -> Result<usize, ApiError> {
-        let yahoo = conn.provider == "yahoo";
-        let server = conn.caldav_url.as_deref().unwrap_or(if yahoo {
-            caldav::YAHOO_URL
-        } else {
-            caldav::ICLOUD_URL
-        });
-        let home = caldav::decode_credentials(&conn.access_token)
-            .filter(|_| yahoo)
-            .and_then(|(username, _)| caldav::yahoo_home(server, &username));
-
-        let fetched = caldav::fetch_events(&self.http, server, &conn.access_token, home).await?;
+        let (server, home) = caldav_server(&conn);
+        let fetched = caldav::fetch_events(&self.http, &server, &conn.access_token, home).await?;
 
         tracing::info!(
             "{} CalDAV sync: {} events for user {}",
@@ -691,12 +1020,37 @@ fn caldav_records(
 
 // ── Helper ────────────────────────────────────────────────────────────────────
 
+/// A CalDAV account's server, and where to look for its calendars if the server doesn't say.
+fn caldav_server(conn: &ConnectionRecord) -> (String, Option<url::Url>) {
+    let yahoo = conn.provider == "yahoo";
+    let default = if yahoo { caldav::YAHOO_URL } else { caldav::ICLOUD_URL };
+    let server = conn.caldav_url.clone().unwrap_or_else(|| default.to_string());
+    let home = caldav::decode_credentials(&conn.access_token)
+        .filter(|_| yahoo)
+        .and_then(|(username, _)| caldav::yahoo_home(&server, &username));
+    (server, home)
+}
+
+/// Whether `new` signs in to the account that `old` did. When that can't be told, it doesn't.
+fn same_account(old: &ConnectionRecord, new: &NewConnectionRecord) -> bool {
+    let who = |token: &str, email: &Option<String>| match caldav::decode_credentials(token) {
+        Some((username, _)) if matches!(new.provider.as_str(), "apple" | "yahoo") => Some(username),
+        _ => email.clone(),
+    };
+    let old_one = who(&old.access_token, &old.email);
+    old_one.is_some() && old_one == who(&new.access_token, &new.email)
+}
+
 fn conn_to_response(r: ConnectionRecord) -> ConnectionResponse {
+    let two_way_available = two_way_available(&r.provider);
     ConnectionResponse {
         id: r.id,
         provider: r.provider,
         email: r.email,
         caldav_url: r.caldav_url,
+        two_way: r.two_way,
+        two_way_available,
+        write_error: r.write_error,
         expires_at: r
             .expires_at
             .map(|dt| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
@@ -757,6 +1111,8 @@ mod tests {
             updated_at: now,
             email: None,
             caldav_url: None,
+            two_way: false,
+            can_write: true,
         }
     }
 

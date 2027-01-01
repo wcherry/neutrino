@@ -20,7 +20,7 @@
   left: 50%;
   transform: translateX(-50%);
   background-color: var(--color-accent);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   padding: var(--space-2) var(--space-5);
   border-radius: var(--radius-full, 9999px);
   font-size: var(--font-size-sm);

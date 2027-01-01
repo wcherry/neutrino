@@ -260,12 +260,12 @@ export function AccountMenu({
       <button
         type="button"
         className={styles.avatar}
-        aria-label="Account"
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={() => setOpen((v) => !v)}
       >
-        <Avatar name={user.name} src={user.avatarSrc} size="sm" />
+        <span aria-hidden="true"><Avatar name={user.name} src={user.avatarSrc} size="sm" /></span>
+        <span className="u-sr-only">Account</span>
       </button>
       {presence.mounted && (
         <div

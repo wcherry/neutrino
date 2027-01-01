@@ -42,7 +42,7 @@
 .tabActive,
 .tabActive:hover {
   background: var(--screen-selected-bg, var(--color-accent));
-  color: var(--screen-selected-fg, var(--palette-gray-100));
+  color: var(--screen-selected-fg, var(--color-text-on-accent));
 }
 
 .tab:focus-visible {
