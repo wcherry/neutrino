@@ -122,8 +122,9 @@ export default function ResetPasswordPage() {
         {link.kind === 'done' && (
           <>
             <p className={styles.sub}>
-              Your password has been reset and every device has been signed out. Sign in with the
-              new password to continue.
+              Your password has been reset and every device has been signed out. App passwords,
+              access tokens and connected apps have stopped working too: set up the ones you use
+              again in Settings. Sign in with the new password to continue.
             </p>
             <Link href="/sign-in" className={`${styles.submit} ${styles.linkButton}`}>
               Sign in
