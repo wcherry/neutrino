@@ -14,6 +14,7 @@ import React, { useCallback, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { FileArchive, FolderUp, Files, Package } from 'lucide-react';
 import { Button, Spinner } from '@neutrino/ui';
+import { usePreference } from '@neutrino/preferences';
 import {
   CLOUD_EXPORT_PROVIDERS,
   cloudExportProvider,
@@ -22,6 +23,7 @@ import {
   type CloudProviderId,
   type PickedFile,
 } from '@/lib/localImport';
+import { FolderPickNote } from './FolderPickNote';
 import styles from './LocalImport.module.css';
 
 export interface LocalImportSourcesProps {
@@ -56,6 +58,8 @@ export function LocalImportSources({
   const [providerId, setProviderId] = useState<CloudProviderId>('nextcloud');
   const provider = cloudExportProvider(providerId);
   const [dragging, setDragging] = useState(false);
+  const [noteDismissed, setNoteDismissed] = usePreference('import.folderNoteDismissed');
+  const [noteOpen, setNoteOpen] = useState(false);
   const id = useId();
   const computerHeading = `${id}-computer`;
   const googleHeading = `${id}-google`;
@@ -116,15 +120,17 @@ export function LocalImportSources({
             </div>
           ) : (
             <>
+              <FolderUp size={28} aria-hidden="true" className={styles.dropIcon} />
+              <p className={styles.dropTitle}>Drag folders here</p>
               <p className={styles.dropText}>
-                Drop folders here or choose them. We look first, then you choose where each kind of file goes.
+                We look first, then you choose where each kind of file goes. Nothing is uploaded before that.
               </p>
               <div className={styles.pickButtons}>
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   icon={<FolderUp size={14} aria-hidden="true" />}
-                  onClick={() => folderInput.current?.click()}
+                  onClick={() => (noteDismissed ? folderInput.current?.click() : setNoteOpen(true))}
                   disabled={disabled}
                 >
                   Choose folders
@@ -165,6 +171,15 @@ export function LocalImportSources({
             onChange={fromInput}
           />
         </div>
+        <FolderPickNote
+          open={noteOpen}
+          onClose={() => setNoteOpen(false)}
+          onContinue={(dontShowAgain) => {
+            setNoteOpen(false);
+            if (dontShowAgain) setNoteDismissed(true);
+            folderInput.current?.click();
+          }}
+        />
       </section>
 
       {showTakeout && (

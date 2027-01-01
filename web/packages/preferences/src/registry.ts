@@ -82,6 +82,7 @@ export interface PreferenceValues {
   'photos.autoFaceDetect': boolean;
   'drawing.brush': Record<string, unknown> | null;
   'search.syncDisabled': boolean;
+  'import.folderNoteDismissed': boolean;
   'keyboard.preset': 'neutrino' | 'google' | 'microsoft';
   /** Command id → chords; see @neutrino/commands `sanitizeBindings`. */
   'keyboard.bindings': Record<string, string[]> | null;
