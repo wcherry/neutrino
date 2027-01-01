@@ -9,7 +9,7 @@ use crate::drive::storage::{
     dto::{
         parse_import_timestamp, AutosaveMetadata, CoverThumbnailResponse, CreateFileRequest, DocFileMetadataResponse,
         FileMetadataResponse, FileOrderField, FileVersionResponse, ImportMetadataRequest,
-        ListFilesResponse, ListVersionsResponse, QuotaResponse, ReadableThumbnailsResponse, SaveVersionRequest,
+        ListFilesResponse, ListVersionsResponse, QuotaResponse, ReadableThumbnailsResponse, FindImportsRequest, FindImportsResponse, ImportedFile, SaveVersionRequest,
         UpdateVersionLabelRequest, VersionOrderField, ZipContentsResponse, ZipEntry,
         ZipEntryOrderField,
     },
@@ -880,6 +880,33 @@ pub async fn list_readable_thumbnails(
     Ok(web::Json(ReadableThumbnailsResponse { file_ids }))
 }
 
+/// Which of these the caller has uploaded already.
+///
+/// The server can't compare encrypted files, so an app that backs up photos names where each came
+/// from (`photo-sync:<the photo's ID on the device>`) and asks before uploading. It keeps the
+/// Drive and Photos apps on one phone from both sending the same photo, and lets an app pick up
+/// an upload that finished after it was closed.
+#[utoipa::path(
+    post,
+    path = "/api/v1/drive/imported-files/find",
+    request_body = FindImportsRequest,
+    responses(
+        (status = 200, description = "Those that were found", body = FindImportsResponse),
+        (status = 400, description = "More than 500 sources"),
+    ),
+    security(("bearer_auth" = [])),
+    tag = "storage"
+)]
+#[post("/imported-files/find")]
+pub async fn find_imported_files(
+    state: web::Data<StorageApiState>,
+    user: AuthenticatedUser,
+    body: web::Json<FindImportsRequest>,
+) -> Result<web::Json<FindImportsResponse>, ApiError> {
+    let files = state.storage_service.find_imports(&user.user_id, &body.import_sources)?;
+    Ok(web::Json(FindImportsResponse { files }))
+}
+
 #[derive(serde::Deserialize)]
 pub struct SetThumbnailQuery {
     #[serde(default)]
@@ -1604,6 +1631,7 @@ pub fn configure(conf: &mut web::ServiceConfig) {
         .service(get_file_thumbnail)
         .service(set_file_thumbnail)
         .service(list_readable_thumbnails)
+        .service(find_imported_files)
         .service(zip_contents)
         .service(download_file)
         .service(get_quota)
@@ -1621,11 +1649,14 @@ pub fn configure(conf: &mut web::ServiceConfig) {
 #[openapi(
     paths(
         upload_file, create_file_record, set_import_metadata, get_file_info, list_files, get_file_metadata,
-        preview_file, get_file_thumbnail, set_file_thumbnail, list_readable_thumbnails, zip_contents, download_file, get_quota, autosave_file, save_version,
+        preview_file, get_file_thumbnail, set_file_thumbnail, list_readable_thumbnails, find_imported_files, zip_contents, download_file, get_quota, autosave_file, save_version,
         list_versions, get_version, update_version_label, restore_version, download_version, delete_version,
     ),
     components(schemas(
         CoverThumbnailResponse,
+        FindImportsRequest,
+        FindImportsResponse,
+        ImportedFile,
         FileMetadataResponse,
         FileOrderField,
         ListFilesResponse,

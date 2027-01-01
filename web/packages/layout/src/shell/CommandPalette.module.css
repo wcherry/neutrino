@@ -97,6 +97,10 @@
   color: var(--selected-fg);
 }
 
+.row[data-active] .meta {
+  color: var(--text-2);
+}
+
 .icon {
   flex: 0 0 auto;
   display: inline-flex;

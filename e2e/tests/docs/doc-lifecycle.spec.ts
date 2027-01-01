@@ -32,7 +32,7 @@ async function createDocViaFAB(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Document' }).click();
   await expect(page).toHaveURL(/\/docs\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Docs' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Docs', exact: true })).toBeVisible({ timeout: 10_000 });
 }
 
 test.describe('Documents lifecycle', () => {
@@ -45,7 +45,7 @@ test.describe('Documents lifecycle', () => {
     await expect(page.getByRole('menuitem', { name: 'Document' })).toBeVisible({ timeout: 5_000 });
     await page.getByRole('menuitem', { name: 'Document' }).click();
     await expect(page).toHaveURL(/\/docs\/editor\/?\?id=/, { timeout: 15_000 });
-    await expect(page.getByRole('button', { name: 'Docs' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Docs', exact: true })).toBeVisible({ timeout: 10_000 });
   });
 
   // ── Full create → rename → back → list ──────────────────────────────────────
@@ -70,7 +70,7 @@ test.describe('Documents lifecycle', () => {
     await titleSaved;
 
     // Click the back button to return to Drive
-    await page.getByRole('button', { name: 'Docs' }).click();
+    await page.getByRole('button', { name: 'Docs', exact: true }).click();
     await expect(page).toHaveURL(/\/drive/, { timeout: 10_000 });
 
     // The renamed document should appear in the drive file list. Drive lists

@@ -78,7 +78,7 @@ test.describe('Docs version history', () => {
     await openNewDoc(page);
 
     await openViewSubmenu(page);
-    await page.getByRole('menu').getByRole('button', { name: /^Version history/ }).click();
+    await page.getByRole('menu').getByRole('menuitem', { name: /^Version history/ }).click();
 
     // States only the VersionHistoryPanel renders. A document created a moment
     // ago already has a version — its current content *is* version 1 since
@@ -108,7 +108,7 @@ test.describe('Docs version history', () => {
 
     // Open version history
     await openViewSubmenu(page);
-    await page.getByRole('menu').getByRole('button', { name: /^Version history/ }).click();
+    await page.getByRole('menu').getByRole('menuitem', { name: /^Version history/ }).click();
 
     // Panel should now show the saved version. The newest version (idx=0) shows
     // a "Current" badge instead of a "Restore" button, so check for either.
@@ -134,7 +134,7 @@ test.describe('Docs version history', () => {
     await editor.pressSequentially(' and more');
 
     await openViewSubmenu(page);
-    await page.getByRole('menu').getByRole('button', { name: /^Version history/ }).click();
+    await page.getByRole('menu').getByRole('menuitem', { name: /^Version history/ }).click();
     await page.getByRole('button', { name: /compare/i }).first().click();
     await expect(page.locator('ins')).toHaveText(/and more/, { timeout: 10_000 });
     await expect(page.getByText('This version could not be read.')).toHaveCount(0);
@@ -145,7 +145,7 @@ test.describe('Docs version history', () => {
     await openNewDoc(page);
 
     await openViewSubmenu(page);
-    await page.getByRole('menu').getByRole('button', { name: /^Version history/ }).click();
+    await page.getByRole('menu').getByRole('menuitem', { name: /^Version history/ }).click();
 
     await expect(panelState(page)).toBeVisible({ timeout: 10_000 });
 
@@ -162,7 +162,7 @@ test.describe('Docs comments panel', () => {
     await openNewDoc(page);
 
     await openViewSubmenu(page);
-    await page.getByRole('menu').getByRole('button', { name: /^Comments/ }).click();
+    await page.getByRole('menu').getByRole('menuitem', { name: /^Comments/ }).click();
 
     // CommentsPanel renders a textarea for new comments
     await expect(
@@ -175,7 +175,7 @@ test.describe('Docs comments panel', () => {
     await openNewDoc(page);
 
     await openViewSubmenu(page);
-    await page.getByRole('menu').getByRole('button', { name: /^Comments/ }).click();
+    await page.getByRole('menu').getByRole('menuitem', { name: /^Comments/ }).click();
 
     const textarea = page.getByPlaceholder('Add a comment… (use @name to mention)');
     await expect(textarea).toBeVisible({ timeout: 10_000 });
@@ -193,7 +193,7 @@ test.describe('Docs comments panel', () => {
     await openNewDoc(page);
 
     await openViewSubmenu(page);
-    await page.getByRole('menu').getByRole('button', { name: /^Comments/ }).click();
+    await page.getByRole('menu').getByRole('menuitem', { name: /^Comments/ }).click();
 
     await expect(
       page.getByPlaceholder('Add a comment… (use @name to mention)'),

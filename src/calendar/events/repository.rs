@@ -40,6 +40,10 @@ impl EventsRepository {
         conn.immediate_transaction(f)
     }
 
+    pub fn read<T>(&self, f: impl FnOnce(&mut SqliteConnection) -> Result<T, ApiError>) -> Result<T, ApiError> {
+        f(&mut *self.get_conn()?)
+    }
+
     pub fn find_by_user(
         &self,
         user_id: &str,
@@ -245,6 +249,55 @@ impl EventsRepository {
         Ok(())
     }
 
+    /// Soft-deletes the events a complete sync should have returned and didn't, given the ids it
+    /// did return (`present`). Returns how many went.
+    ///
+    /// Only rows a sync has touched since `connected_at` are considered. Every sync touches every
+    /// row it returns, so that leaves out what an account the user has since disconnected put here.
+    /// Rows the sync may not have been asked for are left alone too: anything outside `window`, and
+    /// a series from before it whose rule comes to an end.
+    pub fn delete_missing_from_sync(
+        &self,
+        user_id: &str,
+        source: &str,
+        connected_at: NaiveDateTime,
+        window: (NaiveDateTime, NaiveDateTime),
+        present: &std::collections::HashSet<String>,
+    ) -> Result<usize, ApiError> {
+        // A day in from each end, so a time zone can't put an event on the wrong side.
+        let (from, until) = (
+            window.0 + chrono::Duration::days(1),
+            window.1 - chrono::Duration::days(1),
+        );
+        let now = chrono::Utc::now().naive_utc();
+        self.transaction(|conn| {
+            let rows = events::table
+                .filter(events::user_id.eq(user_id).and(events::source.eq(source)))
+                .filter(events::deleted_at.is_null())
+                .filter(events::updated_at.ge(connected_at))
+                .select(EventRecord::as_select())
+                .load(conn)?;
+            let gone: Vec<String> = rows
+                .into_iter()
+                .filter(|e| e.external_id.as_ref().is_some_and(|id| !present.contains(id)))
+                .filter(|e| {
+                    let endless = e
+                        .recurrence_rule
+                        .as_ref()
+                        .is_some_and(|r| !r.contains("UNTIL=") && !r.contains("COUNT="));
+                    e.start_time < until && (endless || e.end_time > from)
+                })
+                .map(|e| e.id)
+                .collect();
+            for ids in gone.chunks(500) {
+                diesel::update(events::table.filter(events::id.eq_any(ids)))
+                    .set((events::deleted_at.eq(Some(now)), events::updated_at.eq(now)))
+                    .execute(conn)?;
+            }
+            Ok(gone.len())
+        })
+    }
+
     /// Every row of `user_id`'s, live or deleted, changed at or after `since`, oldest first. At or
     /// after rather than after: timestamps are to the second, and an edit in the same second as
     /// the last read must not be missed. Clients apply changes idempotently.
@@ -269,11 +322,19 @@ impl EventsRepository {
     /// Removes rows deleted before `cutoff` for good. Returns how many went.
     pub fn purge_deleted_before(&self, cutoff: NaiveDateTime) -> Result<usize, ApiError> {
         let mut conn = self.get_conn()?;
-        diesel::delete(events::table.filter(events::deleted_at.lt(cutoff)))
+        // Their guests were told long ago.
+        diesel::sql_query(
+            "DELETE FROM event_invitations WHERE event_id IN (SELECT id FROM events WHERE deleted_at < ?)",
+        )
+        .bind::<diesel::sql_types::Timestamp, _>(cutoff)
+        .execute(&mut conn)?;
+        let purged = diesel::delete(events::table.filter(events::deleted_at.lt(cutoff)))
             .execute(&mut conn)
             .map_err(|e| {
                 tracing::error!("DB purge deleted events error: {:?}", e);
                 ApiError::internal("Database error")
-            })
+            })?;
+        crate::calendar::connections::two_way::links::purge(&mut conn)?;
+        Ok(purged)
     }
 }

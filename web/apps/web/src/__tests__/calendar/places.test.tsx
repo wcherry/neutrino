@@ -190,7 +190,7 @@ describe('Smart Add @place', () => {
     expect(screen.getByText(/Home · reminds on arrival/)).toBeInTheDocument();
     fireEvent.keyDown(screen.getByLabelText('Add a task'), { key: 'Enter' });
     await waitFor(() => expect(props.onCreateTask).toHaveBeenCalled());
-    expect(props.onCreateTask.mock.calls[0][0]).toMatchObject({ title: 'Water plants', location: 'home', geoPlaceId: 'home' });
+    expect(vi.mocked(props.onCreateTask).mock.calls[0][0]).toMatchObject({ title: 'Water plants', location: 'home', geoPlaceId: 'home' });
     expect(props.geocoder).not.toHaveBeenCalled();
   });
 
@@ -198,7 +198,7 @@ describe('Smart Add @place', () => {
     const props = renderSidebar();
     type('Buy milk @Safeway');
     await waitFor(() => expect(props.onCreateTask).toHaveBeenCalled());
-    expect(props.onCreateTask.mock.calls[0][0]).not.toHaveProperty('geoPlaceId');
+    expect(vi.mocked(props.onCreateTask).mock.calls[0][0]).not.toHaveProperty('geoPlaceId');
     const offer = await screen.findByTestId('place-offer');
     expect(offer).toHaveTextContent('Remind you when you arrive at Safeway?');
     expect(props.onSetGeofence).not.toHaveBeenCalled();
@@ -222,7 +222,7 @@ describe('Smart Add @place', () => {
     const props = renderSidebar({ geocoder: vi.fn(async () => []) });
     type('Call @Ho');
     await waitFor(() => expect(props.geocoder).toHaveBeenCalledWith('Ho'));
-    expect(props.onCreateTask.mock.calls[0][0]).not.toHaveProperty('geoPlaceId');
+    expect(vi.mocked(props.onCreateTask).mock.calls[0][0]).not.toHaveProperty('geoPlaceId');
     expect(screen.queryByTestId('place-offer')).toBeNull();
   });
 });

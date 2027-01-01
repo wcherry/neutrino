@@ -1,9 +1,10 @@
 /** A document's stored `.docx`: reading it, with the live state to go on from. */
 
 import type { Schema } from '@tiptap/pm/model';
-import { driveDownloadVersionBytes, driveReadBytes, storageApi, type FileInfo } from '@/lib/api';
+import { driveDownloadVersionBytes, type FileInfo } from '@/lib/api';
 import { measurePhase } from '@neutrino/utils';
 import { decryptFile } from '@neutrino/e2e-crypto';
+import { serverSource, type FileSource } from '@/lib/offlineFiles';
 import type { LayoutMeta } from '@/lib/docBody';
 import { readLiveFile, UnreadableFile, type LiveFile } from '@/lib/liveFile';
 import { looksLikeOoxml, readLiveState, readNeutrinoModel } from '@/lib/ooxmlContainer';
@@ -44,24 +45,19 @@ async function readModel(bytes: Uint8Array): Promise<{ doc: object; meta: Partia
 const metaOf = (info: FileInfo): DocMeta => ({ ...info, canEdit: ['owner', 'editor'].includes(info.yourRole ?? 'owner') });
 
 /**
- * Read a document and the live state to go on from (`readLiveFile`). `first` is its metadata when
- * that has just been read. Throws `UnreadableFile` rather than answer with a blank document.
+ * Read a document and the live state to go on from (`readLiveFile`), and any edits `source` holds that
+ * it does not have yet. Throws `UnreadableFile` rather than answer with a blank document.
  */
 export async function readDocFile(
   docId: string,
   dek: Uint8Array | null,
   schema: () => Promise<Schema>,
-  first?: () => Promise<FileInfo>,
+  source: FileSource = serverSource(docId),
 ): Promise<DocFile> {
-  let info = first;
   const { file } = await readLiveFile({
-    meta: async () => {
-      const read = info ?? (() => storageApi.getFileInfo(docId));
-      info = undefined;
-      return metaOf(await read());
-    },
-    body: async () => {
-      const { bytes, wasPlaintext } = await readPackage(await measurePhase('doc:fetch', () => driveReadBytes(docId)), dek);
+    meta: async () => metaOf(await source.info()),
+    body: async (meta) => {
+      const { bytes, wasPlaintext } = await readPackage(await measurePhase('doc:fetch', () => source.bytes(meta)), dek);
       return { bytes, wasPlaintext, stamp: await readLiveState(bytes) };
     },
     seed: async ({ bytes }) => {
@@ -74,7 +70,12 @@ export async function readDocFile(
       }
     },
   });
-  return file;
+  if (!source.unsent) return file;
+  const unsent = await readLiveState((await readPackage(source.unsent.bytes, dek)).bytes);
+  if (!unsent) throw new UnreadableFile('not-a-document');
+  return unsent.epoch === file.epoch
+    ? { ...file, unsent: unsent.state }
+    : { ...file, state: unsent.state, epoch: unsent.epoch, seq: unsent.seq, detached: true };
 }
 
 /** What a document said in one of its saved versions. */

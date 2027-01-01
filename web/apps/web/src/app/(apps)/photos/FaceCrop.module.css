@@ -1,0 +1,14 @@
+.window {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
+}
+
+.picture {
+  position: absolute;
+  max-width: none;
+}

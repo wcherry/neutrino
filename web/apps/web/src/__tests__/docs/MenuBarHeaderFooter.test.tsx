@@ -37,7 +37,10 @@ vi.mock('@neutrino/ui', () => ({
   ModalBody: () => null,
 }));
 
-import { HamburgerMenu } from '../../app/(apps)/docs/editor/MenuBar';
+import { HamburgerMenu as FullHamburgerMenu } from '../../app/(apps)/docs/editor/MenuBar';
+
+/** The menu with only the handlers a test is about. */
+const HamburgerMenu = FullHamburgerMenu as React.ComponentType<Partial<React.ComponentProps<typeof FullHamburgerMenu>>>;
 
 function menu(label: string): Item[] {
   const found = captured.find(i => i.label === label);
@@ -45,10 +48,12 @@ function menu(label: string): Item[] {
   return found.items;
 }
 
+const offline = { kept: false, busy: false, toggle: vi.fn() };
+
 describe('MenuBar — Header & footer entry', () => {
   it('is in the Format menu, and calls back when chosen', () => {
     const onHeaderFooter = vi.fn();
-    render(<HamburgerMenu editor={null} onHeaderFooter={onHeaderFooter} />);
+    render(<HamburgerMenu offline={offline} editor={null} onHeaderFooter={onHeaderFooter} />);
 
     const entry = menu('Format').find(i => i.label === 'Header & footer…');
     expect(entry).toBeDefined();
@@ -58,7 +63,7 @@ describe('MenuBar — Header & footer entry', () => {
   });
 
   it('carries watermark and theme alongside it', () => {
-    render(<HamburgerMenu editor={null} />);
+    render(<HamburgerMenu offline={offline} editor={null} />);
     const labels = menu('Format').map(i => i.label);
 
     expect(labels).toContain('Header & footer…');

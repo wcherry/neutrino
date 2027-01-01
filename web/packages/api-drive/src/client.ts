@@ -718,6 +718,8 @@ export interface AutosaveTransport {
    * is lost roughly whenever the browser wins the race.
    */
   keepalive?: boolean;
+  /** Told the encrypted bytes before they are sent, for a caller that keeps them if sending fails. */
+  onSealed?: (cipherBytes: Uint8Array) => void;
 }
 
 /**
@@ -909,6 +911,25 @@ export async function downloadAndDecryptFile(
   return doc;
 }
 
+/** Save bytes that are already encrypted, as the file's live content. */
+export function driveAutosaveCiphertext(
+  fileId: string,
+  cipherBytes: Uint8Array | ArrayBuffer,
+  filename: string,
+  versionCheck?: ContentVersionCheck,
+  transport?: AutosaveTransport,
+): Promise<FileItem> {
+  const blob = new Blob([toBlobPart(toUint8Array(cipherBytes))], { type: 'application/octet-stream' });
+  const formData = new FormData();
+  formData.append('file', blob, filename);
+  return measurePhase('autosave:upload', () =>
+    request<FileItem>(
+      `/api/v1/drive/files/${fileId}/autosave${contentVersionQuery(versionCheck)}`,
+      { method: 'PUT', body: formData, ...transportInit(transport, cipherBytes.byteLength) },
+    ),
+  );
+}
+
 /**
  * Encrypt `content` with `dek` and write it as an autosave (no version snapshot).
  */
@@ -927,15 +948,8 @@ export async function driveAutosaveEncryptedContent(
   const cipherBytes = await measurePhase('crypto:encrypt', async () =>
     sealBytes(plainBytes, dek),
   );
-  const blob = new Blob([cipherBytes.buffer as ArrayBuffer], { type: 'application/octet-stream' });
-  const formData = new FormData();
-  formData.append('file', blob, filename);
-  return measurePhase('autosave:upload', () =>
-    request<FileItem>(
-      `/api/v1/drive/files/${fileId}/autosave${contentVersionQuery(versionCheck)}`,
-      { method: 'PUT', body: formData, ...transportInit(transport, cipherBytes.byteLength) },
-    ),
-  );
+  transport?.onSealed?.(cipherBytes);
+  return driveAutosaveCiphertext(fileId, cipherBytes, filename, versionCheck, transport);
 }
 
 /**
@@ -982,15 +996,8 @@ export async function driveAutosaveEncryptedBytes(
   const cipherBytes = await measurePhase('crypto:encrypt', async () =>
     sealBytes(plainBytes, dek),
   );
-  const blob = new Blob([cipherBytes.buffer as ArrayBuffer], { type: 'application/octet-stream' });
-  const formData = new FormData();
-  formData.append('file', blob, filename);
-  return measurePhase('autosave:upload', () =>
-    request<FileItem>(
-      `/api/v1/drive/files/${fileId}/autosave${contentVersionQuery(versionCheck)}`,
-      { method: 'PUT', body: formData, ...transportInit(transport, cipherBytes.byteLength) },
-    ),
-  );
+  transport?.onSealed?.(cipherBytes);
+  return driveAutosaveCiphertext(fileId, cipherBytes, filename, versionCheck, transport);
 }
 
 /** What a content write may change about the file besides its bytes. */

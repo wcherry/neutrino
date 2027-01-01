@@ -39,24 +39,24 @@
 }
 
 .item.active {
-  color: var(--palette-sky-51);
+  color: var(--color-accent-text);
 }
 
 .item.active .itemIcon {
-  color: var(--palette-sky-51);
+  color: var(--color-accent-text);
 }
 
 .item.primary {
-  color: var(--palette-sky-51);
+  color: var(--color-accent-text);
   font-weight: 500;
 }
 
 .item.primary .itemIcon {
-  color: var(--palette-sky-51);
+  color: var(--color-accent-text);
 }
 
 .item.primary:hover:not(.disabled) {
-  background: var(--palette-blue-95);
+  background: var(--color-accent-subtle);
 }
 
 .item.disabled {
@@ -87,7 +87,7 @@
 
 .suggestion {
   font-weight: 600;
-  color: var(--palette-gray-13);
+  color: var(--color-text-primary);
 }
 
 .suggestion:hover {
@@ -96,16 +96,16 @@
 
 /* "Fix with AI" menu item */
 .item.aiItem {
-  color: var(--palette-violet-58);
+  color: var(--color-ai);
   font-weight: 500;
 }
 
 .item.aiItem .itemIcon {
-  color: var(--palette-violet-58);
+  color: var(--color-ai);
 }
 
 .item.aiItem:hover:not(.disabled) {
-  background: var(--palette-indigo-97);
+  background: var(--color-accent-subtle);
 }
 
 /* "Checking…" placeholder while dictionary loads */

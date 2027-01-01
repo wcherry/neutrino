@@ -129,6 +129,11 @@ export class RelayClient {
     return this.seqValue;
   }
 
+  /** Connected and caught up: what is sent now goes out at once. */
+  get isLive(): boolean {
+    return this.synced && this.socket?.readyState === 1;
+  }
+
   get pending(): number {
     return this.outbox.length;
   }

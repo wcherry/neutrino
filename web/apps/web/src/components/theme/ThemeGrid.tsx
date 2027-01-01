@@ -178,27 +178,19 @@ export function ThemeGrid({ onSelect }: ThemeGridProps) {
     <div>
       <div className={styles.grid}>
         {THEME_PRESETS.map((opt) => (
-          <div
-            key={opt.value}
-            role="button"
-            tabIndex={0}
-            className={`${styles.card} ${activeTheme === opt.value ? styles.cardActive : ''}`}
-            onClick={() => onSelect(opt.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onSelect(opt.value);
-              }
-            }}
-            // Without this the card's accessible name absorbs the nested
-            // "More options for …" button, e.g. "Light More options for Light".
-            aria-label={opt.label}
-            title={opt.label}
-          >
+          <div key={opt.value} className={`${styles.card} ${activeTheme === opt.value ? styles.cardActive : ''}`}>
+              <button
+                type="button"
+                className={styles.cardButton}
+                aria-pressed={activeTheme === opt.value}
+                title={opt.label}
+                onClick={() => onSelect(opt.value)}
+              >
             <span className={styles.swatch} style={{ background: opt.bg }}>
               <span className={styles.swatchAccent} style={{ background: opt.accent }} />
             </span>
             <span className={styles.cardLabel}>{opt.label}</span>
+              </button>
             {opt.value !== 'system' && (
               <button
                 type="button"
@@ -218,25 +210,19 @@ export function ThemeGrid({ onSelect }: ThemeGridProps) {
         {customThemes.map((t) => {
           const themeId = `custom-${t.id}`;
           return (
-            <div
-              key={t.id}
-              role="button"
-              tabIndex={0}
-              className={`${styles.card} ${activeTheme === themeId ? styles.cardActive : ''}`}
-              onClick={() => onSelect(themeId)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelect(themeId);
-                }
-              }}
-              aria-label={t.name}
-              title={t.name}
-            >
+            <div key={t.id} className={`${styles.card} ${activeTheme === themeId ? styles.cardActive : ''}`}>
+              <button
+                type="button"
+                className={styles.cardButton}
+                aria-pressed={activeTheme === themeId}
+                title={t.name}
+                onClick={() => onSelect(themeId)}
+              >
               <span className={styles.swatch} style={{ background: customThemeBg(t) }}>
                 <span className={styles.swatchAccent} style={{ background: customThemeAccent(t) }} />
               </span>
               <span className={styles.cardLabel}>{t.name}</span>
+              </button>
               <button
                 type="button"
                 className={styles.itemMenuBtn}
@@ -252,7 +238,7 @@ export function ThemeGrid({ onSelect }: ThemeGridProps) {
           );
         })}
 
-        <button type="button" className={styles.card} onClick={openCreate}>
+        <button type="button" className={`${styles.card} ${styles.cardButton}`} onClick={openCreate}>
           <span className={styles.swatch} style={{ background: 'var(--color-surface-raised, var(--color-neutral-100))' }}>
             <Plus size={18} />
           </span>

@@ -1,28 +1,7 @@
 const DB_NAME = 'neutrino_offline';
-const DB_VERSION = 1;
-const STORE_NAME = 'files';
-
-/**
- * A single cached doc/sheet file, opted into offline availability by the
- * user. Content is stored encrypted at rest — this module (and its sibling
- * `cache.ts`) never handles plaintext; callers are responsible for
- * encrypting/decrypting with `@neutrino/e2e-crypto` before/after storage.
- */
-export interface OfflineFileRecord {
-  fileId: string;
-  appType: 'docs' | 'sheets';
-  title: string;
-  /** Same XChaCha20-Poly1305 ciphertext format the server stores. */
-  encryptedContent: ArrayBuffer;
-  /** Raw 32-byte DEK, cached so decrypt works with zero network. */
-  dek: ArrayBuffer | null;
-  /** Server's content_version as of the last successful sync. */
-  revision: number;
-  cachedAt: number;
-  /** True when there's a local edit not yet confirmed on the server. */
-  dirty: boolean;
-  pendingContent: { encryptedContent: ArrayBuffer; filename: string } | null;
-}
+/** 2: copies hold the file's details and a key sealed to the user. Version 1 was never written to. */
+const DB_VERSION = 2;
+const STORE_NAME = 'copies';
 
 let _db: IDBDatabase | null = null;
 let _opening: Promise<IDBDatabase> | null = null;
@@ -32,15 +11,17 @@ export function openOfflineDb(): Promise<IDBDatabase> {
   if (_opening) return _opening;
   _opening = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = (e) => {
-      const db = (e.target as IDBOpenDBRequest).result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'fileId' });
-      }
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (db.objectStoreNames.contains('files')) db.deleteObjectStore('files');
+      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: 'fileId' });
     };
-    req.onsuccess = (e) => {
-      _db = (e.target as IDBOpenDBRequest).result;
+    req.onsuccess = () => {
+      _db = req.result;
       _opening = null;
+      // Another tab has a newer app open: let it upgrade, and open again on the next use.
+      _db.onversionchange = () => { _db?.close(); _db = null; };
+      _db.onclose = () => { _db = null; };
       resolve(_db);
     };
     req.onerror = () => {

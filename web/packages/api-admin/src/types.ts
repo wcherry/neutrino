@@ -27,6 +27,15 @@ export interface DiskUsageInfo {
   paths: PathUsage[];
 }
 
+export interface BackupStatus {
+  /** Whether the server has a folder to back up to. */
+  configured: boolean;
+  /** `0` when backups are only made by hand. */
+  everyHours: number;
+  lastSuccess: string | null;
+  lastError: string | null;
+}
+
 export interface ServiceInfo {
   name: string;
   endpoint: string;

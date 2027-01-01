@@ -20,6 +20,17 @@ export function notificationLabel(n: TopbarNotification): string {
     return `Your request for the key to ${file}${team} was denied${reason}`;
   }
 
+  // Calendar invitations.
+  const event = payload.eventTitle ? `"${payload.eventTitle}"` : 'an event';
+  const who = payload.actorName || 'Someone';
+  if (n.eventType === 'event_invited') return `${who} invited you to ${event}`;
+  if (n.eventType === 'event_changed') return `${who} changed ${event}`;
+  if (n.eventType === 'event_cancelled') return `${event} is cancelled, or ${who} took you off it`;
+  if (n.eventType === 'event_reply') {
+    const said = payload.reply === 'accepted' ? 'yes' : payload.reply === 'tentative' ? 'maybe' : 'no';
+    return `${who} said ${said} to ${event}`;
+  }
+
   // Access requests: asked of an owner, then answered to the requester.
   const thing = name ? `the ${type} "${name}"` : `a ${type}`;
   if (n.eventType === 'access_requested') {

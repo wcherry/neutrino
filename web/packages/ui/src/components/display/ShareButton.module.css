@@ -32,7 +32,7 @@
   width: 2rem;
   height: 2rem;
   border-radius: 50%;
-  background-color: var(--color-neutral-200);
+  background-color: var(--color-border);
   color: var(--color-text-secondary);
   font-size: 0.625rem;
   font-weight: var(--font-semibold);
@@ -52,7 +52,7 @@
   border-radius: 50%;
   border: none;
   background-color: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;

@@ -205,10 +205,8 @@ export function mergeCellStyles(
     return merged as Partial<CellStyle>;
 }
 
-export function parseGoogleSpreadsheetCompactTableJson(data : any[]) : ClipData[] {
+export function parseGoogleSpreadsheetCompactTableJson(data : any) : ClipData[] {
     const cells : any[] = [];
-
-    console.log("data: ", data);
 
     const indexTable = data["2"] || [] as number[];
     const valuesIndexTable = data["3"]?.["1"];
@@ -296,7 +294,6 @@ export function parseGoogleSpreadsheetCompactTableJson(data : any[]) : ClipData[
             id, raw, value, edit: false, deps: [], cellStyle, row, col, rowSpan, colSpan,
         });
 
-        console.log("CELL: ", cells[cells.length-1]);
     }
 
     // Mark cells covered by a merge anchor with mergeAnchor
@@ -316,10 +313,9 @@ export function parseGoogleSpreadsheetCompactTableJson(data : any[]) : ClipData[
         }
     }
 
-    console.log("Cells: ", cells);
     return cells;
 } catch(e) {
-    console.log("ERROR: ",e);
+    console.warn('[clipboard] could not read cells copied from Google Sheets', e);
     return [];
 }
 }

@@ -76,7 +76,7 @@
 
 .tab.active {
   background: var(--color-primary-light);
-  color: var(--color-primary);
+  color: var(--color-accent-text);
   border-color: var(--color-primary-light);
   font-weight: 500;
 }
@@ -95,7 +95,7 @@
   border-radius: calc(3px * var(--radius-scale));
   font-size: var(--text-xs);
   outline: none;
-  background: var(--palette-gray-100);
+  background: var(--color-surface);
 }
 
 .removeBtn {
@@ -120,7 +120,7 @@
 }
 
 .removeBtn:hover {
-  background: var(--color-error-light, var(--palette-red-94));
+  background: var(--color-error-subtle);
   color: var(--color-error);
 }
 

@@ -1,17 +1,5 @@
-/**
- * Photos user preferences — synced preferences (`@neutrino/preferences`).
- *
- *   - autoFaceDetect: when enabled, saving a new photo automatically kicks off
- *     background face detection for it.
- */
-'use client';
-
-import { preferences, usePreference } from '@neutrino/preferences';
-
-/** Reads the current auto-face-detect preference (safe on the server). */
-export function readAutoFaceDetect(): boolean {
-  return preferences.get('photos.autoFaceDetect');
-}
+/** Whether this account's devices look for the people in its photos (`lib/people`). */
+import { usePreference } from '@neutrino/preferences';
 
 export function usePhotoSettings() {
   const [autoFaceDetect, setAutoFaceDetect] = usePreference('photos.autoFaceDetect');

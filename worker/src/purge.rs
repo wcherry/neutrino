@@ -22,8 +22,7 @@
 //! never purges. Re-deriving the work from `deleted_at` on every sweep has
 //! neither problem: a restored account simply stops matching the query.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::Path;
 
 use diesel::prelude::*;
 use diesel::sql_types::Text;
@@ -37,12 +36,6 @@ use crate::{Conn, DbPool};
 /// deleting their account. The worker is a separate crate and cannot import
 /// it, so the two copies have to be changed together.
 pub const PURGE_GRACE_DAYS: i64 = 30;
-
-/// How often the sweep runs.
-///
-/// The window is measured in days, so an hour of slack is invisible, and a
-/// sweep that finds nothing is one indexed query.
-pub const SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
 
 // The main app's `users` table. Only the columns the sweep reads are mirrored
 // here; the rest of the purge is raw SQL, since naming 60-odd tables in Diesel
@@ -80,12 +73,19 @@ const USER_OWNED_TABLES: &[(&str, &str)] = &[
     ("user_key_vaults", "user_id"),
     ("user_key_unlocks", "user_id"),
     ("oauth_authorization_codes", "user_id"),
+    ("connector_connections", "user_id"),
     // The password-reuse history. Hashes, but hashes of the account's real
     // passwords — leaving them behind would keep the one thing a purge is for
     // getting rid of, long after the account itself is gone.
     ("password_history", "user_id"),
+    ("push_devices", "user_id"),
+    ("push_messages", "user_id"),
+    ("push_settings", "user_id"),
     // Calendar
     ("events", "user_id"),
+    ("event_invitations", "organizer_id"),
+    ("event_invitations", "user_id"),
+    ("invitation_messages", "organizer_id"),
     ("reminders", "user_id"),
     ("calendar_connections", "user_id"),
     ("task_lists", "user_id"),
@@ -116,6 +116,7 @@ const USER_OWNED_TABLES: &[(&str, &str)] = &[
     ("tags", "user_id"),
     ("user_quotas", "user_id"),
     ("search_index_snapshots", "user_id"),
+    ("photo_people", "user_id"),
     // Editors and personalisation
     ("slide_themes", "user_id"),
     ("custom_themes", "user_id"),
@@ -294,7 +295,7 @@ fn purge_account(
     })
 }
 
-/// Removes the user's blob directory.
+/// Removes the user's blob directory, and their sealed documents in the private store.
 ///
 /// The store lays every user's bytes out under `{storage_root}/{user_id}`,
 /// versions included (`{user_id}/versions/{file_id}/{version_id}`), so one
@@ -313,21 +314,31 @@ fn delete_stored_files(storage_root: &Path, user_id: &str) {
         return;
     }
 
-    let dir: PathBuf = storage_root.join(user_id);
-    match std::fs::remove_dir_all(&dir) {
-        Ok(()) => tracing::info!(user = %user_id, path = %dir.display(), "purge: removed stored files"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => tracing::error!(
-            user = %user_id,
-            path = %dir.display(),
-            "purge: could not remove stored files: {e}",
-        ),
+    // The last two are what the user's devices keep on the server sealed: the search index, and who
+    // is in their photos.
+    let private = storage_root.join(".Private");
+    for dir in [
+        storage_root.join(user_id),
+        private.join("search").join(user_id),
+        private.join("photo-people").join(user_id),
+    ] {
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => tracing::info!(user = %user_id, path = %dir.display(), "purge: removed stored files"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::error!(
+                user = %user_id,
+                path = %dir.display(),
+                "purge: could not remove stored files: {e}",
+            ),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::time::Duration;
     use diesel::r2d2::ConnectionManager;
     use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
@@ -507,12 +518,19 @@ mod tests {
         let blobs = db.dir.join("blobby");
         std::fs::create_dir_all(blobs.join("versions/file-1")).expect("make blob dirs");
         std::fs::write(blobs.join("file-1"), b"ciphertext").expect("write blob");
+        let private = db.dir.join(".Private");
+        for dir in ["search/blobby", "photo-people/blobby", "photo-people/somebody-else"] {
+            std::fs::create_dir_all(private.join(dir)).expect("make private dirs");
+        }
 
         sweep(&db.pool, &db.dir).expect("sweep");
 
         // Rows without bytes would leave the storage volume growing forever
         // with nothing left to say who the files belonged to.
         assert!(!blobs.exists(), "the purged account's blob directory survived");
+        assert!(!private.join("search/blobby").exists());
+        assert!(!private.join("photo-people/blobby").exists());
+        assert!(private.join("photo-people/somebody-else").exists());
     }
 
     #[test]

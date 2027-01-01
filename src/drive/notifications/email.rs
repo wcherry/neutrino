@@ -24,6 +24,10 @@ pub struct Content {
     pub subject: String,
     pub text: String,
     pub html: String,
+    /// Where the button leads: what a push opens too.
+    pub link: String,
+    /// The message without greeting or footer.
+    pub line: String,
 }
 
 /// The id of the user whose name the email needs, if the payload does not
@@ -139,6 +143,41 @@ pub fn compose(event_type: &str, payload: &serde_json::Value, ctx: &Context) -> 
                 "Open Drive".to_string(),
             )
         }
+        "event_invited" | "event_changed" | "event_cancelled" | "event_reply" => {
+            let title = str_of("eventTitle").unwrap_or("an event");
+            let when = str_of("when").map(|w| format!(" {w}.")).unwrap_or_default();
+            let calendar = format!("{}/calendar", ctx.base_url.trim_end_matches('/'));
+            link = if event_type == "event_invited" { format!("{calendar}?invitations=1") } else { calendar };
+            match event_type {
+                "event_invited" => (
+                    format!("{actor} invited you to “{title}”"),
+                    format!("{actor} invited you to “{title}”.{when}"),
+                    "Answer".to_string(),
+                ),
+                "event_changed" => (
+                    format!("{actor} changed “{title}”"),
+                    format!("{actor} changed “{title}”. This is how it stands now:{when}"),
+                    "Open Calendar".to_string(),
+                ),
+                "event_cancelled" => (
+                    format!("“{title}” is cancelled"),
+                    format!("“{title}” is off, or {actor} took you off it.{when}"),
+                    "Open Calendar".to_string(),
+                ),
+                _ => {
+                    let said = match str_of("reply") {
+                        Some("accepted") => "said yes to",
+                        Some("tentative") => "said maybe to",
+                        _ => "said no to",
+                    };
+                    (
+                        format!("{actor} {said} “{title}”"),
+                        format!("{actor} {said} “{title}”."),
+                        "Open Calendar".to_string(),
+                    )
+                }
+            }
+        }
         _ => return None,
     };
 
@@ -171,6 +210,8 @@ pub fn compose(event_type: &str, payload: &serde_json::Value, ctx: &Context) -> 
         subject,
         text,
         html,
+        link,
+        line,
     })
 }
 
@@ -255,6 +296,17 @@ mod tests {
         assert!(c.text.contains("Hi Ada,"));
         assert!(c.text.contains("can edit it"));
         assert!(c.text.contains("https://neutrino.test/docs/editor?id=f1"), "{}", c.text);
+    }
+
+    #[test]
+    fn an_invitation_and_the_answer_to_it() {
+        let payload = json!({ "actorName": "Grace", "eventTitle": "Lunch", "when": "Monday, 11:00 to 12:00", "invitationId": "i1" });
+        let c = compose("event_invited", &payload, &ctx(None, None)).unwrap();
+        assert_eq!(c.subject, "Grace invited you to “Lunch”");
+        assert!(c.text.contains("Monday, 11:00 to 12:00."));
+        assert!(c.text.contains("https://neutrino.test/calendar?invitations=1\n"));
+        let reply = json!({ "actorName": "Bob", "eventTitle": "Lunch", "reply": "tentative" });
+        assert_eq!(compose("event_reply", &reply, &ctx(None, None)).unwrap().subject, "Bob said maybe to “Lunch”");
     }
 
     #[test]

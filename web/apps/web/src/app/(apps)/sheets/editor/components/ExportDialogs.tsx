@@ -116,9 +116,9 @@ export function ExportDialogs({
                     <div className={styles.dialogBox} onClick={e => e.stopPropagation()}>
                         <div className={styles.dialogTitle}>Export as Excel</div>
                         <div className={styles.csvExportField}>
-                            <label className={styles.csvExportLabel}>Filename</label>
+                            <label htmlFor="export-dialogs-filename" className={styles.csvExportLabel}>Filename</label>
                             <div className={styles.csvExportFilenameRow}>
-                                <input
+                                <input id="export-dialogs-filename"
                                     className={styles.csvExportInput}
                                     value={xlsxExportOptions.filename}
                                     onChange={e => setXlsxExportOptions(prev => prev ? { ...prev, filename: e.target.value } : prev)}
@@ -139,8 +139,8 @@ export function ExportDialogs({
                         </label>
                         {!xlsxExportOptions.allSheets && (
                             <div className={styles.csvExportField}>
-                                <label className={styles.csvExportLabel}>Sheet</label>
-                                <select
+                                <label htmlFor="export-dialogs-sheet" className={styles.csvExportLabel}>Sheet</label>
+                                <select id="export-dialogs-sheet"
                                     className={styles.csvExportSelect}
                                     value={xlsxExportOptions.sheetIndex}
                                     onChange={e => setXlsxExportOptions(prev => prev ? { ...prev, sheetIndex: Number(e.target.value) } : prev)}
@@ -173,9 +173,9 @@ export function ExportDialogs({
                     <div className={styles.dialogBox} onClick={e => e.stopPropagation()}>
                         <div className={styles.dialogTitle}>Export as CSV</div>
                         <div className={styles.csvExportField}>
-                            <label className={styles.csvExportLabel}>Filename</label>
+                            <label htmlFor="export-dialogs-filename-2" className={styles.csvExportLabel}>Filename</label>
                             <div className={styles.csvExportFilenameRow}>
-                                <input
+                                <input id="export-dialogs-filename-2"
                                     className={styles.csvExportInput}
                                     value={csvExportOptions.filename}
                                     onChange={e => setCsvExportOptions(prev => prev ? { ...prev, filename: e.target.value } : prev)}
@@ -185,8 +185,8 @@ export function ExportDialogs({
                             </div>
                         </div>
                         <div className={styles.csvExportField}>
-                            <label className={styles.csvExportLabel}>Sheet</label>
-                            <select
+                            <label htmlFor="export-dialogs-sheet-2" className={styles.csvExportLabel}>Sheet</label>
+                            <select id="export-dialogs-sheet-2"
                                 className={styles.csvExportSelect}
                                 value={csvExportOptions.sheetIndex}
                                 onChange={e => setCsvExportOptions(prev => prev ? { ...prev, sheetIndex: Number(e.target.value) } : prev)}
@@ -218,9 +218,9 @@ export function ExportDialogs({
                     <div className={styles.dialogBox} onClick={e => e.stopPropagation()}>
                         <div className={styles.dialogTitle}>Export as Web Page</div>
                         <div className={styles.csvExportField}>
-                            <label className={styles.csvExportLabel}>Filename</label>
+                            <label htmlFor="export-dialogs-filename-3" className={styles.csvExportLabel}>Filename</label>
                             <div className={styles.csvExportFilenameRow}>
-                                <input
+                                <input id="export-dialogs-filename-3"
                                     className={styles.csvExportInput}
                                     value={htmlExportOptions.filename}
                                     onChange={e => setHtmlExportOptions(prev => prev ? { ...prev, filename: e.target.value } : prev)}
@@ -241,8 +241,8 @@ export function ExportDialogs({
                         </label>
                         {!htmlExportOptions.allSheets && (
                             <div className={styles.csvExportField}>
-                                <label className={styles.csvExportLabel}>Sheet</label>
-                                <select
+                                <label htmlFor="export-dialogs-sheet-3" className={styles.csvExportLabel}>Sheet</label>
+                                <select id="export-dialogs-sheet-3"
                                     className={styles.csvExportSelect}
                                     value={htmlExportOptions.sheetIndex}
                                     onChange={e => setHtmlExportOptions(prev => prev ? { ...prev, sheetIndex: Number(e.target.value) } : prev)}
@@ -288,8 +288,8 @@ export function ExportDialogs({
                         )}
                         {!printOptions.allSheets && (
                             <div className={styles.csvExportField}>
-                                <label className={styles.csvExportLabel}>Sheet</label>
-                                <select
+                                <label htmlFor="export-dialogs-sheet-4" className={styles.csvExportLabel}>Sheet</label>
+                                <select id="export-dialogs-sheet-4"
                                     className={styles.csvExportSelect}
                                     value={printOptions.sheetIndex}
                                     onChange={e => setPrintOptions(prev => prev ? { ...prev, sheetIndex: Number(e.target.value) } : prev)}
@@ -322,8 +322,8 @@ export function ExportDialogs({
                     <div className={styles.dialogBox} onClick={e => e.stopPropagation()}>
                         <div className={styles.dialogTitle}>New Spreadsheet</div>
                         <div className={styles.csvExportField}>
-                            <label className={styles.csvExportLabel}>Name</label>
-                            <input
+                            <label htmlFor="export-dialogs-name" className={styles.csvExportLabel}>Name</label>
+                            <input id="export-dialogs-name"
                                 className={styles.csvExportInput}
                                 style={{ border: '1px solid var(--color-border)', borderRadius: 'calc(6px * var(--radius-scale))', padding: '7px 10px' }}
                                 value={newTitle}
@@ -358,8 +358,8 @@ export function ExportDialogs({
                     <div className={styles.dialogBox} onClick={e => e.stopPropagation()}>
                         <div className={styles.dialogTitle}>Duplicate Spreadsheet</div>
                         <div className={styles.csvExportField}>
-                            <label className={styles.csvExportLabel}>Name</label>
-                            <input
+                            <label htmlFor="export-dialogs-name-2" className={styles.csvExportLabel}>Name</label>
+                            <input id="export-dialogs-name-2"
                                 className={styles.csvExportInput}
                                 style={{ border: '1px solid var(--color-border)', borderRadius: 'calc(6px * var(--radius-scale))', padding: '7px 10px' }}
                                 value={duplicateTitle || `${title} (copy)`}
@@ -485,19 +485,6 @@ export function ExportDialogs({
             {/* ── Share dialog ── */}
             {hamburgerDialog === 'share' && (
                 <ShareDialogForSheet sheetId={sheetId} onClose={closeDialog} />
-            )}
-
-            {/* ── Coming soon (offline) ── */}
-            {hamburgerDialog === 'offline' && (
-                <div className={styles.dialogOverlay} onClick={closeDialog}>
-                    <div className={styles.dialogBox} onClick={e => e.stopPropagation()}>
-                        <div className={styles.dialogTitle}>Make Available Offline</div>
-                        <div className={styles.dialogBody}>This feature is coming soon.</div>
-                        <div className={styles.dialogActions}>
-                            <button className={styles.dialogBtnPrimary} onClick={closeDialog}>OK</button>
-                        </div>
-                    </div>
-                </div>
             )}
         </>
     );

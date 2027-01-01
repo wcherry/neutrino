@@ -266,7 +266,7 @@
 }
 
 .saveStateError {
-  color: var(--color-danger, var(--palette-red-50));
+  color: var(--color-error);
 }
 
 /* Search, the bell and the avatar, in the corner the top bar has everywhere else. */

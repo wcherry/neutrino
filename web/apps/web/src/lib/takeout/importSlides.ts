@@ -14,10 +14,10 @@
  * There is no conversion step at all, and that is the point. A Google Slides
  * deck is exported *as* a `.pptx` and a Neutrino presentation *is* a `.pptx`
  * (issue #127), so the export is stored byte for byte and `SlideEditor` opens
- * it with `importFromPptx` exactly as it opens any other PowerPoint file in
+ * it with `readPptx` exactly as it opens any other PowerPoint file in
  * Drive. Rebuilding it through the editor's own model on the way in would cost
- * everything pptxgenjs cannot carry — themes, transitions, gradient
- * backgrounds, speaker-note formatting — for nothing, which is the lesson
+ * what that model has no place for — tables, charts, several styles in one
+ * box — for nothing, which is the lesson
  * issue #169 taught the docs and sheets imports.
  *
  * What does not come across: comments and speaker-note revisions Google keeps
@@ -98,7 +98,7 @@ export async function storedPptxFor(slide: DriveSlideEntry): Promise<Uint8Array>
  * The text to index a stored presentation by, read back out of the bytes that
  * were stored.
  *
- * Read back with `importFromPptx` — the reader the editor opens the file with —
+ * Read back with `readPptx` — the reader the editor opens the file with —
  * so the index holds what the editor will show, and so a deck that will not
  * parse is noticed here rather than by the user opening it. Imported
  * dynamically because it pulls JSZip and the whole PowerPoint parser, which
@@ -111,11 +111,8 @@ export async function storedPptxFor(slide: DriveSlideEntry): Promise<Uint8Array>
  */
 async function indexTextFor(bytes: Uint8Array, filename: string, file: string): Promise<string> {
   try {
-    const { importFromPptx } = await import('@/app/(apps)/slides/editor/pptxImport');
-    // The cast is TypeScript's, not the runtime's: `BlobPart` is declared over
-    // `ArrayBuffer` while a `Uint8Array` is typed over `ArrayBufferLike`, and
-    // copying the buffer to satisfy that would duplicate a deck-sized array.
-    const presentation = await importFromPptx(new File([bytes as BlobPart], filename));
+    const { readPptx } = await import('@/lib/ooxml/pptx/read');
+    const presentation = await readPptx(bytes);
     return extractSlideText(JSON.stringify(presentation));
   } catch (err) {
     logWarn('slides', 'could not read the stored presentation back for the search index', {

@@ -1,7 +1,7 @@
 /**
  * The user's accent colour (customization roadmap U3), with a contrast guarantee: whatever is
- * picked, what is drawn reaches 4.5:1 — against white in light mode, against the darkest ground
- * in dark mode. The stored value is the colour as chosen; only what is drawn is adjusted, so a
+ * picked, what is drawn reaches 4.5:1 — against white in light mode, against the lightest surface
+ * any look has in dark mode. Text on the accent is white in light mode and dark in dark mode. The stored value is the colour as chosen; only what is drawn is adjusted, so a
  * later change to the grounds re-derives it rather than compounding an old adjustment.
  *
  * The arithmetic is `src/branding/color.rs`'s, so a user's accent and an instance's brand accent
@@ -13,6 +13,8 @@ type Rgb = [number, number, number];
 
 export const LIGHT_GROUND: Rgb = [0xff, 0xff, 0xff];
 export const DARK_GROUND: Rgb = [0x0f, 0x11, 0x15];
+/** Classic's raised surface: what reads on this reads on every darker one. */
+export const DARK_SURFACE: Rgb = [0x2a, 0x38, 0x4d];
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
 export const TEXT_CONTRAST = 4.5;
@@ -70,7 +72,7 @@ export function accentPalette(hex: string): AccentPalette | null {
   const chosen = parseHex(hex);
   if (!chosen) return null;
   const light = untilContrast(chosen, BLACK, LIGHT_GROUND, TEXT_CONTRAST);
-  const dark = untilContrast(chosen, WHITE, DARK_GROUND, TEXT_CONTRAST);
+  const dark = untilContrast(chosen, WHITE, DARK_SURFACE, TEXT_CONTRAST);
   return {
     light: toHex(light),
     lightHover: toHex(mix(light, BLACK, 0.18)),
@@ -88,10 +90,10 @@ export function accentPalette(hex: string): AccentPalette | null {
 export function accentCss(hex: string | null | undefined): string {
   const p = hex ? accentPalette(hex) : null;
   if (!p) return '';
-  const block = (theme: string, a: string, h: string, s: string, t: string) =>
-    `html:root[data-theme="${theme}"]{--brand-accent:${a};--brand-accent-hover:${h};--color-accent:${a};--color-accent-hover:${h};--color-accent-subtle:${s};--color-accent-text:${t};--app-color-drive:${a}}`;
+  const block = (theme: string, a: string, h: string, s: string, t: string, on: string) =>
+    `html:root[data-theme="${theme}"]{--brand-accent:${a};--brand-accent-hover:${h};--color-accent:${a};--color-accent-hover:${h};--color-accent-subtle:${s};--color-accent-text:${t};--color-text-on-accent:${on};--app-color-drive:${a}}`;
   return (
-    block('light', p.light, p.lightHover, p.lightSubtle, p.lightText) +
-    block('dark', p.dark, p.darkHover, p.darkSubtle, p.darkText)
+    block('light', p.light, p.lightHover, p.lightSubtle, p.lightText, toHex(WHITE)) +
+    block('dark', p.dark, p.darkHover, p.darkSubtle, p.darkText, toHex(DARK_GROUND))
   );
 }

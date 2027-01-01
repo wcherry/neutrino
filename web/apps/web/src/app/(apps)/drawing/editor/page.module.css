@@ -4,7 +4,7 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: var(--editor-ground, var(--color-neutral-50));
+  background: var(--editor-ground, var(--color-bg-subtle));
   overflow: hidden;
 }
 
@@ -14,8 +14,8 @@
   gap: 12px;
   padding: 0 16px;
   height: 52px;
-  background: var(--editor-bar-bg, var(--palette-gray-100));
-  border-bottom: var(--editor-bar-rule, 1px solid var(--color-neutral-200));
+  background: var(--editor-bar-bg, var(--color-surface));
+  border-bottom: var(--editor-bar-rule, 1px solid var(--color-border));
   flex-shrink: 0;
 }
 
@@ -23,7 +23,7 @@
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--color-neutral-500);
+  color: var(--color-text-muted);
   display: flex;
   align-items: center;
   padding: 4px;
@@ -41,11 +41,11 @@
   font-size: var(--editor-title-size, 16px);
   font-weight: var(--editor-title-weight, 500);
   outline: none;
-  color: var(--editor-title-color, var(--color-neutral-900));
+  color: var(--editor-title-color, var(--color-text-primary));
 }
 
 .titleInput:focus {
-  background: var(--color-neutral-100);
+  background: var(--color-surface-hover);
   border-radius: calc(4px * var(--radius-scale));
   padding: 2px 6px;
 }
@@ -68,6 +68,6 @@
   height: 100%;
   position: relative;
   overflow: hidden;
-  background: var(--editor-ground, var(--color-neutral-50));
+  background: var(--editor-ground, var(--color-bg-subtle));
 }
 

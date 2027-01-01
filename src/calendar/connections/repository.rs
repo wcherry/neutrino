@@ -1,6 +1,7 @@
 use crate::calendar::connections::model::{
     ConnectionRecord, NewConnectionRecord, UpdateConnectionTokens, UpdateSyncCursor,
 };
+use crate::calendar::connections::two_way::links;
 use crate::schema::calendar_connections;
 use crate::shared::ApiError;
 use chrono::NaiveDateTime;
@@ -161,6 +162,66 @@ impl ConnectionsRepository {
                 ApiError::internal("Database error")
             })?;
         Ok(())
+    }
+
+    /// Turns two-way sync on or off. Either way the next sync reads everything: a series is one
+    /// event in one mode and many in the other, and a cursor belongs to the mode it came from.
+    pub fn set_two_way(&self, conn: &ConnectionRecord, on: bool) -> Result<(), ApiError> {
+        let mut db = self.get_conn()?;
+        links::drop_account(&mut db, &conn.user_id, &conn.provider)?;
+        diesel::update(calendar_connections::table.find(&conn.id))
+            .set((
+                calendar_connections::two_way.eq(on),
+                calendar_connections::sync_cursor.eq(None::<String>),
+                calendar_connections::pushed_at.eq(None::<NaiveDateTime>),
+                calendar_connections::write_error.eq(None::<String>),
+                calendar_connections::updated_at.eq(chrono::Utc::now().naive_utc()),
+            ))
+            .execute(&mut db)?;
+        Ok(())
+    }
+
+    pub fn set_pushed_at(&self, id: &str, at: NaiveDateTime) -> Result<(), ApiError> {
+        let mut db = self.get_conn()?;
+        diesel::update(calendar_connections::table.find(id))
+            .set(calendar_connections::pushed_at.eq(Some(at)))
+            .execute(&mut db)?;
+        Ok(())
+    }
+
+    pub fn set_write_error(&self, id: &str, error: Option<&str>) -> Result<(), ApiError> {
+        let mut db = self.get_conn()?;
+        diesel::update(calendar_connections::table.find(id))
+            .set(calendar_connections::write_error.eq(error))
+            .execute(&mut db)?;
+        Ok(())
+    }
+
+    /// The two-way connections with an event that was changed since changes were last looked for.
+    pub fn with_changes(&self) -> Result<Vec<ConnectionRecord>, ApiError> {
+        #[derive(QueryableByName)]
+        struct Id {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            id: String,
+        }
+        let mut db = self.get_conn()?;
+        let ids: Vec<Id> = diesel::sql_query(
+            "SELECT c.id FROM calendar_connections c
+             WHERE c.two_way = 1 AND (c.pushed_at IS NULL OR EXISTS (
+                 SELECT 1 FROM events e
+                 WHERE e.user_id = c.user_id AND e.updated_at >= c.pushed_at
+                   AND (e.calendar_id IN (SELECT k.id FROM calendars k
+                                          WHERE k.user_id = c.user_id AND k.kind = 'connection'
+                                            AND k.source = c.provider)
+                        OR e.id IN (SELECT l.event_id FROM calendar_links l
+                                    WHERE l.user_id = c.user_id AND l.provider = c.provider))))",
+        )
+        .load(&mut db)?;
+        let ids: Vec<String> = ids.into_iter().map(|i| i.id).collect();
+        Ok(calendar_connections::table
+            .filter(calendar_connections::id.eq_any(ids))
+            .select(ConnectionRecord::as_select())
+            .load(&mut db)?)
     }
 
     pub fn delete(&self, id: &str, user_id: &str) -> Result<(), ApiError> {

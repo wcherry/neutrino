@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { moveCells, moveReferences, sheetPrefix, type MoveSpec } from '../../app/(apps)/sheets/editor/moveCells';
-import { rebuildFormulaGraph } from '../../app/(apps)/sheets/editor/structuralShift';
+import { rebuildFormulaGraph } from '../../app/(apps)/sheets/editor/recalculate';
 import type { CellProps } from '../../app/(apps)/sheets/editor/types';
 
 const A1_A2_RIGHT_2: MoveSpec = { sourceSheet: 'Sheet1', destSheet: 'Sheet1', block: { minR: 1, maxR: 2, minC: 1, maxC: 1 }, dRow: 0, dCol: 2 };

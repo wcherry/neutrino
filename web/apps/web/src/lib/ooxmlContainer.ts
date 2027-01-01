@@ -175,10 +175,13 @@ export async function readNeutrinoModel(
  */
 export const LIVE_STATE_PART = 'neutrino/live.json';
 
+/** What the part says, for a writer that puts it in itself. */
+export const liveStatePart = (stamp: LiveStamp): string => JSON.stringify({ ...stamp, state: bytesToBase64(stamp.state) });
+
 export async function packLiveState(ooxml: Uint8Array, stamp: LiveStamp): Promise<Uint8Array> {
   const zip = await loadZip(ooxml);
   await declareJson(zip);
-  zip.file(LIVE_STATE_PART, JSON.stringify({ ...stamp, state: bytesToBase64(stamp.state) }));
+  zip.file(LIVE_STATE_PART, liveStatePart(stamp));
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 

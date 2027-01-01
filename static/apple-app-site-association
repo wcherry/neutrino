@@ -14,15 +14,36 @@
         ]
       },
       {
+        "appIDs": ["46KWJJ63FU.com.neutrino.sheets"],
+        "components": [
+          { "/": "/open/sheet/*", "comment": "Open a spreadsheet in Neutrino Sheets" }
+        ]
+      },
+      {
+        "appIDs": ["46KWJJ63FU.com.neutrino.slides"],
+        "components": [
+          { "/": "/open/slide/*", "comment": "Open a presentation in Neutrino Slides" }
+        ]
+      },
+      {
+        "appIDs": ["46KWJJ63FU.com.neutrino.photos"],
+        "components": [
+          { "/": "/open/photo/*", "comment": "Open a photo in Neutrino Photos" }
+        ]
+      },
+      {
         "appIDs": ["46KWJJ63FU.com.neutrino.drive"],
         "components": [
           { "/": "/open/file/*", "comment": "Open any file in Neutrino Drive" },
-          { "/": "/open/sheet/*", "comment": "No Sheets iOS app yet — Drive shows it" },
-          { "/": "/open/slide/*", "comment": "No Slides iOS app yet — Drive shows it" },
+          { "/": "/open/sheet/*", "comment": "Drive shows it when Sheets isn't installed. iOS takes the first match, so Drive stays last" },
+          { "/": "/open/slide/*", "comment": "Drive shows it when Slides isn't installed" },
           { "/": "/open/diagram/*", "comment": "No Diagrams iOS app yet — Drive shows it" },
           { "/": "/open/drawing/*", "comment": "No Drawings iOS app yet — Drive shows it" }
         ]
       }
     ]
+  },
+  "webcredentials": {
+    "apps": ["46KWJJ63FU.com.neutrino.photos"]
   }
 }

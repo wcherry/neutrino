@@ -177,7 +177,7 @@ test.describe('Document E2EE encryption', () => {
     const docId = new URL(page.url()).searchParams.get('id')!;
 
     // Wait for the editor toolbar/back button to confirm the editor is ready.
-    await expect(page.getByRole('button', { name: 'Docs' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Docs', exact: true })).toBeVisible({ timeout: 10_000 });
 
     // Drain the initial upload before listening for the autosave.
     await uploadPromise3;

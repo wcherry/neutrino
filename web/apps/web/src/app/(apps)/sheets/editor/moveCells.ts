@@ -17,7 +17,8 @@
 
 import type { CellProps } from './types';
 import { alphaToNum, numToAlpha, parseCellId } from './utils';
-import { FORMULA_REFERENCE, rebuildFormulaGraph, type RectBounds } from './structuralShift';
+import { FORMULA_REFERENCE, type RectBounds } from './structuralShift';
+import { rebuildFormulaGraph } from './recalculate';
 
 /** One move: the block on `sourceSheet` lands (dRow, dCol) away, on `destSheet`. */
 export type MoveSpec = {

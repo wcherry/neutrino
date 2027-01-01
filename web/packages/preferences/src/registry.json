@@ -313,7 +313,7 @@
         "org",
         "user"
       ],
-      "label": "Detect faces in new photos automatically",
+      "label": "Find the people in my photos",
       "section": "advanced",
       "legacyKey": "neutrino:photos:autoFaceDetect"
     },

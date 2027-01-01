@@ -33,15 +33,10 @@
 //! console's numbers are the only copy of the rules.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use diesel::prelude::*;
 
 use crate::{Conn, DbPool};
-
-/// How often the sweep runs. The window is in days, so an hour of slack is
-/// invisible, and a pass with nothing to do is three indexed queries.
-pub const SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// What the sweep falls back to if the settings row is missing — the same
 /// numbers migration 118 seeds, so a lost row does not quietly mean "keep
@@ -278,6 +273,7 @@ fn safe_path(storage_root: &Path, key: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use diesel::r2d2::ConnectionManager;
     use diesel::sql_types::{BigInt, Bool, Integer, Text, Timestamp};
     use diesel::sqlite::SqliteConnection;

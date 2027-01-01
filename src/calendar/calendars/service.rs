@@ -38,9 +38,9 @@ impl CalendarsService {
     /// each in the order they were added. Makes the default if they have none yet.
     pub fn list(&self, user: &AuthenticatedUser) -> Result<ListCalendarsResponse, ApiError> {
         let now = Utc::now().naive_utc();
-        let mut records = self.transaction(|conn| {
+        let (mut records, two_way) = self.transaction(|conn| {
             store::default_calendar(conn, &user.user_id, now)?;
-            store::list(conn, &user.user_id)
+            Ok((store::list(conn, &user.user_id)?, store::two_way_providers(conn, &user.user_id)?))
         })?;
         let rank = |c: &CalendarRecord| match (c.is_default, c.kind.as_str()) {
             (true, _) => 0,
@@ -51,7 +51,7 @@ impl CalendarsService {
         // Stable: within a rank, the order they were added.
         records.sort_by_key(rank);
         Ok(ListCalendarsResponse {
-            calendars: records.into_iter().map(to_response).collect(),
+            calendars: records.into_iter().map(|r| to_response(r, &two_way)).collect(),
         })
     }
 
@@ -125,7 +125,8 @@ impl CalendarsService {
                 .execute(conn)?;
             store::find(conn, &id, &user.user_id)
         })?;
-        Ok(to_response(saved))
+        // A calendar that was just made by hand is no provider's.
+        Ok(to_response(saved, &[]))
     }
 
     /// Renames, recolours, shows or hides a calendar; for holidays, also its region and whether
@@ -148,7 +149,7 @@ impl CalendarsService {
             include_observances: req.include_observances,
             updated_at: now,
         };
-        let updated = self.transaction(|conn| {
+        let (updated, two_way) = self.transaction(|conn| {
             let calendar = store::find(conn, id, &user.user_id)?;
             if calendar.kind != HOLIDAYS
                 && (changes.region.is_some() || changes.include_observances.is_some())
@@ -160,9 +161,9 @@ impl CalendarsService {
             diesel::update(calendars::table.filter(calendars::id.eq(id)))
                 .set(&changes)
                 .execute(conn)?;
-            store::find(conn, id, &user.user_id)
+            Ok((store::find(conn, id, &user.user_id)?, store::two_way_providers(conn, &user.user_id)?))
         })?;
-        Ok(to_response(updated))
+        Ok(to_response(updated, &two_way))
     }
 
     /// Deletes a calendar and its events (soft-deleted, so the changes feed reports them). The
@@ -287,8 +288,9 @@ fn valid_region(region: Option<&str>) -> Result<Option<String>, ApiError> {
     Ok(Some(region))
 }
 
-pub fn to_response(r: CalendarRecord) -> CalendarResponse {
+fn to_response(r: CalendarRecord, two_way: &[String]) -> CalendarResponse {
     CalendarResponse {
+        two_way: r.kind == CONNECTION && r.source.as_ref().is_some_and(|s| two_way.contains(s)),
         id: r.id,
         name: r.name,
         color: r.color,

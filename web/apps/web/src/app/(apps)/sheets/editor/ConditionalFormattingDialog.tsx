@@ -396,8 +396,8 @@ function RuleEditor({ rule: editing, variables, onChange }: {
     return (
         <div style={ruleEditorStyle}>
             {/* Range */}
-            <label style={labelStyle}>Apply to range</label>
-            <input
+            <label htmlFor="conditional-formatting-dialog-apply-to-range" style={labelStyle}>Apply to range</label>
+            <input id="conditional-formatting-dialog-apply-to-range"
                 style={inputStyle}
                 value={editing.range}
                 onChange={e => setRange(e.target.value)}
@@ -406,8 +406,8 @@ function RuleEditor({ rule: editing, variables, onChange }: {
             />
 
             {/* Rule kind */}
-            <label style={labelStyle}>Format cells if</label>
-            <select
+            <label htmlFor="conditional-formatting-dialog-format-cells-if" style={labelStyle}>Format cells if</label>
+            <select id="conditional-formatting-dialog-format-cells-if"
                 style={{ ...inputStyle, cursor: 'pointer' }}
                 value={rule.kind}
                 onChange={e => setKind(e.target.value)}
@@ -510,14 +510,14 @@ function RuleEditor({ rule: editing, variables, onChange }: {
             {rule.kind === 'progressBar' && (
                 <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <label style={{ ...smallLabelStyle, width: 60 }}>Min value</label>
-                        <input type="number" style={{ ...inputStyle, width: 80 }}
+                        <label htmlFor="conditional-formatting-dialog-min-value" style={{ ...smallLabelStyle, width: 60 }}>Min value</label>
+                        <input id="conditional-formatting-dialog-min-value" type="number" style={{ ...inputStyle, width: 80 }}
                             value={rule.minValue}
                             onChange={e => setRule({ ...rule, minValue: Number(e.target.value) } as CFProgressBarRule)} />
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <label style={{ ...smallLabelStyle, width: 60 }}>Max value</label>
-                        <input type="number" style={{ ...inputStyle, width: 80 }}
+                        <label htmlFor="conditional-formatting-dialog-max-value" style={{ ...smallLabelStyle, width: 60 }}>Max value</label>
+                        <input id="conditional-formatting-dialog-max-value" type="number" style={{ ...inputStyle, width: 80 }}
                             value={rule.maxValue}
                             onChange={e => setRule({ ...rule, maxValue: Number(e.target.value) } as CFProgressBarRule)} />
                     </div>
@@ -813,8 +813,8 @@ function VariablesPanel({ variables, onChange }: VarPanelProps) {
                 </div>
             ))}
             <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <label style={labelStyle}>New variable name</label>
-                <input style={inputStyle} value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. HighRevenue" />
+                <label htmlFor="conditional-formatting-dialog-new-variable-name" style={labelStyle}>New variable name</label>
+                <input id="conditional-formatting-dialog-new-variable-name" style={inputStyle} value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. HighRevenue" />
                 <input style={{ ...inputStyle, marginTop: 4 }} value={newDesc} onChange={e => setNewDesc(e.target.value)} placeholder="Description (optional)" />
                 <button style={{ ...addBtnStyle, marginTop: 4, alignSelf: 'flex-start' }} onClick={addVariable}>
                     <Plus size={13} style={{ marginRight: 4 }} /> Add variable

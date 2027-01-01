@@ -280,6 +280,7 @@ impl TasksService {
                     timezone: None,
                     calendar_id: None,
                     availability: None,
+                    invite_guests: false,
                 },
             ) {
                 // The task is already saved. An event that has been deleted out
@@ -505,6 +506,7 @@ impl TasksService {
                     timezone: req.timezone.clone(),
                     calendar_id: None,
                     availability: None,
+                    invite_guests: false,
                 },
             );
             match moved {
@@ -532,6 +534,7 @@ impl TasksService {
                 timezone: req.timezone,
                 calendar_id: None,
                 availability: None,
+                invite_guests: false,
             },
         )?;
         self.repo.set_task_event(

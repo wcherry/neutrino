@@ -34,6 +34,6 @@
   font-weight: 600;
   color: var(--palette-gray-100);
   cursor: default;
-  border: 2px solid var(--palette-gray-100);
+  border: 2px solid var(--color-border);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1);
 }

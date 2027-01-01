@@ -167,13 +167,13 @@
 
 .tpError {
   margin-left: auto;
-  color: var(--palette-red-60);
+  color: var(--color-error);
   flex-shrink: 0;
 }
 
 .tpErrorMsg {
   margin: 0 12px 8px;
   font-size: var(--font-size-10);
-  color: var(--palette-red-60);
+  color: var(--color-error);
   line-height: 1.4;
 }

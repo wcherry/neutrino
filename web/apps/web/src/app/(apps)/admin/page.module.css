@@ -207,7 +207,7 @@
 
 /* ── Process status badges ───────────────────────────────────────────────── */
 .statusRunning {
-  color: var(--palette-green-36);
+  color: var(--color-success);
   font-weight: 500;
 }
 
@@ -216,7 +216,7 @@
 }
 
 .statusOther {
-  color: var(--palette-red-51);
+  color: var(--color-error);
   font-weight: 500;
 }
 
@@ -318,11 +318,11 @@
 /* ── Error state ─────────────────────────────────────────────────────────── */
 .error {
   padding: 14px 16px;
-  color: var(--palette-red-51);
+  color: var(--color-error);
   font-size: var(--text-sm);
-  border: 1px solid var(--palette-red-82);
+  border: 1px solid color-mix(in srgb, var(--color-error) 40%, transparent);
   border-radius: calc(8px * var(--radius-scale));
-  background: var(--palette-red-97-2);
+  background: var(--color-error-subtle);
 }
 
 /* ── Empty state ─────────────────────────────────────────────────────────── */
@@ -358,7 +358,7 @@
 }
 
 .twoFaOn {
-  color: var(--palette-green-36);
+  color: var(--color-success);
   font-weight: 500;
   font-size: var(--text-xs);
 }
@@ -377,16 +377,16 @@
 .deleteBtn {
   font-size: var(--text-xs);
   padding: 3px 10px;
-  border: 1px solid var(--palette-red-82);
+  border: 1px solid color-mix(in srgb, var(--color-error) 40%, transparent);
   border-radius: calc(4px * var(--radius-scale));
   background: transparent;
-  color: var(--palette-red-51);
+  color: var(--color-error);
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
 
 .deleteBtn:hover {
-  background: var(--palette-red-97-2);
+  background: var(--color-error-subtle);
 }
 
 .confirmRow {
@@ -398,7 +398,7 @@
 .confirmBtn {
   font-size: var(--text-xs);
   padding: 3px 10px;
-  border: 1px solid var(--palette-red-82);
+  border: 1px solid color-mix(in srgb, var(--color-error) 40%, transparent);
   border-radius: calc(4px * var(--radius-scale));
   background: var(--palette-red-51);
   color: var(--palette-gray-100);
@@ -447,8 +447,8 @@
   margin-left: 8px;
   padding: 1px 6px;
   border-radius: calc(10px * var(--radius-scale));
-  background: var(--palette-amber-89);
-  color: var(--palette-orange-31);
+  background: var(--color-warning-subtle);
+  color: var(--color-warning);
   font-size: var(--font-size-11);
   white-space: nowrap;
 }
@@ -612,14 +612,14 @@
   border: 1px solid var(--color-primary);
   border-radius: calc(6px * var(--radius-scale));
   background: var(--screen-primary-bg, var(--color-primary));
-  color: var(--screen-primary-fg, var(--palette-gray-100));
+  color: var(--screen-primary-fg, var(--color-text-on-accent));
   cursor: pointer;
   transition: background 0.15s, opacity 0.15s;
   box-shadow: var(--screen-primary-ring, none);
 }
 
 .primaryBtn:hover:not(:disabled) {
-  background: var(--color-primary-hover, var(--palette-blue-48));
+  background: var(--color-accent-hover);
 }
 
 .primaryBtn:disabled {
@@ -701,8 +701,8 @@
   font-weight: 600;
   padding: 2px 6px;
   border-radius: calc(4px * var(--radius-scale));
-  background: var(--palette-red-97-2);
-  color: var(--palette-red-42);
+  background: var(--color-error-subtle);
+  color: var(--color-error);
   white-space: nowrap;
 }
 
@@ -711,8 +711,8 @@
   font-weight: 600;
   padding: 2px 6px;
   border-radius: calc(4px * var(--radius-scale));
-  background: var(--palette-amber-96);
-  color: var(--palette-orange-37);
+  background: var(--color-warning-subtle);
+  color: var(--color-warning);
   white-space: nowrap;
 }
 
@@ -725,8 +725,8 @@
   font-weight: 600;
   padding: 2px 6px;
   border-radius: calc(4px * var(--radius-scale));
-  background: var(--palette-blue-97);
-  color: var(--palette-indigo-51);
+  background: var(--color-accent-subtle);
+  color: var(--color-accent-text);
   white-space: nowrap;
 }
 
@@ -746,7 +746,7 @@
 }
 
 .quotaOver {
-  color: var(--palette-red-42);
+  color: var(--color-error);
   font-weight: 600;
 }
 
@@ -796,7 +796,7 @@
 .formError {
   font-size: var(--text-xs);
   line-height: 1.5;
-  color: var(--palette-red-42);
+  color: var(--color-error);
   margin: 0;
 }
 
@@ -835,19 +835,19 @@
 }
 
 .statusApproved {
-  color: var(--palette-green-36);
+  color: var(--color-success);
   font-weight: 500;
   font-size: var(--text-xs);
 }
 
 .statusDenied {
-  color: var(--palette-red-42);
+  color: var(--color-error);
   font-weight: 500;
   font-size: var(--text-xs);
 }
 
 .statusPending {
-  color: var(--palette-orange-37);
+  color: var(--color-warning);
   font-weight: 500;
   font-size: var(--text-xs);
 }

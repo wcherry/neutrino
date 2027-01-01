@@ -201,6 +201,8 @@ function CardMeta({ subtitle, updatedAt }: { subtitle?: string; updatedAt?: stri
 
 /** Keyboard handler that activates an item on Enter or Space, matching button/link conventions. */
 function handleItemKeyDown(e: React.KeyboardEvent, callback: () => void) {
+  // A key pressed on a button inside the item is that button's.
+  if (e.target !== e.currentTarget) return;
   if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
     callback();
@@ -240,15 +242,21 @@ function itemClickHandler({ item, onItemClick, onItemSelect }: ItemProps) {
 function StarBadge({ item, onToggleStar, size }: { item: GridItem; onToggleStar?: (item: GridItem) => void; size: number }) {
   // Without `onToggleStar` the badge is only an indicator, so it is dropped
   // entirely for unstarred items (Trash, tag pages).
-  if (!onToggleStar && !item.isStarred) return null;
+  if (!onToggleStar) {
+    if (!item.isStarred) return null;
+    return (
+      <span className={styles['star-badge']} data-starred="true" role="img" aria-label="Starred">
+        <Star size={size} style={{ color: 'var(--color-amber, var(--palette-orange-44))' }} fill="var(--color-amber, #d97706)" />
+      </span>
+    );
+  }
   return (
     <button
       type="button"
       className={styles['star-badge']}
       data-starred={item.isStarred ? 'true' : undefined}
       aria-label={item.isStarred ? 'Remove from starred' : 'Add to starred'}
-      onClick={onToggleStar ? (e) => { e.stopPropagation(); onToggleStar(item); } : undefined}
-      style={onToggleStar ? undefined : { pointerEvents: 'none' }}
+      onClick={(e) => { e.stopPropagation(); onToggleStar(item); }}
     >
       <Star
         size={size}
@@ -284,8 +292,7 @@ const LargeCard = React.memo(function LargeCard(props: ItemProps) {
       aria-posinset={props.position}
       aria-setsize={props.setSize}
       tabIndex={0}
-      aria-label={item.name}
-      aria-selected={isSelected}
+      aria-label={isSelected ? `${item.name}, selected` : item.name}
       onClick={itemClickHandler(props)}
       onKeyDown={(e) => handleItemKeyDown(e, () => onItemClick(item))}
     >
@@ -322,8 +329,7 @@ const SmallCard = React.memo(function SmallCard(props: ItemProps) {
       aria-posinset={props.position}
       aria-setsize={props.setSize}
       tabIndex={0}
-      aria-label={item.name}
-      aria-selected={isSelected}
+      aria-label={isSelected ? `${item.name}, selected` : item.name}
       onClick={itemClickHandler(props)}
       onKeyDown={(e) => handleItemKeyDown(e, () => onItemClick(item))}
     >
@@ -356,8 +362,7 @@ const ListRow = React.memo(function ListRow(props: ItemProps & { listCols: strin
       aria-posinset={props.position}
       aria-setsize={props.setSize}
       tabIndex={0}
-      aria-label={item.name}
-      aria-selected={isSelected}
+      aria-label={isSelected ? `${item.name}, selected` : item.name}
       onClick={itemClickHandler(props)}
       onKeyDown={(e) => handleItemKeyDown(e, () => onItemClick(item))}
     >
@@ -369,7 +374,7 @@ const ListRow = React.memo(function ListRow(props: ItemProps & { listCols: strin
           }
         </span>
         <Text size="sm" truncate>{item.name}</Text>
-        {item.isStarred && <Star size={12} style={{ color: 'var(--color-amber, var(--palette-orange-44))', flexShrink: 0 }} />}
+        {item.isStarred && <Star size={12} role="img" aria-label="Starred" style={{ color: 'var(--color-amber, var(--palette-orange-44))', flexShrink: 0 }} />}
       </div>
       <Text size="sm" color="muted">{item.typeText ?? '—'}</Text>
       {showSizeColumn && <Text size="sm" color="muted">{item.sizeText ?? '—'}</Text>}
@@ -404,8 +409,7 @@ const CollageCard = React.memo(function CollageCard(props: ItemProps) {
       aria-posinset={props.position}
       aria-setsize={props.setSize}
       tabIndex={0}
-      aria-label={item.name}
-      aria-selected={isSelected}
+      aria-label={isSelected ? `${item.name}, selected` : item.name}
       onClick={itemClickHandler(props)}
       onKeyDown={(e) => handleItemKeyDown(e, () => onItemClick(item))}
     >

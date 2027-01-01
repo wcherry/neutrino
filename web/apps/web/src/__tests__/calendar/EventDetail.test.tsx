@@ -62,6 +62,7 @@ const sampleEvent: EventResponse = {
   location: 'Board Room',
   recurrenceRule: null,
   attendees: ['dave@example.com'],
+  timezone: null,
   source: 'local',
   createdAt: '2025-06-01T00:00:00.000Z',
   updatedAt: '2025-06-01T00:00:00.000Z',

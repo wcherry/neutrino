@@ -133,6 +133,7 @@ impl WeeklyEmailService {
                 body: content.text,
                 html: Some(content.html),
                 headers: Vec::new(),
+                calendar: None,
             };
             match self.mailer.send(message).await {
                 Ok(()) => sent += 1,

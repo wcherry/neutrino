@@ -328,7 +328,7 @@
 .errorText {
   margin: 0;
   font-size: var(--font-size-13);
-  color: var(--color-danger, var(--palette-red-50));
+  color: var(--color-error);
 }
 
 .linkBtn {
@@ -452,7 +452,7 @@
 .footerError {
   margin-right: auto;
   font-size: var(--text-xs);
-  color: var(--color-danger, var(--palette-red-50));
+  color: var(--color-error);
 }
 
 .cancelBtn,
@@ -478,7 +478,7 @@
 .confirmBtn {
   border: 1px solid transparent;
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
 }
 
 .confirmBtn:hover:not(:disabled) {

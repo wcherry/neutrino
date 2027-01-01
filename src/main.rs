@@ -22,6 +22,8 @@ use utoipa_swagger_ui::SwaggerUi;
 
 mod auth;
 mod calendar;
+mod backup;
+mod connector;
 mod config;
 mod diagrams;
 mod docs;
@@ -34,6 +36,7 @@ mod schema;
 mod search;
 mod shared;
 mod preferences;
+mod push;
 mod relay;
 mod branding;
 mod sheets;
@@ -103,6 +106,21 @@ async fn apple_app_site_association() -> impl Responder {
     HttpResponse::Ok()
         .content_type("application/json")
         .body(APPLE_APP_SITE_ASSOCIATION)
+}
+
+/// The Android half: which apps may open this site's `/open/…` links without asking.
+///
+/// Each app is named with the SHA-256 fingerprints of the certificates its releases are signed
+/// with. Until one is filled in, Android opens that app's links in the browser. With Play App
+/// Signing, take the fingerprint from the Play Console (App integrity), not from the upload key.
+/// Which paths an app takes is in its own manifest.
+const ANDROID_ASSET_LINKS: &str = include_str!("../static/assetlinks.json");
+
+#[get("/.well-known/assetlinks.json")]
+async fn android_asset_links() -> impl Responder {
+    HttpResponse::Ok()
+        .content_type("application/json")
+        .body(ANDROID_ASSET_LINKS)
 }
 
 // ── Health check ─────────────────────────────────────────────────────────────
@@ -302,6 +320,11 @@ async fn main() -> std::io::Result<()> {
         ),
     }
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = backup::command(&args) {
+        std::process::exit(code);
+    }
+
     let config = config::Config::from_env().unwrap_or_else(|e| {
         eprintln!("Configuration error: {}", e);
         std::process::exit(1);
@@ -310,6 +333,21 @@ async fn main() -> std::io::Result<()> {
     let _log_guard = init_logging(&config.log_level, config.log_path.clone());
 
     info!("Starting Neutrino unified service");
+
+    let install = backup::Install {
+        database: config.database_url.clone().into(),
+        storage: config.storage_path.clone().into(),
+    };
+    if let (Some(root), true) = (&config.backup_dir, install.database.is_file()) {
+        match backup::before_migrating(&install.database, root) {
+            Ok(Some(copy)) => info!("Copied the database to {} before upgrading it", copy.display()),
+            Ok(None) => {}
+            Err(e) => {
+                error!("The database needs upgrading, but it could not be backed up first. {e}. Fix that, or unset BACKUP_DIR to upgrade without a copy");
+                std::process::exit(1);
+            }
+        }
+    }
 
     // ── Unified database pool ────────────────────────────────────────────────
 
@@ -485,7 +523,12 @@ async fn main() -> std::io::Result<()> {
     let cal_events_service = Arc::new(EventsService::new(
         cal_events_repo.clone(),
         cal_attendees_repo,
-    ));
+    ).with_verification(email_verification_mode));
+    let cal_invitations_state = web::Data::new(calendar::invitations::api::InvitationsApiState {
+        pool: pool.clone(),
+        secret: config.jwt_secret.clone(),
+    });
+    let cal_export_state = web::Data::new(calendar::export::CalendarExportState { pool: pool.clone() });
     let cal_calendars_service = Arc::new(CalendarsService::new(pool.clone()));
     let cal_calendars_state = web::Data::new(calendar::calendars::api::CalendarsApiState {
         calendars_service: cal_calendars_service.clone(),
@@ -522,6 +565,7 @@ async fn main() -> std::io::Result<()> {
     // Google, Outlook and Apple calendars are pulled every 15 minutes, as well as when a user
     // asks. The first sweep waits a full period, so a restart doesn't hit every provider at once,
     // and a slow sweep delays the next rather than letting missed ones fire back to back.
+    tokio::spawn(cal_connections_service.clone().run_sender());
     let sync_connections_service = cal_connections_service;
     tokio::spawn(async move {
         let period = std::time::Duration::from_secs(15 * 60);
@@ -561,13 +605,19 @@ async fn main() -> std::io::Result<()> {
     // folders. Shared by the `/auth/access-tokens` routes, the `Principal` extractor and `/dav`.
     let access_tokens_service = Arc::new(auth::access_tokens::service::AccessTokensService::from_env(pool.clone()));
     let access_tokens_data = web::Data::new(access_tokens_service.clone());
+    let connector_data = web::Data::new(Arc::new(connector::service::ConnectorService::new(
+        pool.clone(),
+        &config.public_url,
+        config.jwt_secret.clone(),
+        access_tokens_service.clone(),
+    )));
     tokio::spawn(auth::access_tokens::audit::run_retention(access_tokens_service.clone()));
 
     // Reminder engine background worker
-    let engine_repo = cal_reminders_repo.clone();
-    tokio::spawn(async move {
-        calendar::reminder_engine::run(engine_repo, 60).await;
-    });
+    let push = Arc::new(push::sender::Push::new(pool.clone(), &config.public_url).expect("push notifications"));
+    let push_data = web::Data::new(push.clone());
+    tokio::spawn(push.clone().run());
+    tokio::spawn(calendar::reminder_engine::run(push.clone()));
 
     // Deleted events are kept for the changes feed, then purged once a day.
     tokio::spawn(async move {
@@ -710,7 +760,17 @@ async fn main() -> std::io::Result<()> {
         mailer.clone(),
         config.public_url.clone(),
         notification_hub.clone(),
-    ));
+    ).with_push(push.clone()));
+    tokio::spawn(
+        calendar::invitations::engine::Engine::new(
+            pool.clone(),
+            mailer.clone(),
+            drive_notification_service.clone(),
+            config.public_url.clone(),
+            config.jwt_secret.clone(),
+        )
+        .run(),
+    );
 
     // Feature flags (#185). The mechanism stays wired, but no feature is behind a flag while
     // Neutrino is in beta: flags are for after a stable public release. Rows rather than
@@ -970,9 +1030,13 @@ async fn main() -> std::io::Result<()> {
             registry: drive_service_registry.clone(),
         });
 
+    let backups = backup::Schedule::new(install, config.backup_dir.clone(), config.backup_interval_hours, config.backup_keep);
+    tokio::spawn(backups.clone().run());
+
     let drive_admin_svc = Arc::new(AdminDashboardService::new(config.storage_path.clone()));
     let drive_admin_state = web::Data::new(drive::admin::api::AdminDashboardState {
         service: drive_admin_svc,
+        backups: backups.clone(),
         service_registry: drive_service_registry,
     });
 
@@ -1100,8 +1164,6 @@ async fn main() -> std::io::Result<()> {
     let photos_service = Arc::new(PhotosService::new(
         photos_photos_repo.clone(),
         drive_client_for_photos,
-        config.internal_url.clone(),
-        config.worker_secret.clone(),
     ));
     // Empty the photo trash on the schedule the clients promise the user.
     //
@@ -1168,7 +1230,6 @@ async fn main() -> std::io::Result<()> {
     let photos_faces_service = Arc::new(FacesService::new(
         photos_faces_repo.clone(),
         photos_photos_repo.clone(),
-        drive_jobs_service.clone(),
     ));
     let photos_persons_service = Arc::new(PersonsService::new(
         photos_persons_repo.clone(),
@@ -1382,6 +1443,14 @@ async fn main() -> std::io::Result<()> {
         preferences: preferences_service,
     });
 
+    // The people in somebody's photos, sealed on their device.
+    let photos_people_state = web::Data::new(photos::people::api::PeopleApiState {
+        service: Arc::new(photos::people::service::PeopleService::new(
+            pool.clone(),
+            private_store.clone(),
+        )),
+    });
+
     // ── Search index sync ─────────────────────────────────────────────────────
     //
     // No server-side search: this only stores the encrypted index snapshot a
@@ -1453,7 +1522,11 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(calendar::calendars::api::CalendarsApiDoc::openapi());
         doc.merge(auth::app_passwords::api::AppPasswordsApiDoc::openapi());
         doc.merge(auth::access_tokens::api::AccessTokensApiDoc::openapi());
+        doc.merge(connector::api::ConnectionsApiDoc::openapi());
         doc.merge(calendar::events::api::EventsApiDoc::openapi());
+        doc.merge(calendar::invitations::api::InvitationsApiDoc::openapi());
+        doc.merge(calendar::export::CalendarExportApiDoc::openapi());
+        doc.merge(push::api::PushApiDoc::openapi());
         doc.merge(calendar::task_places::api::TaskPlacesApiDoc::openapi());
         doc.merge(calendar::reminders::api::RemindersApiDoc::openapi());
         doc.merge(calendar::attachments::api::AttachmentsApiDoc::openapi());
@@ -1489,6 +1562,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
         doc.merge(links::api::LinksApiDoc::openapi());
         doc.merge(photos::albums::api::AlbumsApiDoc::openapi());
         doc.merge(photos::faces::api::FacesApiDoc::openapi());
+        doc.merge(photos::people::api::PeopleApiDoc::openapi());
         doc.merge(photos::persons::api::PersonsApiDoc::openapi());
         doc.merge(photos::photos::api::PhotosApiDoc::openapi());
         doc.merge(photos::suggestions::api::SuggestionsApiDoc::openapi());
@@ -1556,6 +1630,9 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             // Calendar
             .app_data(cal_calendars_state.clone())
             .app_data(cal_events_state.clone())
+            .app_data(cal_invitations_state.clone())
+            .app_data(cal_export_state.clone())
+            .app_data(push_data.clone())
             .app_data(cal_task_places_state.clone())
             .app_data(cal_reminders_state.clone())
             .app_data(cal_attachments_state.clone())
@@ -1563,6 +1640,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .app_data(cal_tasks_state.clone())
             .app_data(app_passwords_state.clone())
             .app_data(access_tokens_data.clone())
+            .app_data(connector_data.clone())
             .app_data(client_ip_data.clone())
             .app_data(dav_state.clone())
             // Docs
@@ -1608,6 +1686,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             .app_data(photos_state.clone())
             .app_data(photos_albums_state.clone())
             .app_data(photos_faces_state.clone())
+            .app_data(photos_people_state.clone())
             .app_data(photos_persons_state.clone())
             .app_data(photos_suggestions_state.clone())
             .app_data(photos_ai_state.clone())
@@ -1652,8 +1731,11 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             // Universal Links. Registered ahead of the static web app below, which would
             // otherwise answer this path with index.html.
             .service(apple_app_site_association)
+            .service(android_asset_links)
             // CalDAV (`/.well-known/caldav`, `/dav`), likewise ahead of the static web app.
             .configure(calendar::dav::configure)
+            // Connected apps such as Claude (`/mcp`, `/.well-known/oauth-*`), the same.
+            .configure(connector::oauth::configure)
             // All /api/v1 routes in a single scope — multiple scopes with the same
             // prefix cause actix-web to route only to the first-registered one.
             .service(
@@ -1677,6 +1759,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     .configure(branding::api::configure_public)
                     .configure(search::api::configure)
                     .configure(calendar::configure)
+                    .configure(push::api::configure)
                     .configure(docs::configure)
                     .configure(relay::api::configure)
                     .configure(drive::configure)
@@ -1726,6 +1809,7 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
                     .configure(photos::photos::api::configure_photos)
                     .configure(photos::albums::api::configure_albums)
                     .configure(photos::faces::api::configure_faces)
+                    .configure(photos::people::api::configure_people)
                     .configure(photos::persons::api::configure_persons)
                     .configure(photos::suggestions::api::configure_suggestions)
                     .configure(photos::ai::api::configure)
@@ -1805,7 +1889,7 @@ mod tests {
             assert!(body.get("applinks").is_some(), "missing applinks key");
         }
 
-        /// The three claims the iOS apps depend on. `NeutrinoAppLink.swift` mints
+        /// The claims the iOS apps depend on. `NeutrinoAppLink.swift` mints
         /// `/open/<kind>/<id>` links in each repository; if a pattern here stops matching, those
         /// links open Safari instead of the app, and nothing reports it.
         #[actix_web::test]
@@ -1818,6 +1902,9 @@ mod tests {
             for (app_id, path) in [
                 ("46KWJJ63FU.com.neutrino.notes", "/open/note/*"),
                 ("46KWJJ63FU.com.neutrino.docs", "/open/doc/*"),
+                ("46KWJJ63FU.com.neutrino.sheets", "/open/sheet/*"),
+                ("46KWJJ63FU.com.neutrino.slides", "/open/slide/*"),
+                ("46KWJJ63FU.com.neutrino.photos", "/open/photo/*"),
                 ("46KWJJ63FU.com.neutrino.drive", "/open/file/*"),
             ] {
                 let entry = details
@@ -1836,17 +1923,62 @@ mod tests {
             }
         }
 
-        /// Two apps claiming the same pattern makes routing a coin flip, and the AASA document is
-        /// the only place that constraint exists.
+        /// iOS asks the installed apps in the order they are listed. Drive also takes the links of
+        /// apps that may not be installed, so it has to come after them.
         #[actix_web::test]
-        async fn no_path_is_claimed_twice() {
+        async fn only_drive_claims_a_path_twice_and_it_comes_last() {
             let body: serde_json::Value = test::read_body_json(get().await).await;
+            let details = body["applinks"]["details"].as_array().unwrap();
+            let (last, others) = details.split_last().unwrap();
+            assert_eq!(last["appIDs"][0], "46KWJJ63FU.com.neutrino.drive");
             let mut seen: Vec<String> = Vec::new();
-            for detail in body["applinks"]["details"].as_array().unwrap() {
+            for detail in others {
                 for component in detail["components"].as_array().unwrap() {
                     let path = component["/"].as_str().unwrap().to_string();
                     assert!(!seen.contains(&path), "{path} is claimed more than once");
                     seen.push(path);
+                }
+            }
+        }
+    }
+
+    mod android_asset_links {
+        use super::*;
+
+        #[actix_web::test]
+        async fn names_every_android_app_that_opens_links() {
+            let app = test::init_service(App::new().service(android_asset_links)).await;
+            let req = test::TestRequest::get()
+                .uri("/.well-known/assetlinks.json")
+                .to_request();
+            let resp = test::call_service(&app, req).await;
+            assert_eq!(resp.status(), 200);
+            assert_eq!(
+                resp.headers().get("content-type").unwrap(),
+                "application/json"
+            );
+
+            let body: serde_json::Value = test::read_body_json(resp).await;
+            let statements = body.as_array().unwrap();
+            let packages: Vec<_> = statements
+                .iter()
+                .map(|s| s["target"]["package_name"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                packages,
+                ["drive", "docs", "sheets", "notes", "photos", "slides"]
+                    .map(|a| format!("com.neutrino.{a}"))
+            );
+            // A malformed fingerprint makes Android ignore the statement without a word.
+            for statement in statements {
+                for print in statement["target"]["sha256_cert_fingerprints"]
+                    .as_array()
+                    .unwrap()
+                {
+                    let bytes: Vec<_> = print.as_str().unwrap().split(':').collect();
+                    assert_eq!(bytes.len(), 32, "{print} is not a SHA-256 fingerprint");
+                    assert!(bytes.iter().all(|b| b.len() == 2
+                        && b.chars().all(|c| matches!(c, '0'..='9' | 'A'..='F'))));
                 }
             }
         }

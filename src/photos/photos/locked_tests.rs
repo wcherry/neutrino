@@ -82,8 +82,6 @@ impl World {
             photos: PhotosService::new(
                 photos_repo.clone(),
                 Arc::new(DriveClient::new(storage.clone(), permissions.clone(), fs_repo.clone())),
-                "http://127.0.0.1:1".into(),
-                String::new(),
             ),
             albums: AlbumsService::new(Arc::new(AlbumsRepository::new(pool.clone())), photos_repo),
             persons: PersonsService::new(
@@ -132,6 +130,8 @@ impl World {
             files.into_iter().map(|f| f.id).collect::<Vec<_>>()
         };
         let (p, u) = (&self.photos, &self.user);
+        let timeline = p.list_photos(u, false, false, PhotoOrder::Created, None).await.unwrap();
+        assert!(timeline.photos.iter().all(|p| p.folder_id.as_deref() == Some("trip")));
         let folder = |query: &str| {
             let query = actix_web::web::Query::from_query(query).unwrap();
             self.filesystem.get_folder_contents("u1", Some("trip"), &query).unwrap().files

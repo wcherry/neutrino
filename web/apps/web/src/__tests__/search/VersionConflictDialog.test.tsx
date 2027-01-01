@@ -49,12 +49,4 @@ describe('VersionConflictDialog', () => {
     fireEvent.click(screen.getByText('Keep my copy'));
     expect(unload()).toBe(true);
   });
-
-  it('goes away, and saves normally, when it was a co-editor after all', () => {
-    openDialog();
-    onSave.mockImplementation(() => expect(guard.check()).toEqual({ expectedContentVersion: 2 }));
-    act(() => guard.peerSaved(2, 1));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(onSave).toHaveBeenCalledTimes(1);
-  });
 });

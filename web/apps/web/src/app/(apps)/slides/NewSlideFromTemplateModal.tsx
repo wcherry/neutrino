@@ -24,7 +24,6 @@ import { Button, Modal, ModalBody, ModalFooter, ModalHeader, TextInput, useToast
 import { useUser } from '@neutrino/auth';
 import { slidesApi, mintFileKey, canEncryptFor, driveAutosaveEncryptedBytes } from '@/lib/api';
 import { withOoxmlExtension } from '@/lib/officeFormats';
-import { packNeutrinoModel } from '@/lib/ooxmlContainer';
 import { createFromTemplate, TemplateEncryptionUnavailableError } from '@/lib/officeTemplates';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 import SlideThumbnail from './editor/SlideThumbnail';
@@ -47,10 +46,9 @@ export async function createDeckFromStarter(
 ): Promise<string> {
   if (!userId || !(await canEncryptFor(userId))) throw new TemplateEncryptionUnavailableError();
   const presentation = starter.build();
-  // pptxgenjs is loaded only when a deck is actually being written.
-  const { exportAsPptxBytes } = await import('./editor/pptxExport');
-  const deck = await exportAsPptxBytes(presentation);
-  const bytes = await packNeutrinoModel(deck, 'slides', JSON.stringify(presentation));
+  // The PowerPoint writer is loaded only when a deck is actually being written.
+  const { packDeck } = await import('./editor/live/deckFile');
+  const bytes = await packDeck(presentation);
   const created = await slidesApi.createSlide({ title, folderId: folderId ?? null });
   const dek = await mintFileKey(userId, created.id);
   await driveAutosaveEncryptedBytes(created.id, bytes, withOoxmlExtension(title, 'slides'), dek);

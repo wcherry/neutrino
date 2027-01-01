@@ -55,9 +55,9 @@ vi.mock('@neutrino/api-slides', () => ({ extractSlideText: (raw: string) => `tex
 // pulls JSZip and the whole parser; what this suite cares about is that it is
 // handed the stored bytes and that a deck it cannot read costs the file its
 // search text rather than its import.
-const importFromPptx = vi.fn();
-vi.mock('@/app/(apps)/slides/editor/pptxImport', () => ({
-  importFromPptx: (...args: unknown[]) => importFromPptx(...args),
+const readPptx = vi.fn();
+vi.mock('@/lib/ooxml/pptx/read', () => ({
+  readPptx: (...args: unknown[]) => readPptx(...args),
 }));
 
 import { runSlidesImport, DEFAULT_SLIDES_IMPORT_OPTIONS } from '@/lib/takeout/importSlides';
@@ -113,7 +113,7 @@ beforeEach(() => {
   slidesApi.createSlide.mockImplementation(async ({ title }: { title: string }) => ({ id: `id-${title}`, title }));
   filesystemApi.getFolderContents.mockResolvedValue({ folders: [], files: [] });
   storageApi.setImportMetadata.mockResolvedValue({});
-  importFromPptx.mockResolvedValue({ slides: [{ elements: [], notes: '' }] });
+  readPptx.mockResolvedValue({ slides: [{ elements: [], notes: '' }] });
 });
 
 describe('runSlidesImport', () => {
@@ -128,8 +128,8 @@ describe('runSlidesImport', () => {
   /**
    * A Google Slides deck is exported *as* a `.pptx` and a presentation is
    * stored as a `.pptx`, so the import is a copy. Rebuilding it through the
-   * editor's model would cost everything pptxgenjs cannot carry — themes,
-   * transitions, gradient backgrounds — for nothing, which is the round trip
+   * editor's model would cost what that model has no place for — tables,
+   * charts, several styles in one box — for nothing, which is the round trip
    * issue #169 took out of docs and sheets.
    */
   it('stores the exported deck byte for byte, without rewriting it', async () => {
@@ -270,8 +270,7 @@ describe('runSlidesImport', () => {
   it('indexes each presentation by the text of the deck that was stored', async () => {
     await run([slide('A.pptx')]);
 
-    expect(importFromPptx).toHaveBeenCalledTimes(1);
-    expect((importFromPptx.mock.calls[0][0] as File).name).toBe('A.pptx');
+    expect(readPptx).toHaveBeenCalledTimes(1);
     expect(indexOnSave).toHaveBeenCalledWith(
       'user-1',
       expect.objectContaining({ id: 'id-A', type: 'slide', title: 'A' }),
@@ -284,7 +283,7 @@ describe('runSlidesImport', () => {
    * stored file as a failed one invites a second import of the whole archive.
    */
   it('still imports a deck it cannot read back for the index', async () => {
-    importFromPptx.mockRejectedValue(new Error('not a deck'));
+    readPptx.mockRejectedValue(new Error('not a deck'));
 
     const summary = await run([slide('A.pptx')]);
 

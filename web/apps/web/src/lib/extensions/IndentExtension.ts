@@ -82,9 +82,28 @@ export const IndentExtension = Extension.create({
     };
   },
 
+  addStorage() {
+    return { leaveOnTab: false };
+  },
+
+  // Tab indents here, so someone using only the keyboard needs another way out of the document:
+  // Escape hands the next Tab (or Shift+Tab) back to the browser. Typing takes it away again.
+  onTransaction({ transaction }) {
+    if (transaction.docChanged) this.storage.leaveOnTab = false;
+  },
+
+  onFocus() {
+    this.storage.leaveOnTab = false;
+  },
+
   addKeyboardShortcuts() {
     return {
+      Escape: () => {
+        this.storage.leaveOnTab = true;
+        return false;
+      },
       Tab: () => {
+        if (this.storage.leaveOnTab) return false;
         if (
           this.editor.isActive('bulletList') ||
           this.editor.isActive('orderedList')
@@ -95,6 +114,7 @@ export const IndentExtension = Extension.create({
         return this.editor.commands.indent();
       },
       'Shift-Tab': () => {
+        if (this.storage.leaveOnTab) return false;
         if (
           this.editor.isActive('bulletList') ||
           this.editor.isActive('orderedList')

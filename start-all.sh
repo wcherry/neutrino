@@ -2,8 +2,7 @@
 # Runs the API server and the background worker together in one container.
 #
 # This is the image's default command. Both processes are needed for a complete
-# install — face detection, account purging and file-version retention all live
-# in the worker — and running them as two containers means keeping two sets of
+# install — account purging and file-version retention live in the worker — and running them as two containers means keeping two sets of
 # environment variables and one shared volume in step by hand.
 #
 # It is deliberately not a supervisor. There are exactly two processes, neither

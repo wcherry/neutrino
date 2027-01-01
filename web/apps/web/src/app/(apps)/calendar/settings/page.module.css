@@ -135,7 +135,7 @@
 
 .segmentedBtnActive {
   background: var(--screen-selected-bg, var(--color-primary));
-  color: var(--screen-selected-fg, var(--palette-gray-100));
+  color: var(--screen-selected-fg, var(--color-text-on-accent));
 }
 
 .segmentedBtnActive:hover {
@@ -206,7 +206,7 @@
 
 .connectBtn:hover {
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
 }
 
 .iconBtn {

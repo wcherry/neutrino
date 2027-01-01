@@ -36,6 +36,8 @@ services:
       SIGNUP_IP_HOURLY_LIMIT: 0
       SIGNUP_IP_DAILY_LIMIT: 0
       SIGNUP_GLOBAL_HOURLY_LIMIT: 0
+      # push.spec.ts stands in for a browser's push service. Nothing answers at this address.
+      PUSH_ENDPOINT_HOSTS: push.invalid
     ports:
       - "9880:8080"
     volumes:

@@ -36,6 +36,50 @@ export interface EventResponse {
   /** The calendar the event belongs to; see `calendarApi.listCalendars`. */
   calendarId?: string | null;
   availability?: Availability;
+  /** The attendees who were invited and what they said. Only the organiser is told. */
+  guests?: EventGuest[];
+  /** Set when somebody else invited the user: only they can change the event. */
+  invitation?: EventInvitedBy;
+  /** Its provider doesn't let this account change it (somebody else's meeting, for one). */
+  readOnly?: boolean;
+}
+
+export type InvitationReply = 'pending' | 'accepted' | 'declined' | 'tentative';
+
+export interface EventGuest {
+  email: string;
+  reply: InvitationReply;
+  /** The invitation could not be delivered. */
+  failed: boolean;
+}
+
+export interface EventInvitedBy {
+  invitationId: string;
+  organizerName: string;
+  organizerEmail: string;
+  reply: InvitationReply;
+}
+
+/** An invitation as its guest sees it. */
+export interface InvitationResponse {
+  id: string;
+  organizerName: string;
+  organizerEmail: string;
+  /** The address that was invited. */
+  email: string;
+  reply: InvitationReply;
+  /** The event in the guest's own calendar, once they said yes or maybe. */
+  eventId: string | null;
+  event: {
+    title: string;
+    description: string | null;
+    location: string | null;
+    startTime: string;
+    endTime: string;
+    allDay: boolean;
+    timezone: string | null;
+    recurrenceRule: string | null;
+  };
 }
 
 export interface CreateEventRequest {
@@ -52,6 +96,8 @@ export interface CreateEventRequest {
   calendarId?: string | null;
   /** Absent, busy. */
   availability?: Availability;
+  /** Invite the attendees. Absent, they are only a list and nobody hears anything. */
+  inviteGuests?: boolean;
 }
 
 export interface UpdateEventRequest {
@@ -67,6 +113,8 @@ export interface UpdateEventRequest {
   /** Moves the event, and a repeating one's exceptions with it. Not for one occurrence. */
   calendarId?: string | null;
   availability?: Availability;
+  /** Invite attendees who have not been. Not for one occurrence. */
+  inviteGuests?: boolean;
 }
 
 /** "This and following": the new series' changes from the occurrence it starts at. */
@@ -102,6 +150,8 @@ export interface CalendarResponse {
   isDefault: boolean;
   /** Connection calendars: the provider, `google`, `outlook` or `apple`. */
   source: string | null;
+  /** Connection calendars: changes to its events are sent back to the account. */
+  twoWay?: boolean;
   /** Holiday calendars: ISO 3166-1 alpha-2. */
   country: string | null;
   /** Holiday calendars: a region of the country, as `date-holidays` names it. */
@@ -351,6 +401,14 @@ export interface TaskPlaceResponse {
   updatedAt: string;
 }
 
+export interface CalendarExportFile {
+  name: string;
+  kind: 'calendar' | 'tasks' | 'reminders';
+  /** Events (a repeating one counts once), tasks or reminders in the file. */
+  count: number;
+  ics: string;
+}
+
 export interface ListTaskPlacesResponse {
   places: TaskPlaceResponse[];
 }
@@ -389,13 +447,19 @@ export interface ListTaskAttachmentsResponse {
 // Connection types (Phase 3 – external calendar integrations)
 // ---------------------------------------------------------------------------
 
-export type ConnectionProvider = 'google' | 'outlook' | 'apple';
+export type ConnectionProvider = 'google' | 'outlook' | 'apple' | 'yahoo';
 
 export interface ConnectionResponse {
   id: string;
   provider: ConnectionProvider;
   email: string | null;
   caldavUrl: string | null;
+  /** Changes made here are sent back to the account. */
+  twoWay: boolean;
+  /** Whether this provider's calendar can be synced both ways at all. */
+  twoWayAvailable: boolean;
+  /** The last change the provider would not take, in words for the user. */
+  writeError: string | null;
   expiresAt: string | null;
   syncCursor: string | null;
   createdAt: string;
@@ -411,12 +475,22 @@ export interface CreateAppleConnectionRequest {
   password: string;
 }
 
+export interface CreateYahooConnectionRequest {
+  username: string;
+  /** An app password from Yahoo's account security page. */
+  password: string;
+}
+
 export interface CompleteGoogleOAuthRequest {
   code: string;
+  /** From the redirect. It shows the server that this user started the sign-in. */
+  state: string;
 }
 
 export interface CompleteOutlookOAuthRequest {
   code: string;
+  /** From the redirect. It shows the server that this user started the sign-in. */
+  state: string;
 }
 
 export interface TriggerSyncResponse {
@@ -447,6 +521,15 @@ export const calendarApi = {
       method: 'POST',
       body: JSON.stringify(body),
     });
+  },
+
+  /** Invitations to events still to come, soonest first, answered ones included. */
+  async listInvitations(): Promise<{ invitations: InvitationResponse[] }> {
+    return request('/api/v1/calendar/invitations');
+  },
+
+  async replyToInvitation(id: string, reply: InvitationReply): Promise<InvitationResponse> {
+    return request(`/api/v1/calendar/invitations/${id}/reply`, { method: 'POST', body: JSON.stringify({ reply }) });
   },
 
   async getEvent(eventId: string): Promise<EventResponse> {
@@ -710,6 +793,11 @@ export const calendarApi = {
   // ── Saved places ────────────────────────────────────────────────────────
 
   /** The user's saved places, as ciphertext. 404 from a server older than geofencing. */
+  /** Every calendar, task list and reminder that holds anything, each as an `.ics` file. */
+  async exportCalendars(): Promise<{ files: CalendarExportFile[] }> {
+    return request<{ files: CalendarExportFile[] }>('/api/v1/calendar/export');
+  },
+
   async listTaskPlaces(): Promise<ListTaskPlacesResponse> {
     return request<ListTaskPlacesResponse>('/api/v1/calendar/task-places');
   },
@@ -749,10 +837,10 @@ export const calendarApi = {
    * and calls this method to exchange it for tokens on the backend.
    * This endpoint is authenticated with the user's existing JWT.
    */
-  async completeGoogleOAuth(code: string): Promise<ConnectionResponse> {
+  async completeGoogleOAuth(code: string, state: string): Promise<ConnectionResponse> {
     return request<ConnectionResponse>('/api/v1/calendar/connections/google/complete', {
       method: 'POST',
-      body: JSON.stringify({ code } satisfies CompleteGoogleOAuthRequest),
+      body: JSON.stringify({ code, state } satisfies CompleteGoogleOAuthRequest),
     });
   },
 
@@ -765,10 +853,10 @@ export const calendarApi = {
    * {@link calendarApi.completeGoogleOAuth}, called by the callback page with the
    * code Microsoft put in the URL and the user's existing JWT.
    */
-  async completeOutlookOAuth(code: string): Promise<ConnectionResponse> {
+  async completeOutlookOAuth(code: string, state: string): Promise<ConnectionResponse> {
     return request<ConnectionResponse>('/api/v1/calendar/connections/outlook/complete', {
       method: 'POST',
-      body: JSON.stringify({ code } satisfies CompleteOutlookOAuthRequest),
+      body: JSON.stringify({ code, state } satisfies CompleteOutlookOAuthRequest),
     });
   },
 
@@ -779,8 +867,26 @@ export const calendarApi = {
     });
   },
 
+  async connectYahoo(body: CreateYahooConnectionRequest): Promise<ConnectionResponse> {
+    return request<ConnectionResponse>('/api/v1/calendar/connections/yahoo', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
   async disconnectConnection(connectionId: string): Promise<void> {
     return request<void>(`/api/v1/calendar/connections/${connectionId}`, { method: 'DELETE' });
+  },
+
+  /**
+   * Turns two-way sync on or off. Answers with an `authUrl` to send the browser to when the
+   * account has yet to allow changes; it is on once that comes back.
+   */
+  async setTwoWaySync(connectionId: string, enabled: boolean): Promise<{ connection: ConnectionResponse; authUrl?: string }> {
+    return request(`/api/v1/calendar/connections/${connectionId}/two-way`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
   },
 
   async triggerSync(connectionId: string): Promise<TriggerSyncResponse> {
@@ -789,4 +895,16 @@ export const calendarApi = {
       body: JSON.stringify({ connectionId }),
     });
   },
+};
+
+/** An invitation opened by the link in its email, signed in or not. */
+export const invitationLinkApi = {
+  read: (token: string) => request<InvitationResponse>('/api/v1/calendar/invitation-link', { headers: { 'X-Invitation-Token': token } }),
+  reply: (token: string, reply: InvitationReply) =>
+    request<InvitationResponse>('/api/v1/calendar/invitation-link/reply', {
+      method: 'POST', headers: { 'X-Invitation-Token': token }, body: JSON.stringify({ reply }),
+    }),
+  /** No more invitations from this server to the address the link was sent to. */
+  stop: (token: string) =>
+    request<void>('/api/v1/calendar/invitation-link/stop', { method: 'POST', headers: { 'X-Invitation-Token': token } }),
 };

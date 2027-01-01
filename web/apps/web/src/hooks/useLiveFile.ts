@@ -2,8 +2,8 @@
 
 /**
  * One open file edited live with others: loading it, sending and receiving edits through the
- * encrypted relay, and saving it back encrypted. Diagrams and Docs sit on this;
- * `agent_docs/diagrams-live-editing.md` ("Saving") has the rules.
+ * encrypted relay, and saving it back encrypted. Diagrams, Docs, Sheets and Slides sit on
+ * this; `agent_docs/diagrams-live-editing.md` ("Saving") has the rules.
  *
  * The caller says what the file is made of (`LiveFileKind`): how its bytes become a live state and
  * back. This hook only knows Yjs updates.
@@ -20,18 +20,21 @@ import { startTransition, useCallback, useEffect, useMemo, useRef, useState } fr
 import * as Y from 'yjs';
 import { useToast } from '@neutrino/ui';
 import { useUser } from '@neutrino/auth';
-import { isContentVersionConflict, type ContentVersionCheck } from '@neutrino/api-core';
+import { isContentVersionConflict, isUnreachable, type ContentVersionCheck } from '@neutrino/api-core';
 import { RelayClient, relayUrl } from '@/lib/relayClient';
 import { useContentVersionGuard, type ContentVersionGuard } from '@/hooks/useContentVersionGuard';
-import { cleanState, REMOTE, SNAPSHOT, UnreadableFile, type LiveFile, type LiveFileMeta } from '@/lib/liveFile';
+import { cleanUpdateOffThread, REMOTE, SNAPSHOT, UnreadableFile, type LiveFile, type LiveFileMeta } from '@/lib/liveFile';
 import type { LiveStamp } from '@/lib/liveStamp';
 import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
+import { holdOpen, openSource, SavedOnDevice, type FileSource } from '@/lib/offlineFiles';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 
 /** A save this long after the last edit, but never later than `MAX_SAVE_DELAY` after the first. */
 const SAVE_DELAY = 2_000;
 const MAX_SAVE_DELAY = 10_000;
 const MAX_MERGES = 6;
+/** How long after a save the server could not be reached for it is tried again. */
+const RETRY_DELAY = 15_000;
 /** How long edits are gathered before they are sent, with company and without. */
 const SEND_DELAY = 50;
 const SEND_DELAY_ALONE = 1_000;
@@ -49,8 +52,11 @@ export interface LiveModel { readonly ydoc: Y.Doc }
 export interface LiveFileKind<Meta extends LiveFileMeta, F extends LiveFile<Meta>, M extends LiveModel, Saved extends { contentVersion?: number }> {
   /** What the file is called in messages: "diagram". */
   noun: string;
-  /** Read the file. Throws `UnreadableFile` rather than answer with a blank one. */
-  read: (dek: Uint8Array | null) => Promise<F>;
+  /**
+   * Read the file. Throws `UnreadableFile` rather than answer with a blank one. `source` is where to
+   * read it from as it is opened; without one, the server.
+   */
+  read: (dek: Uint8Array | null, source?: FileSource) => Promise<F>;
   /** Only the version, for a save that is to overwrite whatever is there. */
   currentVersion: () => Promise<number | undefined>;
   /** Make the live document, holding exactly `file.state`. */
@@ -62,6 +68,12 @@ export interface LiveFileKind<Meta extends LiveFileMeta, F extends LiveFile<Meta
    * document this one replaces, the second with the edits no save has taken.
    */
   carry: (model: M, base: Uint8Array, mine: Uint8Array) => void;
+  /**
+   * Put edits the live document doesn't have yet into it, before others' are: an editor that hands them
+   * over a moment later would undo what came between. `all` when it is about to be replaced or left, so
+   * that half-typed text counts too.
+   */
+  settle?: (all: boolean) => void;
   /** Collect what is to be saved. Runs at the same moment as the live state is taken. */
   take: (model: M) => (dek: Uint8Array, stamp: LiveStamp, check: ContentVersionCheck | undefined) => Promise<Saved>;
   /** The first read, before the live document exists. */
@@ -98,11 +110,12 @@ interface Session<M> {
   /** The live state without the edits made here that no save has taken: a state, and updates to it. */
   base: Uint8Array;
   since: Uint8Array[];
+  /** See `LiveFile.detached`. */
+  detached?: boolean;
 }
 
 const COLORS = ['#1a73e8', '#e53935', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#6d4c41', '#546e7a'];
 
-/** The access token the other live channels use (see `useSheetPresence`). */
 function accessToken(): string | null {
   try {
     return localStorage.getItem('access_token');
@@ -127,9 +140,12 @@ export interface LiveFileHandle<Meta, M> {
   /** Save another way (`onSaved` is not called), whether or not anything changed. Rejects on failure. */
   saveAs: (take: LiveFileTake<M>) => Promise<void>;
   isSaving: boolean;
-  /** Something is waiting to be saved. `hasUnsaved` is the same for code that runs between renders. */
+  /** Something is waiting to be saved. */
   isDirty: boolean;
+  /** Leaving now would lose something: it is neither in the file nor kept on this device. */
   hasUnsaved: () => boolean;
+  /** What waits to be saved is safe on this device, and goes to the server once it can be reached. */
+  isOnDevice: boolean;
   guard: ContentVersionGuard;
   peers: Peer[];
   /** This window's `presence` changed. */
@@ -150,13 +166,14 @@ export function useLiveFile<
   const toast = useToast();
   const guard = useContentVersionGuard();
   const { dekRef, dekResolved, awaitDek } = useEncryptedDocumentContent({ id: fileId, filename: 'live' });
-  const latest = useRef({ kind, toast, awaitDek, name: currentUser?.name });
-  latest.current = { kind, toast, awaitDek, name: currentUser?.name };
+  const latest = useRef({ kind, toast, awaitDek, name: currentUser?.name, userId: currentUser?.id });
+  latest.current = { kind, toast, awaitDek, name: currentUser?.name, userId: currentUser?.id };
 
   const [status, setStatus] = useState<LiveFileStatus>({ state: 'loading' });
   const [meta, setMeta] = useState<Meta | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
+  const [isOnDevice, setIsOnDevice] = useState(false);
   const [peers, setPeers] = useState<Peer[]>([]);
   /** The session on screen; a new one makes a new relay connection. */
   const [session, setSession] = useState<Session<M> | null>(null);
@@ -173,6 +190,10 @@ export function useLiveFile<
   /** Something to save, which can also be a body that only has to be written back encrypted. */
   const dirtyRef = useRef(false);
   const dirtySinceRef = useRef<number | null>(null);
+  /** All that waits to be saved is kept on this device. */
+  const keptRef = useRef(false);
+  /** The server holds the file in the clear, and there was no key yet to seal it with. */
+  const unsealedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ── Sending ───────────────────────────────────────────────────────────────
@@ -212,6 +233,7 @@ export function useLiveFile<
 
   const markDirty = useCallback(() => {
     dirtyRef.current = true;
+    keptRef.current = false;
     // A transition: showing it must not hold up the keystroke that made it so.
     startTransition(() => setIsDirty(true));
     scheduleSave();
@@ -220,6 +242,7 @@ export function useLiveFile<
   /** Put a file on screen as a new session, making the edits it has not taken again on top. */
   const start = useCallback((file: F) => {
     const old = sessionRef.current;
+    if (old) latest.current.kind.settle?.(true);
     let carried: { base: Uint8Array; mine: Uint8Array } | null = null;
     if (old && unsavedRef.current && file.meta.canEdit) {
       const base = new Y.Doc();
@@ -229,7 +252,7 @@ export function useLiveFile<
       base.destroy();
     }
     const model = latest.current.kind.open(file);
-    const next: Session<M> = { model, epoch: file.epoch, seq: file.seq, base: file.state, since: [] };
+    const next: Session<M> = { model, epoch: file.epoch, seq: file.seq, base: file.state, since: [], detached: file.detached };
     sessionRef.current = next;
     relayRef.current?.close();
     relayRef.current = null;
@@ -268,6 +291,7 @@ export function useLiveFile<
       canEditRef.current = file.meta.canEdit;
       const s = sessionRef.current;
       if (s && s.epoch === file.epoch) {
+        latest.current.kind.settle?.(false);
         Y.applyUpdate(s.model.ydoc, file.state, SNAPSHOT);
         s.seq = Math.max(s.seq, file.seq);
       } else {
@@ -281,11 +305,14 @@ export function useLiveFile<
   }, [guard, start]);
 
   // ── Load ──────────────────────────────────────────────────────────────────
+  useEffect(() => (fileId ? holdOpen(fileId) : undefined), [fileId]);
+
   useEffect(() => {
     if (!fileId || !dekResolved) return;
     // Locking and unlocking resolve the key again. Once a file is open that must not reload it
     // over the edits made since; before then it is what lets unlocking open it.
     if (sessionRef.current) {
+      if (unsealedRef.current && dekRef.current) dirtyRef.current = true;
       if (dirtyRef.current && dekRef.current) scheduleSave();
       return;
     }
@@ -293,7 +320,7 @@ export function useLiveFile<
     setStatus({ state: 'loading' });
     (async () => {
       try {
-        const file = await latest.current.kind.read(dekRef.current);
+        const file = await latest.current.kind.read(dekRef.current, await openSource(fileId, latest.current.userId));
         if (cancelled) return;
         canEditRef.current = file.meta.canEdit;
         versionRef.current = file.meta.contentVersion;
@@ -304,10 +331,15 @@ export function useLiveFile<
         setStatus({ state: 'ready' });
         // The server is still holding it in the clear: nothing else would ever seal it, as a
         // file that is opened and closed without an edit is not otherwise saved.
-        if (file.wasPlaintext && file.meta.canEdit && dekRef.current) {
-          dirtyRef.current = true;
-          void saveRef.current();
+        if ((file.wasPlaintext || file.detached) && file.meta.canEdit) {
+          unsealedRef.current = !dekRef.current;
+          if (dekRef.current) {
+            dirtyRef.current = true;
+            void saveRef.current();
+          }
         }
+        // Made here as any edit is, so that it is saved, merged and sent to the others as one.
+        if (file.unsent && sessionRef.current) Y.applyUpdate(sessionRef.current.model.ydoc, file.unsent);
       } catch (err) {
         if (cancelled) return;
         if (err instanceof UnreadableFile) {
@@ -340,18 +372,23 @@ export function useLiveFile<
       const relay = relayRef.current;
       // Every update up to `seq` is in this copy, so the file holds them all.
       const seq = Math.max(relay?.seq ?? 0, s.seq);
-      const state = cleanState(s.model.ydoc);
+      // Taken now, with `write`, so the two are of the same moment. It still holds what was deleted, so
+      // it is never what is saved.
+      const whole = Y.encodeStateAsUpdate(s.model.ydoc);
+      const stamp = { file: fileId, epoch: s.epoch, savedAs: (versionRef.current ?? 0) + 1, seq };
       const before = { unsaved: unsavedRef.current, tooLarge: tooLargeRef.current, base: s.base, since: s.since };
       // From here on, what is in the file being written is what this window's later edits are to.
-      s.base = state;
+      s.base = whole;
       s.since = [];
       unsavedRef.current = false;
       dirtyRef.current = false;
+      unsealedRef.current = false;
       dirtySinceRef.current = null;
       tooLargeRef.current = false;
 
       try {
-        const saved = await write(dek, { file: fileId, epoch: s.epoch, savedAs: (versionRef.current ?? 0) + 1, seq, state }, check);
+        const state = await cleanUpdateOffThread(whole);
+        const saved = await write(dek, { ...stamp, state }, check);
         s.seq = Math.max(s.seq, seq);
         if (saved.contentVersion !== undefined) versionRef.current = Math.max(versionRef.current ?? 0, saved.contentVersion);
         guard.observe(saved.contentVersion);
@@ -365,6 +402,7 @@ export function useLiveFile<
         return;
       } catch (err) {
         // Not saved, so still to do.
+        keptRef.current = err instanceof SavedOnDevice && !dirtyRef.current;
         s.base = before.base;
         s.since = [...before.since, ...s.since];
         unsavedRef.current ||= before.unsaved;
@@ -372,6 +410,10 @@ export function useLiveFile<
         tooLargeRef.current ||= before.tooLarge;
         setIsDirty(true);
         if (!isContentVersionConflict(err) || merges >= MAX_MERGES) throw err;
+        if (s.detached) {
+          guard.handleError(err);
+          throw err;
+        }
         try {
           await mergeFile();
         } catch (unreadable) {
@@ -390,8 +432,12 @@ export function useLiveFile<
     saveTimerRef.current = null;
     setIsSaving(true);
     const saving = saveOnce(as)
-      .catch((err) => {
-        if (!guard.inConflict()) {
+      .then(() => setIsOnDevice(false), (err) => {
+        setIsOnDevice(err instanceof SavedOnDevice);
+        if (err instanceof SavedOnDevice || isUnreachable(err)) {
+          saveTimerRef.current ??= setTimeout(() => { void saveRef.current(); }, RETRY_DELAY);
+        }
+        if (!(err instanceof SavedOnDevice) && !guard.inConflict()) {
           const { toast: notify, kind: { noun } } = latest.current;
           if (err instanceof Error && err.message === 'no-dek') notify.warning(ENCRYPTION_WARNING_MESSAGE);
           else notify.error(`Could not save the ${noun}. Your changes are kept here and the next save will try again.`);
@@ -420,6 +466,13 @@ export function useLiveFile<
     await run(as);
   }, [guard, run]);
 
+  // Back online: a save that is waiting need not wait any longer.
+  useEffect(() => {
+    const onOnline = () => { if (dirtyRef.current) void saveRef.current(); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
+
   // Leaving by a link: the last edits must not wait for a timer that is about to be cleared.
   useEffect(() => () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -429,10 +482,19 @@ export function useLiveFile<
   // A window that is closed rather than left has no time to save. The relay keeps what it is sent
   // until somebody does, so the edits are there for whoever opens the file next.
   useEffect(() => {
+    const onLeaving = (e: BeforeUnloadEvent) => {
+      if (!(dirtyRef.current || savingRef.current) || keptRef.current) return;
+      // Here already, not only at `pagehide`: what is sent that late does not always get out.
+      flushOutgoing();
+      // Nobody has these edits yet, so the browser asks whether to leave.
+      if (!relayRef.current?.isLive) e.preventDefault();
+    };
     const onHidden = () => { if (window.document.visibilityState === 'hidden') { flushOutgoing(); void saveRef.current(); } };
+    window.addEventListener('beforeunload', onLeaving);
     window.addEventListener('pagehide', flushOutgoing);
     window.document.addEventListener('visibilitychange', onHidden);
     return () => {
+      window.removeEventListener('beforeunload', onLeaving);
       window.removeEventListener('pagehide', flushOutgoing);
       window.document.removeEventListener('visibilitychange', onHidden);
     };
@@ -482,7 +544,10 @@ export function useLiveFile<
       epoch: session.epoch,
       key,
       noun: latest.current.kind.noun,
-      onUpdate: (update) => Y.applyUpdate(session.model.ydoc, update, REMOTE),
+      onUpdate: (update) => {
+        if (sessionRef.current === session) latest.current.kind.settle?.(false);
+        Y.applyUpdate(session.model.ydoc, update, REMOTE);
+      },
       onAwareness: (conn, _from, bytes) => {
         try {
           const state = JSON.parse(new TextDecoder().decode(bytes));
@@ -575,7 +640,7 @@ export function useLiveFile<
   }, [session, connection, fileId]);
 
   const mayEdit = useCallback(() => canEditRef.current, []);
-  const hasUnsaved = useCallback(() => dirtyRef.current, []);
+  const hasUnsaved = useCallback(() => dirtyRef.current && !keptRef.current, []);
   const touch = useCallback(() => {
     if (sessionRef.current && canEditRef.current) markDirty();
   }, [markDirty]);
@@ -585,6 +650,6 @@ export function useLiveFile<
   const fileKey = useCallback(() => dekRef.current, [dekRef]);
 
   return useMemo(() => ({
-    fileKey, status, meta, model, canEdit, mayEdit, touch, save, saveAs, isSaving, isDirty, hasUnsaved, guard, peers, presenceChanged,
-  }), [fileKey, status, meta, model, canEdit, mayEdit, touch, save, saveAs, isSaving, isDirty, hasUnsaved, guard, peers, presenceChanged]);
+    fileKey, status, meta, model, canEdit, mayEdit, touch, save, saveAs, isSaving, isDirty, hasUnsaved, isOnDevice, guard, peers, presenceChanged,
+  }), [fileKey, status, meta, model, canEdit, mayEdit, touch, save, saveAs, isSaving, isDirty, hasUnsaved, isOnDevice, guard, peers, presenceChanged]);
 }

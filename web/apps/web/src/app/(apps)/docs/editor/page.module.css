@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: var(--editor-ground, var(--color-bg-secondary, var(--palette-sky-95)));
+  background: var(--editor-ground, var(--color-bg-subtle));
   overflow: hidden;
 }
 
@@ -219,7 +219,7 @@
 
 .outlineItem.active {
   border-left-color: var(--palette-sky-51);
-  color: var(--palette-sky-51);
+  color: var(--color-accent-text);
 }
 
 .outlineItemH2 { padding-left: 24px; }

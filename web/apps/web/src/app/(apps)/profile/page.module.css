@@ -157,6 +157,7 @@
   border-radius: 50%;
 }
 
+.avatarOverlay:focus-within,
 .avatarBtn:hover .avatarOverlay {
   opacity: 1;
 }
@@ -306,7 +307,7 @@
   border: none;
   border-radius: calc(7px * var(--radius-scale));
   background: var(--screen-primary-bg, var(--color-primary));
-  color: var(--screen-primary-fg, var(--palette-gray-100));
+  color: var(--screen-primary-fg, var(--color-text-on-accent));
   font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
@@ -315,7 +316,7 @@
 }
 
 .saveBtn:hover:not(:disabled) {
-  background: var(--color-primary-hover, var(--palette-blue-48));
+  background: var(--color-accent-hover);
 }
 
 .saveBtn:disabled {

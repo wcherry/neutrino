@@ -151,6 +151,10 @@ describe('isReadOnlyEvent', () => {
     expect(isReadOnlyEvent(event('c', null, { source: HOLIDAY_SOURCE }), calendars)).toBe(true);
     expect(isReadOnlyEvent(event('d', null), calendars)).toBe(false);
   });
+
+  it('is true for an event that its provider keeps from being changed', () => {
+    expect(isReadOnlyEvent(event('a', 'mine', { readOnly: true }), calendars)).toBe(true);
+  });
 });
 
 describe('writableCalendars', () => {

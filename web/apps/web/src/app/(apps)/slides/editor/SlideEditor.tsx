@@ -35,23 +35,15 @@ import {
 } from '@neutrino/ui';
 import { useRailState } from '@/lib/panelLayouts';
 import { useUser } from '@neutrino/auth';
-import { measurePhase } from '@neutrino/utils';
 import {
-  slidesApi, driveReadBytes, driveAutosaveEncryptedBytes, mintFileKey, canEncryptFor,
-  extractSlideText, storageApi, filesystemApi, type FileItem,
+  slidesApi, driveAutosaveEncryptedBytes, mintFileKey, canEncryptFor,
 } from '@/lib/api';
-import { indexOnSave } from '@/lib/searchIndexUpdate';
-import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
+import { discardUnsent } from '@/lib/offlineFiles';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
-import { officeAppForFile, withOoxmlExtension, stripOoxmlExtension, isTemplateFile } from '@/lib/officeFormats';
-import { setPackageKind, type PackageKind } from '@/lib/ooxml/packageKind';
+import { withOoxmlExtension } from '@/lib/officeFormats';
 import { TemplateBadge, UseTemplateButton } from '@/components/editorChrome/TemplateControls';
 import dynamic from 'next/dynamic';
-import { looksLikeOoxml, packNeutrinoModel, readNeutrinoModel } from '@/lib/ooxmlContainer';
 import { ShareDialog } from '@/app/(apps)/drive/ShareDialog';
-import { useSlidePresence } from '@/hooks/useSlidePresence';
-import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
-import { decryptFile, isUnlocked } from '@neutrino/e2e-crypto';
 import { ENCRYPTION_WARNING_MESSAGE } from '@/components/EncryptionWarningMessage';
 import type { SlideTheme, CreateThemeRequest, UpdateThemeRequest } from '@neutrino/api-slides';
 import { ThemeEditorDialog, type ThemeEditorMode } from './ThemeEditorDialog';
@@ -90,18 +82,21 @@ import {
   SHAPE_GROUPS,
   LINE_CATALOG,
   SLIDE_LAYOUTS,
-  makeDefaultPresentation,
   makeDefaultMaster,
+  masterForNewText,
   uid,
 } from './slideEditorConstants';
 import { slideBackgroundStyle, dbThemeToTheme, getVideoEmbedInfo, fitOnSlide } from './slideEditorHelpers';
-import { exportAsPptx, exportAsPptxBytes } from './pptxExport';
+import { exportAsPptx } from './pptxExport';
+import { packDeck } from './live/deckFile';
+import { useLiveDeck } from './hooks/useLiveDeck';
+import SharedTextArea from './SharedTextArea';
 import { exportAsPdf } from './pdfExport';
 import FillPicker from './FillPicker';
 import SlideCanvas from './SlideCanvas';
 import SlideThumbnail from './SlideThumbnail';
-import { useDocumentPreview } from '@/hooks/useDocumentPreview';
 import { renderElementPreview } from '@/lib/documentPreview';
+import { useFileTitle } from '@/lib/pageTitle';
 import PresenterView from './PresenterView';
 import { LayoutPreview, ThemePreview } from './slideEditorPreviews';
 import { useCommand, useKeyHandler } from '@neutrino/commands';
@@ -114,9 +109,6 @@ const FONT_SIZES = [8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 9
 
 // ── Re-exports ────────────────────────────────────────────────────────────────
 export type { TextStyle, ElementAnimation, TextElement, ShapeElement, VideoElement, ImageElement, SheetEmbedElement, DiagramElement, SlideElement, SlideBackground, Slide, Theme, SlideMaster, SlidePresentation } from './slideEditorTypes';
-// importFromPptx is intentionally NOT re-exported here so that pptxImport (and
-// its jszip dependency) stays out of the initial bundle. Callers that need it
-// should use: const { importFromPptx } = await import('./pptxImport')
 
 // ── Line spacing menu ─────────────────────────────────────────────────────────
 
@@ -200,13 +192,6 @@ function LineSpacingMenu({
     </div>
   );
 }
-
-// ── Save status ──────────────────────────────────────────────────────────────
-
-type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'error';
-
-/** A save's answer, and the deck it wrote: newer than what was asked for if a co-editor saved first. */
-type WrittenDeck = { saved: FileItem; content: string };
 
 // ── Line SVG preview (insert panel) ──────────────────────────────────────────
 
@@ -337,15 +322,6 @@ const SLIDE_PANEL_SPEC: RailSpec = {
 };
 const SLIDE_PANELS_OPEN: Partial<Record<RailSide, string>> = { right: 'layout' };
 
-/**
- * What slide one looks like, as far as Drive's preview is concerned: the slide
- * itself, plus the theme and master it inherits its look from. Equal whenever
- * the first slide would draw the same, so editing slide nine redraws nothing.
- */
-function firstSlideSignature(presentation: SlidePresentation): string {
-  return JSON.stringify([presentation.slides[0] ?? null, presentation.theme, presentation.master ?? null]);
-}
-
 export function SlideEditor() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -356,26 +332,28 @@ export function SlideEditor() {
   useAccessRevocation(slideId);
   const { spellCheck } = useSpellCheck();
   const currentUser = useUser();
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  useEffect(() => {
-    setAuthToken(localStorage.getItem('access_token'));
-  }, []);
-
-  const { dekRef, dekResolved } =
-    useEncryptedDocumentContent({ id: slideId, filename: 'slide.json' });
   const toast = useToast();
-  // Rejects a save that would overwrite a revision written elsewhere since this
-  // presentation was loaded. See `useContentVersionGuard`.
-  const versionGuard = useContentVersionGuard();
-  const writeChainRef = useRef<Promise<unknown>>(Promise.resolve());
 
-  const [title, setTitle] = useState('');
-  const [presentation, setPresentation] = useState<SlidePresentation>(makeDefaultPresentation);
-  const [selectedSlideIdx, setSelectedSlideIdx] = useState(0);
+  // Drive's picture of this deck is its first slide, drawn from the slide
+  // rail's own thumbnail — the one place slide one is always on screen.
+  const slideRailRef = useRef<HTMLDivElement | null>(null);
+  const live = useLiveDeck(slideId, async () => {
+    const thumb = slideRailRef.current?.querySelector<HTMLElement>(
+      `[data-slide-index="0"] .${styles.thumbnailPreview}`,
+    );
+    return thumb ? renderElementPreview(thumb) : null;
+  });
+  const {
+    status, meta, presentation, presentationRef, apply: updatePresentation,
+    title, setTitle, saveTitle, isTemplate, save, saveState, remoteUsers, showsSlide, canEdit,
+  } = live;
+  useFileTitle(title);
+
+  // By id, not by place: somebody else may add a slide before it, or move it.
+  const [selectedSlideId, setSelectedSlideId] = useState<string | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
   const [editingInitialText, setEditingInitialText] = useState<string | null>(null);
-  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [presenterMode, setPresenterMode] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -404,121 +382,10 @@ export function SlideEditor() {
   const [imageDialogOpen, setImageDialogOpen] = useState(false);
   const [diagramDialogOpen, setDiagramDialogOpen] = useState(false);
 
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const titleSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSavedRef = useRef('');
-  // True once the user has changed the deck through `updatePresentation`. The
-  // flush on leave is gated on it, because "what is on screen differs from what
-  // was loaded" is also true of a deck whose content query has not come back
-  // yet — flushing *that* would write the empty default over a real
-  // presentation. Remote presence updates go through `setPresentation`
-  // directly, so they never set it.
-  const hasEditedRef = useRef(false);
-  // The deck handed to the most recent flush write. `pagehide` and the unmount
-  // cleanup both fire on a tab close, and this is what stops the pair writing
-  // the same content twice — the second write would carry the revision the
-  // first one superseded and be rejected as stale.
-  const lastFlushedRef = useRef('');
   const exportRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const dragSrcIdx = useRef<number | null>(null);
-  const initialSaveDoneRef = useRef(false);
-  // Forward-ref to the content autosave — set once `contentMutation` is defined
-  // below, and read from the OOXML load effect, which runs before that
-  // definition point. That effect needs it for one case: a deck created here
-  // and never saved, whose empty record has to become a real package.
-  const contentMutationRef = useRef<(content: string) => void>(() => {});
-  // Office mode (issue #43) — declared here (before useSlidePresence, which
-  // needs it to skip presence for office-mode files) since `officeMode`
-  // itself isn't known until the getSlide query settles, later in this
-  // component. Synced by an effect below.
-  const officeModeRef = useRef(false);
-
-  /**
-   * The stored deck has been read and applied, so the presentation on screen is
-   * this file's rather than the default one every mount starts with.
-   */
-  const contentAppliedRef = useRef(false);
-
-  const onRemotePresentationRef = useRef<((p: unknown) => void) | null>(null);
-  onRemotePresentationRef.current = (incoming: unknown) => {
-    try {
-      const parsed = incoming as SlidePresentation;
-      if (!parsed?.slides?.length) return;
-      // Not before this file has been read. Presence is keyed on the Drive file
-      // id and connects on mount, while the deck is fetched, decrypted and
-      // parsed asynchronously — so a peer's update, or the room's own state,
-      // routinely arrives while the editor is still showing
-      // `makeDefaultPresentation()`. Applying it then replaces the load that is
-      // about to land, and the next autosave writes that back over the file.
-      // Presence was skipped for `.pptx` entirely until this editor started
-      // creating them, which is why the ordering never had to be stated.
-      if (!contentAppliedRef.current) return;
-      setPresentation(parsed);
-    } catch {
-      // ignore malformed remote presentation updates
-    }
-  };
-
-  const { remoteUsers, broadcastPresentation } = useSlidePresence({
-    slideId,
-    userName: currentUser?.name ?? 'Anonymous',
-    authToken,
-    // Presence is keyed on the Drive file id and carries the editor's own
-    // presentation model, so it does not care which format the file is stored
-    // in. It used to be skipped for `.pptx` files back when those were only
-    // ever uploads (issue #43); leaving it that way now would mean no deck
-    // created from this point on could be co-edited.
-    enabled: !!slideId,
-    selectedSlideIndex: selectedSlideIdx,
-    onRemotePresentationRef,
-    versionGuard,
-  });
-
-  // A presentation is a `.pptx`, so the Drive file's own metadata identifies
-  // it. This used to ask `slidesApi.getSlide` first and read its 404 as "not
-  // bespoke JSON, therefore OOXML"; no deck was ever stored in that format and
-  // it is gone, so there is one query and no probe.
-  const {
-    data: officeFileMeta,
-    isLoading: officeFallbackLoading,
-    isError: officeFallbackIsError,
-    isFetchedAfterMount: officeFileMetaIsFresh,
-  } = useQuery({
-    queryKey: ['slide-file', slideId],
-    queryFn: () => storageApi.getFileMetadata(slideId),
-    enabled: !!slideId,
-    staleTime: 0,
-    retry: false,
-  });
-
-  const officeApp = officeFileMeta ? officeAppForFile(officeFileMeta.mimeType, officeFileMeta.name) : null;
-  const officeMode = officeApp === 'slides';
-  const slideNotFound = officeFallbackIsError || (!!officeFileMeta && officeApp !== 'slides');
-  // A PowerPoint template (`.potx`, issue #235) is edited as itself: every save
-  // keeps its name and its main part's content type, which PowerPoint checks
-  // against the extension.
-  const isTemplate = !!officeFileMeta && isTemplateFile(officeFileMeta.mimeType ?? '', officeFileMeta.name);
-
-  useEffect(() => { officeModeRef.current = officeMode; }, [officeMode]);
-  const officeFileMetaRef = useRef<FileItem | null>(null);
-  useEffect(() => { officeFileMetaRef.current = officeFileMeta ?? null; }, [officeFileMeta]);
-  const presentationRef = useRef<SlidePresentation>(presentation);
-  presentationRef.current = presentation;
-
-  // Drive's picture of this deck is its first slide, drawn from the slide
-  // rail's own thumbnail — the one place slide one is always on screen.
-  const slideRailRef = useRef<HTMLDivElement | null>(null);
-  const preview = useDocumentPreview(slideId, {
-    render: async () => {
-      const thumb = slideRailRef.current?.querySelector<HTMLElement>(
-        `[data-slide-index="0"] .${styles.thumbnailPreview}`,
-      );
-      return thumb ? renderElementPreview(thumb) : null;
-    },
-  });
-
+  const dragSrcId = useRef<string | null>(null);
   const { data: dbThemesData } = useQuery({
     queryKey: ['slide-themes'],
     queryFn: () => slidesApi.listThemes(),
@@ -558,299 +425,18 @@ export function SlideEditor() {
     onError: () => toast.error('Failed to delete theme'),
   });
 
-  const isLoading = officeFallbackLoading;
-
-  // ── Title + content load (issue #43) ────────────────────────────────────
-  useEffect(() => {
-    if (officeMode && officeFileMeta) setTitle(stripOoxmlExtension(officeFileMeta.name));
-  }, [officeMode, officeFileMeta]);
-
-  const officeContentLoadStartedRef = useRef(false);
-  useEffect(() => {
-    // `currentUser?.id` as well as `dekResolved`, because the two can disagree.
-    // `useEncryptedDocumentContent` reports "resolved" straight away when it
-    // has no user yet — there is nothing to resolve a key *for* — and auth
-    // arriving a moment later starts the real resolution. Reading on that first
-    // signal takes the one-shot guard below with it, so the file is read with
-    // no key and the resolution that follows never gets to re-read: an
-    // encrypted deck opens as the default one, and the next autosave writes
-    // that over it. The probe this path replaced took long enough to settle
-    // that the window never opened.
-    if (!currentUser?.id) return;
-    if (!officeMode || !officeFileMeta || !dekResolved || officeContentLoadStartedRef.current) return;
-    // Details cached from the last visit name the version the deck had then.
-    if (!officeFileMetaIsFresh) return;
-    officeContentLoadStartedRef.current = true;
-    // Only here, where the deck is read. The details are fetched again whenever the window gets
-    // focus, and taking their version then would let the next save overwrite a deck nobody read.
-    versionGuard.observe(officeFileMeta.contentVersion);
-    let cancelled = false;
-    (async () => {
-      try {
-        // `driveReadBytes`, not `downloadFile`: the record this deck was just
-        // created as has no body, which the download endpoint answers with 409
-        // `NO_CONTENT` rather than with the zero bytes the empty branch below
-        // is written for.
-        const stored = await measurePhase('slide:fetch', () => driveReadBytes(slideId));
-        if (cancelled) return;
-        // The effect is gated on `dekResolved`, which is set when the
-        // resolution finishes — so the ref holds this file's key by now, or
-        // there is genuinely none. (`awaitDek()` is not a stronger guarantee
-        // here: it awaits the in-flight resolution, and when none has *started*
-        // it returns the same empty ref immediately.)
-        const dek = dekRef.current;
-        // Ciphertext, and no key to open it with — yet. After a full page load
-        // the keyring is restored from this device's store asynchronously, and
-        // until it is, `useEncryptedDocumentContent` reports "resolved" with no
-        // key; it flips back and resolves for real a moment later. Reading on
-        // that first signal parsed ciphertext as a deck, failed, and — the load
-        // being one-shot — never read again, so a reopened presentation showed
-        // the default deck and the first edit wrote that over the real one.
-        // Re-arming here lets the resolution that follows read it properly.
-        if (stored.byteLength > 0 && !dek && !looksLikeOoxml(stored)) {
-          officeContentLoadStartedRef.current = false;
-          return;
-        }
-        // Whether the stored bytes are ciphertext is read off the bytes, the
-        // same way `readStoredWorkbook` does it for sheets. Asking
-        // `isNewEncryption` reads the *session* rather than the file, and is
-        // wrong at both ends: a deck created and then reopened before the
-        // sealing save landed has a key and a plaintext body, and a load racing
-        // the mint has the flag unset for a body that is already ciphertext.
-        // A package is a zip, and ciphertext opening with the zip magic is a
-        // 1-in-2^32 accident.
-        const plain = stored.byteLength > 0 && dek && !looksLikeOoxml(stored)
-          ? await measurePhase('slide:decrypt', async () => decryptFile(stored, dek))
-          : stored;
-        // A presentation created here starts with no body at all: a `.pptx` is
-        // a zip, so the server writes no seed. The default deck already on
-        // screen is what it should look like, and this save is what turns the
-        // empty record into a real package — now rather than on the first edit,
-        // or a deck opened and closed again stays a zero-byte file.
-        if (plain.byteLength === 0) {
-          // The default deck on screen *is* this file's content, and the save
-          // below is what makes it so — co-editing may start from here.
-          contentAppliedRef.current = true;
-          contentMutationRef.current(JSON.stringify(presentationRef.current));
-          return;
-        }
-
-        // The model packed into the deck is the lossless copy; the deck itself
-        // is what PowerPoint reads and what a file from anywhere else arrives
-        // as. Preferring the model is what keeps themes, transitions, gradient
-        // backgrounds and speaker-note formatting across a save — pptxgenjs
-        // carries none of them (issue #127).
-        const model = await readNeutrinoModel(plain, 'slides');
-        if (cancelled) return;
-        if (model) {
-          const parsed = JSON.parse(model) as SlidePresentation;
-          setPresentation(parsed);
-          lastSavedRef.current = model;
-          contentAppliedRef.current = true;
-          preview.loaded(firstSlideSignature(parsed), !!officeFileMeta.coverThumbnailUrl);
-          return;
-        }
-
-        const file = new File(
-          [plain.buffer.slice(plain.byteOffset, plain.byteOffset + plain.byteLength) as ArrayBuffer],
-          officeFileMeta.name,
-          { type: officeFileMeta.mimeType },
-        );
-        const { importFromPptx } = await import('./pptxImport');
-        if (cancelled) return;
-        // Unzipping the package and walking every `slide<n>.xml` — the phase
-        // that scales with deck size, and the one `E1` is about.
-        const imported = await measurePhase('slide:import', () => importFromPptx(file));
-        if (cancelled) return;
-        setPresentation(imported);
-        lastSavedRef.current = JSON.stringify(imported);
-        contentAppliedRef.current = true;
-        preview.loaded(firstSlideSignature(imported), !!officeFileMeta.coverThumbnailUrl);
-      } catch {
-        if (!cancelled) toast.error('Failed to open this file for editing');
-      }
-    })();
-    return () => {
-      cancelled = true;
-      // A load cancelled before it applied anything has to be allowed to run
-      // again. The key hook re-resolves after a full page load (the keyring is
-      // restored a moment after mount), and that flip of `dekResolved` lands
-      // here mid-read: the read quits at its next `cancelled` check, and with
-      // the one-shot flag still set nothing ever read the deck — it opened as
-      // the default presentation, plaintext and encrypted files alike.
-      if (!contentAppliedRef.current) officeContentLoadStartedRef.current = false;
-    };
-  // toast is intentionally omitted — a fresh identity on every render would
-  // otherwise cancel this one-shot load via the cleanup function above.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [officeMode, officeFileMeta, officeFileMetaIsFresh, slideId, dekResolved, currentUser?.id]);
-
-  /**
-   * Write `content` to Drive — the one place a presentation is persisted.
-   *
-   * Split out of the mutation below because the flush-on-leave path (issue #12)
-   * has to reach it directly: a React Query mutation is driven by an observer
-   * this component owns, and the flush's last call happens while that component
-   * is being torn down.
-   *
-   * `keepalive` lets the request outlive the document, for the save fired as the
-   * user navigates away — see `AutosaveTransport` in `@neutrino/api-drive`.
-   */
-  /**
-   * The package a deck is stored as: the PowerPoint deck other tools read, plus
-   * this editor's own model (see `writeContentNow`), declared as a document or
-   * as a template.
-   */
-  async function buildDeckPackage(pres: SlidePresentation, content: string, kind: PackageKind): Promise<Uint8Array> {
-    const deck = await exportAsPptxBytes(pres);
-    const bytes = await packNeutrinoModel(deck, 'slides', content);
-    return kind === 'template' ? setPackageKind(bytes, 'slides', 'template') : bytes;
-  }
-
-  async function writeContent(content: string, keepalive = false): Promise<WrittenDeck> {
-    // One write at a time. Two saves in flight both carried the version the deck had before
-    // either, so the second was refused as a conflict (409) — and Back, which waits for its save,
-    // then stayed on the page. Each write now starts after the last, with the version it left.
-    const run = () => writeContentNow(content, keepalive);
-    const next = writeChainRef.current.then(run, run);
-    writeChainRef.current = next.catch(() => {});
-    return next;
-  }
-
-  async function writeContentNow(asked: string, keepalive: boolean): Promise<WrittenDeck> {
-    const transport = keepalive ? { keepalive: true } : undefined;
-    // Re-serialize the current presentation into real PPTX bytes and write
-    // them to the SAME Drive file id via the binary-safe transport.
-    {
-      const meta = officeFileMetaRef.current;
-      if (!meta) throw new Error('office-meta-missing');
-      // The backstop for every caller above (issue #265): the deck on screen
-      // is not this file's until the load has applied it.
-      if (!contentAppliedRef.current) throw new Error('content-not-loaded');
-      if (!dekRef.current) throw new Error('no-dek');
-      // The package carries both halves: the PowerPoint deck other tools
-      // read, and this editor's own presentation model, which is what keeps
-      // themes, transitions and gradient backgrounds — none of which survive
-      // pptxgenjs — across a save. See `lib/ooxmlContainer.ts`.
-      // Those bytes are encrypted like everything else. They used not to be,
-      // on the grounds that "downloading the raw file must open in real
-      // PowerPoint" (issue #43, criterion 3) — but Drive's download decrypts
-      // client-side, so the .pptx that reaches the user's disk is the same
-      // either way. What the plaintext write bought was a readable deck in
-      // object storage: issue #95.
-      const dek = dekRef.current;
-      let content: string | null = null;
-      const saved = await versionGuard.write(async (check) => {
-        // Again only when a co-editor saved first, whose changes are on screen by now.
-        content = content === null ? asked : JSON.stringify(presentationRef.current);
-        const bytes = await buildDeckPackage(
-          presentationRef.current, content,
-          isTemplateFile(meta.mimeType ?? '', meta.name) ? 'template' : 'document',
-        );
-        return driveAutosaveEncryptedBytes(slideId, bytes, meta.name, dek, check, transport);
-      });
-      return { saved, content: content ?? asked };
-    }
-  }
-
-  const contentMutation = useMutation({
-    mutationFn: ({ content }: { content: string }) => writeContent(content),
-    onMutate: () => setSaveStatus('saving'),
-    onSuccess: ({ saved, content }) => {
-      setSaveStatus('saved');
-      lastSavedRef.current = content;
-      preview.saved(firstSlideSignature(presentationRef.current), !!saved?.coverThumbnailUrl);
-      queryClient.invalidateQueries({ queryKey: ['slides'] });
-      indexOnSave(currentUser?.id, {
-        id: slideId,
-        type: 'slide',
-        title,
-        content: extractSlideText(content),
-      });
-    },
-    onError: (err) => {
-      setSaveStatus('error');
-      if (err instanceof Error && err.message === 'no-dek') {
-        toast.warning(ENCRYPTION_WARNING_MESSAGE);
-        return;
-      }
-      versionGuard.handleError(err);
-    },
-  });
-
-  /** Rename the presentation. Split out for the same reason as `writeContent`. */
-  async function writeTitle(t: string): Promise<void> {
-    // There is no `slides` row to PATCH — rename through the generic Drive
-    // rename call (the same one FileContextMenu's rename action uses). The
-    // extension goes back on: the title is what the user typed, and the file
-    // still has to land on disk as a deck PowerPoint opens.
-    const meta = officeFileMetaRef.current;
-    const template = !!meta && isTemplateFile(meta.mimeType ?? '', meta.name);
-    await filesystemApi.updateFile(slideId, { name: withOoxmlExtension(t, 'slides', { template }) });
-  }
-
-  const titleMutation = useMutation({
-    mutationFn: ({ title: t }: { title: string }) => writeTitle(t),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['slides'] }),
-  });
-
-  useEffect(() => {
-    contentMutationRef.current = (content: string) => { contentMutation.mutate({ content }); };
-  }, [contentMutation]);
-
-  const scheduleAutoSave = useCallback((pres: SlidePresentation) => {
-    // Nothing is saved before the stored deck is in (issue #265): until then
-    // the deck on screen is `makeDefaultPresentation()`, and writing it — or an
-    // edit of it — would replace the file. The load does not save what it
-    // applies, so a write that landed first would never be put right.
-    if (!contentAppliedRef.current) return;
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    hasEditedRef.current = true;
-    setSaveStatus('unsaved');
-    saveTimerRef.current = setTimeout(() => {
-      const content = JSON.stringify(pres);
-      contentMutation.mutate({ content });
-    }, 2000);
-  }, [contentMutation]);
-
-  function updatePresentation(updater: (p: SlidePresentation) => SlidePresentation) {
-    // Every edit comes through here, so this is the deck's read-only gate while
-    // it loads (issue #265): an edit of the default deck would be replaced by
-    // the load a moment later anyway, and must never be saved over the file.
-    if (!contentAppliedRef.current) return;
-    setPresentation((prev) => {
-      const next = updater(prev);
-      scheduleAutoSave(next);
-      broadcastPresentation(next);
-      return next;
-    });
-  }
-
   async function handleBack() {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    const content = JSON.stringify(presentation);
-    // Before the load, "differs from what was saved" is true of the default
-    // deck too — and saving it would replace the file (issue #265).
-    if (contentAppliedRef.current && content !== lastSavedRef.current) {
-      await contentMutation.mutateAsync({ content });
-    }
+    saveTitle();
+    // Never rejects, whatever the save did.
+    await save();
+    // Leaving would lose what is neither saved nor kept on this device.
+    if (live.guard.inConflict() || live.hasUnsaved()) return;
     queryClient.invalidateQueries({ queryKey: ['slides'] });
     exitEditor();
   }
 
   /** Menu / Ctrl+S: skip the autosave debounce and write the deck now. */
-  const handleManualSave = useCallback(() => {
-    // Ctrl+S during the load would save the default deck over the file (issue #265).
-    if (!contentAppliedRef.current) return;
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    contentMutation.mutate({ content: JSON.stringify(presentationRef.current) });
-  }, [contentMutation]);
+  const handleManualSave = useCallback(() => { void save(); }, [save]);
 
   const handleNewPresentation = useCallback(async () => {
     const created = await slidesApi.createSlide({ title: 'Untitled presentation' });
@@ -867,21 +453,17 @@ export function SlideEditor() {
       toast.warning(ENCRYPTION_WARNING_MESSAGE);
       return;
     }
-    const content = JSON.stringify(presentationRef.current);
+    const deck = presentationRef.current;
     const copyTitle = `${title || 'Untitled presentation'} (copy)`;
     const copy = await slidesApi.createSlide({ title: copyTitle });
     const dek = await mintFileKey(currentUser?.id, copy.id);
-    // The same package `writeContent` builds: the PowerPoint deck other tools
-    // read, plus this editor's own model, which is what carries the themes and
-    // transitions pptxgenjs cannot.
-    const deck = await exportAsPptxBytes(presentationRef.current);
-    const bytes = await packNeutrinoModel(deck, 'slides', content);
+    const bytes = await packDeck(deck);
     await driveAutosaveEncryptedBytes(
       copy.id, bytes, withOoxmlExtension(copyTitle, 'slides'), dek,
     );
     queryClient.invalidateQueries({ queryKey: ['slides'] });
     router.push(`/slides/editor?id=${copy.id}`);
-  }, [title, currentUser?.id, queryClient, router, toast]);
+  }, [title, currentUser?.id, queryClient, router, toast, presentationRef]);
 
   // Unlike the .pptx export, this one decrypts and rasterises every picture on
   // every slide, so it can take a moment on a deck full of images — hence the
@@ -899,32 +481,7 @@ export function SlideEditor() {
       exportingPdfRef.current = false;
       setExportingPdf(false);
     }
-  }, [title, toast]);
-
-  function handleTitleChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const val = e.target.value;
-    setTitle(val);
-    if (titleSaveTimerRef.current) clearTimeout(titleSaveTimerRef.current);
-    titleSaveTimerRef.current = setTimeout(() => {
-      const trimmed = val.trim();
-      if (!trimmed) return;
-      titleMutation.mutate({ title: trimmed });
-      const content = JSON.stringify(presentation);
-      contentMutation.mutate({ content });
-    }, 2000);
-  }
-
-  function handleTitleBlur() {
-    const trimmed = title.trim();
-    if (!trimmed) return;
-    if (titleSaveTimerRef.current) {
-      clearTimeout(titleSaveTimerRef.current);
-      titleSaveTimerRef.current = null;
-    }
-    titleMutation.mutate({ title: trimmed });
-    const content = JSON.stringify(presentation);
-    contentMutation.mutate({ content });
-  }
+  }, [title, toast, presentationRef]);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -935,102 +492,20 @@ export function SlideEditor() {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
-  // ── Flush pending edits on the way out (issue #12) ─────────────────────────
-  //
-  // Autosave is debounced by 2s and `handleBack` was the only path that cancelled
-  // the timer and wrote before navigating — so every other way out of the editor
-  // (the browser's back button, a closed or reloaded tab, a typed URL, any
-  // `router.push` that is not the back button) dropped the last two seconds of
-  // work, because the unmount cleanup only cleared the timer.
-  //
-  // Reassigned every render rather than captured in the effect below, so the
-  // flush always sees the current handlers and title without the effect having
-  // to re-subscribe — a re-subscribe would run its own cleanup, and the cleanup
-  // is one of the things that flushes.
-  const flushPendingSavesRef = useRef<() => void>(() => {});
-  // Cleared before the teardown flush, so the write it fires does not report
-  // its progress into a component that is already gone.
-  const mountedRef = useRef(true);
-  flushPendingSavesRef.current = () => {
-    const setStatus = (s: SaveStatus) => { if (mountedRef.current) setSaveStatus(s); };
-    if (titleSaveTimerRef.current) {
-      clearTimeout(titleSaveTimerRef.current);
-      titleSaveTimerRef.current = null;
-      const trimmed = title.trim();
-      // `writeTitle`/`writeContent` directly, not the mutations: a mutation is
-      // driven by an observer this component owns, and by the time the unmount
-      // cleanup runs that observer is gone.
-      if (trimmed) {
-        writeTitle(trimmed)
-          .then(() => queryClient.invalidateQueries({ queryKey: ['slides'] }))
-          .catch(() => {});
-      }
-    }
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    if (!hasEditedRef.current || !contentAppliedRef.current) return;
-    const content = JSON.stringify(presentationRef.current);
-    if (content === lastSavedRef.current || content === lastFlushedRef.current) return;
-    lastFlushedRef.current = content;
-    setStatus('saving');
-    writeContent(content, true)
-      .then(({ content: written }) => {
-        lastSavedRef.current = written;
-        setStatus('saved');
-        queryClient.invalidateQueries({ queryKey: ['slides'] });
-        indexOnSave(currentUser?.id, {
-          id: slideId,
-          type: 'slide',
-          title,
-          content: extractSlideText(written),
-        });
-      })
-      .catch((err) => {
-        versionGuard.handleError(err);
-        // Let the next flush try again. Only the tab-hidden path has a next
-        // one, but that is exactly the path where the editor lives on and the
-        // user has no idea the write failed.
-        lastFlushedRef.current = '';
-        setStatus('error');
-      });
-  };
-
-  /** Whether anything on screen has yet to reach the server. */
-  const hasUnsavedWorkRef = useRef<() => boolean>(() => false);
-  hasUnsavedWorkRef.current = () =>
-    titleSaveTimerRef.current !== null
-    || (hasEditedRef.current && JSON.stringify(presentationRef.current) !== lastSavedRef.current);
-
+  // ── The slide on screen ──────────────────────────────────────────────────
+  const lastSlideIdxRef = useRef(0);
+  const foundSlideIdx = presentation.slides.findIndex((s) => s.id === selectedSlideId);
+  // Not there: it was deleted, here or elsewhere, and what took its place is shown.
+  const selectedSlideIdx = foundSlideIdx >= 0
+    ? foundSlideIdx : Math.min(lastSlideIdxRef.current, presentation.slides.length - 1);
+  const currentSlide = presentation.slides[selectedSlideIdx];
+  const currentSlideId = currentSlide.id;
   useEffect(() => {
-    const flush = () => flushPendingSavesRef.current();
-    const onVisibilityChange = () => { if (document.visibilityState === 'hidden') flush(); };
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      const dirty = hasUnsavedWorkRef.current();
-      flush();
-      // The flush is best-effort on this path. It asks for `keepalive`, which
-      // the browser only honours up to a 64 KB body (`KEEPALIVE_MAX_BYTES` in
-      // api-drive) — a deck with images, or any `.pptx`, which is a zip, goes
-      // over that and degrades to an ordinary request racing the unload. Worse,
-      // the OOXML branch has to build the package first, and that is async. So
-      // the user gets the browser's own "leave site?" prompt and, with it, the
-      // chance to stay while the save lands.
-      if (dirty) e.preventDefault();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('pagehide', flush);
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('pagehide', flush);
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      mountedRef.current = false;
-      // Every in-app navigation ends here — the page lives on, so this write
-      // has the whole session to complete.
-      flush();
-    };
-  }, []);
+    lastSlideIdxRef.current = selectedSlideIdx;
+    setSelectedSlideId(currentSlideId);
+    showsSlide(currentSlideId);
+  }, [selectedSlideIdx, currentSlideId, showsSlide]);
+  const selectSlideAt = (idx: number) => setSelectedSlideId(presentationRef.current.slides[idx]?.id ?? null);
 
   const elementKeysLive = !!selectedElementId && !editingElementId;
   useCommand('slides.element.delete', () => { if (selectedElementId) deleteElement(selectedElementId); }, { enabled: elementKeysLive });
@@ -1040,8 +515,7 @@ export function SlideEditor() {
     if (!selectedElementId) return;
     const tag = (e.target as HTMLElement).tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    const slide = presentation.slides[selectedSlideIdx] ?? presentation.slides[0];
-    const selectedEl = slide?.elements.find((el) => el.id === selectedElementId);
+    const selectedEl = currentSlide?.elements.find((el) => el.id === selectedElementId);
     if (selectedEl?.type === 'text' && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       setEditingInitialText(e.key);
@@ -1050,8 +524,6 @@ export function SlideEditor() {
   }, { enabled: elementKeysLive });
 
   // ── Slide operations ─────────────────────────────────────────────────────
-
-  const currentSlide = presentation.slides[selectedSlideIdx] ?? presentation.slides[0];
 
   function applyTheme(theme: Theme) {
     updatePresentation((p) => ({
@@ -1073,12 +545,13 @@ export function SlideEditor() {
   }
 
   function applyLayout(layout: (typeof SLIDE_LAYOUTS)[number]) {
-    const master = presentation.master ?? makeDefaultMaster();
-    const elements = layout.makeElements(presentation.theme, master);
+    const elements = layout.makeElements(presentation.theme, masterForNewText(presentation));
     updateCurrentSlide((s) => ({ ...s, elements }));
     setSelectedElementId(null);
     panels.open('layout');
   }
+
+  const currentIn = (slides: Slide[]) => slides.findIndex((s) => s.id === currentSlideId);
 
   function addSlide() {
     const theme = presentation.theme;
@@ -1093,10 +566,10 @@ export function SlideEditor() {
     };
     updatePresentation((p) => {
       const slides = [...p.slides];
-      slides.splice(selectedSlideIdx + 1, 0, newSlide);
+      slides.splice(currentIn(slides) + 1, 0, newSlide);
       return { ...p, slides };
     });
-    setSelectedSlideIdx(selectedSlideIdx + 1);
+    setSelectedSlideId(newSlide.id);
     setSelectedElementId(null);
   }
 
@@ -1108,37 +581,34 @@ export function SlideEditor() {
     };
     updatePresentation((p) => {
       const slides = [...p.slides];
-      slides.splice(selectedSlideIdx + 1, 0, copy);
+      slides.splice(currentIn(slides) + 1, 0, copy);
       return { ...p, slides };
     });
-    setSelectedSlideIdx(selectedSlideIdx + 1);
+    setSelectedSlideId(copy.id);
   }
 
   function deleteSlide() {
     if (presentation.slides.length <= 1) return;
-    updatePresentation((p) => {
-      const slides = p.slides.filter((_, i) => i !== selectedSlideIdx);
-      return { ...p, slides };
-    });
-    setSelectedSlideIdx(Math.max(0, selectedSlideIdx - 1));
+    updatePresentation((p) => ({ ...p, slides: p.slides.filter((s) => s.id !== currentSlideId) }));
+    selectSlideAt(Math.max(0, selectedSlideIdx - 1));
     setSelectedElementId(null);
   }
 
   function moveSlide(dir: -1 | 1) {
-    const newIdx = selectedSlideIdx + dir;
-    if (newIdx < 0 || newIdx >= presentation.slides.length) return;
     updatePresentation((p) => {
       const slides = [...p.slides];
-      [slides[selectedSlideIdx], slides[newIdx]] = [slides[newIdx], slides[selectedSlideIdx]];
+      const from = currentIn(slides);
+      const to = from + dir;
+      if (from < 0 || to < 0 || to >= slides.length) return p;
+      [slides[from], slides[to]] = [slides[to], slides[from]];
       return { ...p, slides };
     });
-    setSelectedSlideIdx(newIdx);
   }
 
   // ── Drag-to-reorder ──────────────────────────────────────────────────────
 
-  function handleSlideDragStart(e: React.DragEvent, idx: number) {
-    dragSrcIdx.current = idx;
+  function handleSlideDragStart(e: React.DragEvent, id: string) {
+    dragSrcId.current = id;
     e.dataTransfer.effectAllowed = 'move';
   }
 
@@ -1148,35 +618,35 @@ export function SlideEditor() {
     setDragOverIdx(idx);
   }
 
-  function handleSlideDrop(e: React.DragEvent, dropIdx: number) {
+  function handleSlideDrop(e: React.DragEvent, dropId: string) {
     e.preventDefault();
-    const srcIdx = dragSrcIdx.current;
-    if (srcIdx === null || srcIdx === dropIdx) {
-      setDragOverIdx(null);
-      return;
-    }
+    const srcId = dragSrcId.current;
+    dragSrcId.current = null;
+    setDragOverIdx(null);
+    if (srcId === null || srcId === dropId) return;
     updatePresentation((p) => {
       const slides = [...p.slides];
-      const [removed] = slides.splice(srcIdx, 1);
-      slides.splice(dropIdx, 0, removed);
+      const from = slides.findIndex((s) => s.id === srcId);
+      const to = slides.findIndex((s) => s.id === dropId);
+      if (from < 0 || to < 0) return p;
+      const [removed] = slides.splice(from, 1);
+      slides.splice(to, 0, removed);
       return { ...p, slides };
     });
-    setSelectedSlideIdx(dropIdx);
+    setSelectedSlideId(srcId);
     setSelectedElementId(null);
-    dragSrcIdx.current = null;
-    setDragOverIdx(null);
   }
 
   function handleSlideDragEnd() {
-    dragSrcIdx.current = null;
+    dragSrcId.current = null;
     setDragOverIdx(null);
   }
 
-  function updateCurrentSlide(updater: (s: Slide) => Slide) {
+  function updateCurrentSlide(updater: (s: Slide) => Slide, quietly = false) {
     updatePresentation((p) => {
-      const slides = p.slides.map((s, i) => i === selectedSlideIdx ? updater(s) : s);
+      const slides = p.slides.map((s) => s.id === currentSlideId ? updater(s) : s);
       return { ...p, slides };
-    });
+    }, quietly);
   }
 
   // ── Element operations ───────────────────────────────────────────────────
@@ -1368,15 +838,18 @@ export function SlideEditor() {
     setSelectedElementId(el.id);
   }
 
+  /** An embedded sheet read its cells again, as it does whenever the slide is shown. */
   function handleEmbedCacheUpdate(elementId: string, rows: CellValue[][], fetchedAt: string) {
-    updateElement(elementId, (el) => {
-      if (el.type !== 'sheetEmbed') return el;
-      return {
-        ...el,
-        cachedData: JSON.stringify(rows),
-        cachedAt: fetchedAt,
-      };
-    });
+    const cachedData = JSON.stringify(rows);
+    const element = currentSlide.elements.find((el) => el.id === elementId);
+    // Looking at a slide is not an edit.
+    if (element?.type !== 'sheetEmbed' || element.cachedData === cachedData) return;
+    updateCurrentSlide((s) => ({
+      ...s,
+      elements: s.elements.map((el) => (
+        el.id === elementId && el.type === 'sheetEmbed' ? { ...el, cachedData, cachedAt: fetchedAt } : el
+      )),
+    }), true);
   }
 
   function handleEmbedConvertToStatic(elementId: string, data: CellValue[][]) {
@@ -1560,10 +1033,10 @@ export function SlideEditor() {
   async function handleImportPptx(file: File) {
     setImportError(null);
     try {
-      const { importFromPptx } = await import('./pptxImport');
-      const imported = await importFromPptx(file);
-      setPresentation(imported);
-      scheduleAutoSave(imported);
+      const { readPptx } = await import('@/lib/ooxml/pptx/read');
+      const imported = await readPptx(await file.arrayBuffer());
+      updatePresentation(() => imported);
+      selectSlideAt(0);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Failed to import file');
     }
@@ -1578,15 +1051,10 @@ export function SlideEditor() {
   const elementCount = currentSlide?.elements.length ?? 0;
 
   const saveStatusText =
-    saveStatus === 'saving' ? 'Saving…' :
-    saveStatus === 'unsaved' ? 'Unsaved changes' :
-    saveStatus === 'error' ? 'Save failed' :
+    saveState === 'saving' ? 'Saving…' :
+    saveState === 'unsaved' ? 'Unsaved changes' :
+    saveState === 'device' ? 'Saved on this device' :
     'All changes saved';
-
-  const saveStatusClass =
-    saveStatus === 'saving' ? styles.saveStatusSaving :
-    saveStatus === 'error' ? styles.saveStatusError :
-    '';
 
   // The toolbar as tool groups (U10, lib/editorToolbars.ts), each drawing the dividers it always
   // drew — most only appear for the kind of element selected.
@@ -2301,12 +1769,12 @@ export function SlideEditor() {
     ? { ...tool, collapse: { icon: foldIcons[tool.id], panel: () => withoutLeadingDivider(tool.render()) } }
     : tool);
 
-  if (isLoading) return <div style={{ padding: '2rem' }}>Loading presentation…</div>;
+  if (status.state === 'loading') return <div style={{ padding: '2rem' }}>Loading presentation…</div>;
 
-  if (slideNotFound) {
+  if (status.state === 'error') {
     return (
       <div style={{ padding: '2rem', textAlign: 'center' }}>
-        <p>Presentation not found</p>
+        <p role="alert">{status.message}</p>
         <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={exitEditor}>
           Back to Drive
         </Button>
@@ -2475,9 +1943,9 @@ export function SlideEditor() {
       content: masterMode ? (
         <div className={styles.masterPanel}>
           <div className={styles.masterSection}>
-            <label className={styles.masterLabel}>Background</label>
+            <label htmlFor="slide-editor-background" className={styles.masterLabel}>Background</label>
             <div className={styles.masterRow}>
-              <input
+              <input id="slide-editor-background"
                 type="color"
                 className={styles.colorPicker}
                 value={master.background}
@@ -2488,10 +1956,10 @@ export function SlideEditor() {
           </div>
 
           <div className={styles.masterSection}>
-            <label className={styles.masterLabel}>Title Style</label>
+            <label htmlFor="slide-editor-title-style" className={styles.masterLabel}>Title Style</label>
             <div className={styles.masterRow}>
               <span className={styles.masterFieldLabel}>Size</span>
-              <input
+              <input id="slide-editor-title-style"
                 type="number"
                 min={10}
                 max={120}
@@ -2520,10 +1988,10 @@ export function SlideEditor() {
           </div>
 
           <div className={styles.masterSection}>
-            <label className={styles.masterLabel}>Body Style</label>
+            <label htmlFor="slide-editor-body-style" className={styles.masterLabel}>Body Style</label>
             <div className={styles.masterRow}>
               <span className={styles.masterFieldLabel}>Size</span>
-              <input
+              <input id="slide-editor-body-style"
                 type="number"
                 min={8}
                 max={80}
@@ -2633,8 +2101,9 @@ export function SlideEditor() {
             ref={titleInputRef}
             className={styles.titleInput}
             value={title}
-            onChange={handleTitleChange}
-            onBlur={handleTitleBlur}
+            readOnly={!canEdit}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={saveTitle}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
             placeholder="Untitled presentation"
           />
@@ -2642,8 +2111,8 @@ export function SlideEditor() {
         </div>
 
         <EditorSaveState
-          state={saveStatus === 'saving' ? 'saving' : saveStatus === 'unsaved' ? 'unsaved' : saveStatus === 'error' ? 'error' : 'saved'}
-          className={`${styles.saveStatus} ${saveStatusClass}`}
+          state={saveState}
+          className={`${styles.saveStatus} ${saveState === 'saving' ? styles.saveStatusSaving : ''}`}
           classic={saveStatusText}
         />
 
@@ -2653,8 +2122,8 @@ export function SlideEditor() {
               app="slides"
               templateId={slideId}
               title={title}
-              folderId={officeFileMeta?.folderId ?? null}
-              flush={() => contentMutation.mutateAsync({ content: JSON.stringify(presentationRef.current) })}
+              folderId={meta?.folderId ?? null}
+              flush={save}
             />
           )}
           {/* Master toggle */}
@@ -2719,17 +2188,14 @@ export function SlideEditor() {
       {showNewFromTemplate && (
         <NewSlideFromTemplateModal
           onClose={() => setShowNewFromTemplate(false)}
-          folderId={officeFileMeta?.folderId ?? null}
+          folderId={meta?.folderId ?? null}
         />
       )}
       {showTemplateExport && (
         <SaveTemplateAsDialog
           app="slides"
           title={title}
-          build={() => {
-            const pres = presentationRef.current;
-            return buildDeckPackage(pres, JSON.stringify(pres), 'template');
-          }}
+          build={() => packDeck(presentationRef.current, 'template')}
           onClose={() => setShowTemplateExport(false)}
         />
       )}
@@ -2764,19 +2230,19 @@ export function SlideEditor() {
                 className={[
                   styles.slideThumbnail,
                   idx === selectedSlideIdx ? styles.slideThumbnailActive : '',
-                  dragOverIdx === idx && dragSrcIdx.current !== idx ? styles.slideThumbnailDropTarget : '',
+                  dragOverIdx === idx && dragSrcId.current !== slide.id ? styles.slideThumbnailDropTarget : '',
                 ].join(' ')}
-                onClick={() => { setSelectedSlideIdx(idx); setSelectedElementId(null); }}
-                onDragStart={(e) => handleSlideDragStart(e, idx)}
+                onClick={() => { setSelectedSlideId(slide.id); setSelectedElementId(null); }}
+                onDragStart={(e) => handleSlideDragStart(e, slide.id)}
                 onDragOver={(e) => handleSlideDragOver(e, idx)}
-                onDrop={(e) => handleSlideDrop(e, idx)}
+                onDrop={(e) => handleSlideDrop(e, slide.id)}
                 onDragEnd={handleSlideDragEnd}
               >
                 <span className={styles.slideThumbnailNum}>{idx + 1}</span>
                 <SlideThumbnail slide={slide} />
-                {remoteUsers.some(u => u.slideIndex === idx) && (
+                {remoteUsers.some(u => u.slideId === slide.id) && (
                   <div className={styles.slideUserAvatars}>
-                    {remoteUsers.filter(u => u.slideIndex === idx).slice(0, 3).map(u => (
+                    {remoteUsers.filter(u => u.slideId === slide.id).slice(0, 3).map(u => (
                       <span key={u.clientId} className={styles.slideUserAvatar} style={{ backgroundColor: u.color }} title={u.name}>
                         {u.name[0]?.toUpperCase() ?? '?'}
                       </span>
@@ -2846,12 +2312,13 @@ export function SlideEditor() {
       {/* Bottom notes bar */}
       <div className={styles.notesBar} data-tour="slides-notes">
         <span className={styles.notesBarLabel}>Notes</span>
-        <textarea
+        <SharedTextArea
+          key={currentSlide.id}
           className={styles.notesArea}
           placeholder="Add speaker notes for this slide…"
           spellCheck={spellCheck}
-          value={currentSlide?.notes ?? ''}
-          onChange={(e) => updateCurrentSlide((s) => ({ ...s, notes: e.target.value }))}
+          value={currentSlide.notes}
+          onEdit={(change) => updateCurrentSlide((s) => ({ ...s, notes: change(s.notes) }))}
         />
       </div>
 
@@ -2951,20 +2418,19 @@ export function SlideEditor() {
         />
       )}
 
-      {showShareDialog && officeFileMeta && (
+      {showShareDialog && meta && (
         <ShareDialog
-          resource={officeFileMeta}
+          resource={meta}
           resourceType="file"
           onClose={() => setShowShareDialog(false)}
         />
       )}
 
       <VersionConflictDialog
-        guard={versionGuard}
+        guard={live.guard}
         noun="presentation"
-        onSave={() => contentMutation.mutate({ content: JSON.stringify(presentationRef.current) })}
-        // Nothing here is worth asking about on the way out: they just gave it up.
-        onReload={() => { hasEditedRef.current = false; }}
+        onSave={() => { void save(); }}
+        onReload={() => discardUnsent(slideId)}
       />
     </div>
   );

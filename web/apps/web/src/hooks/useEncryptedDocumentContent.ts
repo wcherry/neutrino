@@ -50,6 +50,7 @@ import {
   driveAutosaveEncryptedContent,
   driveCreateEncryptedVersion,
 } from '@/lib/api';
+import { readFileKey } from '@/lib/offlineFiles';
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
@@ -172,7 +173,7 @@ export function useEncryptedDocumentContent({
         await initSodium();
         const kp = loadKeyPair(currentUser!.id);
         if (kp) {
-          const keyRef = await encryptionApi.getFileKey(id);
+          const keyRef = await readFileKey(id, currentUser!.id);
           if (!cancelled && keyRef) {
             dekRef.current = await openFileKey(currentUser!.id, id, keyRef);
             dekOwnerRef.current = owner;

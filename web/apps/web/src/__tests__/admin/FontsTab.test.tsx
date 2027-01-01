@@ -64,7 +64,7 @@ function renderTab() {
   );
 }
 
-function bytes(size: number): Uint8Array {
+function bytes(size: number): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(size);
   for (let i = 0; i < size; i++) out[i] = (i * 2654435761) % 256;
   return out;

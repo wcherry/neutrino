@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Image as ImageIcon,
   Video,
@@ -12,11 +12,12 @@ import {
   Camera,
   MapPin,
   Sun,
-  Users,
   Film,
 } from 'lucide-react';
 import { Text, Heading, Button, StoredImage } from '@neutrino/ui';
-import { facesApi, storageApi, type PhotoResponse } from '@/lib/api';
+import { storageApi, type PhotoResponse } from '@/lib/api';
+import type { FaceView } from '@/lib/people/view';
+import { FaceCrop } from './FaceCrop';
 import type { MotionPhotoSubtype } from '@neutrino/api-photos';
 import { LocationMap } from './LocationMap';
 import dynamic from 'next/dynamic';
@@ -61,6 +62,9 @@ interface Props {
   isMotionPhoto?: boolean;
   /** Which flavour it is, so the panel can name it the way its platform does. */
   subtype?: MotionPhotoSubtype | null;
+  /** The faces found in it, or undefined if nobody has looked yet. */
+  faces?: FaceView[];
+  nameOf?: (personId: string) => string | undefined;
 }
 
 export function PhotoInfoPanel({
@@ -68,21 +72,13 @@ export function PhotoInfoPanel({
   motion = null,
   isMotionPhoto = false,
   subtype = null,
+  faces,
+  nameOf,
 }: Props) {
   const meta = photo.metadata;
   const exif = meta?.exif;
   const motionPhoto = meta?.motionPhoto ?? null;
   const kind = subtype === 'motion_photo_google' ? 'Motion Photo' : 'Live Photo';
-
-  const facesQuery = useQuery({
-    queryKey: ['faces', photo.id],
-    queryFn: () => facesApi.listFaces(photo.id),
-    staleTime: 60_000,
-    // A picture with no photo record has no faces to list, and its id is a
-    // Drive file id the faces route does not know.
-    enabled: photo.mimeType.startsWith('image/') && !photo.isDriveOnly,
-  });
-  const faces = facesQuery.data?.faces ?? [];
 
   // Choose Key Photo (issue #317): an Apple Live Photo with its clip, that the
   // user may edit. The hook answers null for anything else.
@@ -140,34 +136,21 @@ export function PhotoInfoPanel({
         <div className={styles.section}>
           <div className={styles.sectionHeader}>
             <Text size="xs" color="muted" weight="semibold">Faces</Text>
-            {faces.length > 0 && (
+            {!!faces?.length && (
               <span className={styles.badge}>{faces.length}</span>
             )}
           </div>
-          {facesQuery.isLoading ? (
-            <Text size="xs" color="muted">Detecting…</Text>
+          {!faces ? (
+            <Text size="xs" color="muted">Not looked at yet</Text>
           ) : faces.length === 0 ? (
-            <Text size="xs" color="muted">No faces detected</Text>
+            <Text size="xs" color="muted">No faces found</Text>
           ) : (
             <div className={styles.facesGrid}>
               {faces.map((face) => {
-                const src = face.thumbnail && face.thumbnailMimeType
-                  ? `data:${face.thumbnailMimeType};base64,${face.thumbnail}`
-                  : null;
-                const pct = Math.round((face.boundingBox?.confidence ?? 0) * 100);
+                const name = (face.person && nameOf?.(face.person)) || 'Unknown person';
                 return (
-                  <div
-                    key={face.id}
-                    className={styles.faceThumb}
-                    title={`${pct}% confidence`}
-                  >
-                    {src ? (
-                      <img src={src} alt="Detected face" className={styles.faceThumbImg} />
-                    ) : (
-                      <div className={styles.faceThumbPlaceholder}>
-                        <Users size={16} />
-                      </div>
-                    )}
+                  <div key={face.id} className={styles.faceThumb} title={name}>
+                    <FaceCrop face={face} alt={name} className={styles.faceThumbImg} />
                   </div>
                 );
               })}

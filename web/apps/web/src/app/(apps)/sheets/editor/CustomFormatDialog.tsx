@@ -188,8 +188,8 @@ export function CustomFormatDialog({ cellStyle, onApply, onClose }: CustomFormat
 
                 {/* Custom format input */}
                 <div style={{ padding: '10px 18px', borderTop: '1px solid var(--palette-gray-93)' }}>
-                    <label style={{ display: 'block', fontSize: 11, color: 'var(--palette-gray-40)', marginBottom: 4 }}>Custom format string</label>
-                    <input
+                    <label htmlFor="custom-format-dialog-custom-format-string" style={{ display: 'block', fontSize: 11, color: 'var(--palette-gray-40)', marginBottom: 4 }}>Custom format string</label>
+                    <input id="custom-format-dialog-custom-format-string"
                         value={customInput}
                         onChange={e => handleCustomInputChange(e.target.value)}
                         placeholder='e.g. #,##0.00 or mmm yyyy'

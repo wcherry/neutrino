@@ -213,8 +213,8 @@ export function DiagramToolbar({
               {showTextMenu && (
                 <div className={`${styles.dropdown} ${styles.textDefaultsDropdown}`}>
                   <div className={styles.textDefaultsRow}>
-                    <label>Font</label>
-                    <select
+                    <label htmlFor="diagram-toolbar-font">Font</label>
+                    <select id="diagram-toolbar-font"
                       value={textDefaults.fontFamily}
                       onChange={(e) => onTextDefaultsChange({ fontFamily: e.target.value })}
                       className={styles.textDefaultsSelect}
@@ -225,8 +225,8 @@ export function DiagramToolbar({
                     </select>
                   </div>
                   <div className={styles.textDefaultsRow}>
-                    <label>Size</label>
-                    <input
+                    <label htmlFor="diagram-toolbar-size">Size</label>
+                    <input id="diagram-toolbar-size"
                       type="number"
                       min={8}
                       max={72}

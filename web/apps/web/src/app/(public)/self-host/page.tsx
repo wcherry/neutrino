@@ -62,8 +62,10 @@ const optionalVars = [
   { name: 'CORS_ALLOWED_ORIGINS', default: '(none)', desc: 'Other websites whose pages may use this server’s API, separated by commas. The web app and every Neutrino app work without it.' },
   { name: 'JWT_ACCESS_EXPIRY_SECS', default: '900', desc: 'Access token lifetime in seconds.' },
   { name: 'JWT_REFRESH_EXPIRY_SECS', default: '604800', desc: 'Refresh token lifetime in seconds. Defaults to 7 days.' },
+  { name: 'BACKUP_DIR', default: '(none)', desc: 'Folder for backups, best on another disk. Without it, backups are only made by hand. See Backups.' },
+  { name: 'BACKUP_INTERVAL_HOURS', default: '24', desc: 'Hours between scheduled backups. 0 turns the schedule off and keeps the copy made before an upgrade.' },
+  { name: 'BACKUP_KEEP', default: '7', desc: 'How many backups to keep. Older ones are deleted.' },
   { name: 'JOBS_PER_WORKER', default: '4', desc: 'Maximum concurrent background jobs per worker.' },
-  { name: 'FACE_MODEL_PATH', default: 'models/seeta_fd_frontal_v1.0.bin', desc: 'Face-detection model, read by the worker at startup. Already set correctly inside the Docker image; a binary install needs the file on disk and this pointed at it.' },
   { name: 'GOOGLE_CLIENT_ID', default: '(optional)', desc: 'Google OAuth client ID, for calendar sync.' },
   { name: 'GOOGLE_CLIENT_SECRET', default: '(optional)', desc: 'Google OAuth client secret.' },
   { name: 'GOOGLE_REDIRECT_URI', default: '<origin>/calendar/settings/oauth/google/callback', desc: 'OAuth redirect URI. Derived from the address the browser reached the app on, so it normally needs no setting — register that URL in the Google console. Set it only to override.' },
@@ -203,8 +205,8 @@ export default function SelfHostPage() {
             <div className={styles.callout}>
               <strong>Give it a restart policy.</strong> If either process stops, the
               container stops with it, rather than staying up while quietly doing none of
-              the background work — face detection, account deletion and version pruning
-              all live in the worker. <code className={styles.inlineCode}>--restart
+              the background work: account deletion and version pruning live in the
+              worker. <code className={styles.inlineCode}>--restart
               unless-stopped</code> (below) is what brings it back.
             </div>
             <Code>{`# Generate your secrets once and keep them
@@ -270,16 +272,16 @@ docker compose logs -f neutrino`}</Code>
             <h2 className={styles.h2}>Install from a binary</h2>
             <p className={styles.p}>
               If you would rather not run Docker, grab a release, give it a config and run
-              it under systemd. The binary needs the built web app on disk and pointed at
-              by <code className={styles.inlineCode}>WEB_DIR</code>.
+              it under systemd. The download holds the server, the worker and the web app.
+              It runs on Debian 12, Ubuntu 24.04 and anything
+              newer, with OpenSSL 3 installed.
             </p>
-            <Code>{`# Fetch the latest release for your platform — the server and the worker
-curl -fsSL -o neutrino \\
-  ${GITHUB_URL}/releases/latest/download/neutrino-linux-x86_64
-curl -fsSL -o neutrino-worker \\
-  ${GITHUB_URL}/releases/latest/download/neutrino-worker-linux-x86_64
-chmod +x neutrino neutrino-worker
-sudo mv neutrino neutrino-worker /usr/local/bin/
+            <Code>{`# Fetch the latest release and check it arrived intact
+ARCH=$(uname -m)   # x86_64 or aarch64
+curl -fsSLO ${GITHUB_URL}/releases/latest/download/neutrino-linux-$ARCH.tar.gz
+curl -fsSLO ${GITHUB_URL}/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+sudo tar -xzf neutrino-linux-$ARCH.tar.gz -C /opt
 
 # Somewhere for state to live
 sudo mkdir -p /var/lib/neutrino/storage
@@ -293,7 +295,7 @@ sudo chown -R neutrino:neutrino /var/lib/neutrino`}</Code>
 WORKER_SECRET=replace-me-too
 DATABASE_URL=/var/lib/neutrino/neutrino.db
 STORAGE_PATH=/var/lib/neutrino/storage
-WEB_DIR=/usr/local/share/neutrino/web
+WEB_DIR=/opt/neutrino/web
 PUBLIC_URL=https://neutrino.example.com
 PORT=8080
 LOG_LEVEL=info`}</Code>
@@ -306,7 +308,7 @@ Wants=network-online.target
 User=neutrino
 Group=neutrino
 EnvironmentFile=/etc/neutrino/neutrino.env
-ExecStart=/usr/local/bin/neutrino
+ExecStart=/opt/neutrino/neutrino
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -322,8 +324,8 @@ sudo systemctl enable --now neutrino
 sudo systemctl status neutrino`}</Code>
             <p className={styles.p}>
               That unit runs the server only. Unlike the Docker image, a binary install
-              does not start the worker for you, and without it face detection never runs,
-              deleted accounts are never erased and version history is never pruned. Give
+              does not start the worker for you, and without it deleted
+              accounts are never erased and version history is never pruned. Give
               it a unit of its own, sharing the same environment file so both processes
               agree on the database and storage paths:
             </p>
@@ -337,7 +339,7 @@ Requires=neutrino.service
 User=neutrino
 Group=neutrino
 EnvironmentFile=/etc/neutrino/neutrino.env
-ExecStart=/usr/local/bin/neutrino-worker
+ExecStart=/opt/neutrino/neutrino-worker
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -349,11 +351,6 @@ ReadWritePaths=/var/lib/neutrino
 WantedBy=multi-user.target`}</Code>
             <Code>{`sudo systemctl enable --now neutrino-worker
 sudo systemctl status neutrino-worker`}</Code>
-            <p className={styles.p}>
-              The worker needs the face-detection model on disk — point
-              <code className={styles.inlineCode}>FACE_MODEL_PATH</code> at it in the same
-              environment file, or the worker exits on startup saying it could not load it.
-            </p>
           </section>
 
           <section id="first-run" className={styles.block}>
@@ -450,26 +447,29 @@ sudo systemctl status neutrino-worker`}</Code>
           <section id="backups" className={styles.block}>
             <h2 className={styles.h2}>Backups</h2>
             <p className={styles.p}>
-              There are two things to back up: the SQLite database and the storage
-              directory. The database runs in WAL mode, so copying the file while the
-              server is running can capture a torn state — use
-              <code className={styles.inlineCode}>sqlite3 .backup</code>, which takes a
-              consistent snapshot without stopping anything.
+              A backup holds the database and every file. Making one is safe while the server
+              is running, and files that haven&apos;t changed since the last one take no extra
+              space. Mount a folder on another disk, such as{' '}
+              <code className={styles.inlineCode}>-v /mnt/backups:/backups</code>, and set{' '}
+              <code className={styles.inlineCode}>BACKUP_DIR=/backups</code> to have one made
+              every day, with the last seven kept. <strong>Admin → Disk Space</strong> shows when
+              the last one was made. The database is also copied there before an upgrade changes it.
             </p>
-            <Code>{`#!/bin/sh
-set -eu
-STAMP="$(date +%Y%m%d-%H%M%S)"
-DEST="/backups/neutrino/$STAMP"
-mkdir -p "$DEST"
+            <Code>{`# Make one now, and check the newest is complete
+docker exec neutrino neutrino backup
+docker exec neutrino neutrino verify /backups
 
-# Consistent database snapshot, safe while the server is running
-sqlite3 /var/lib/neutrino/neutrino.db ".backup '$DEST/neutrino.db'"
-
-# File contents
-rsync -a --delete /var/lib/neutrino/storage/ "$DEST/storage/"
-
-# Keep the last 14 days
-find /backups/neutrino -maxdepth 1 -mtime +14 -type d -exec rm -rf {} +`}</Code>
+# Restore the newest into a new, empty install
+docker compose run --rm neutrino neutrino restore /backups
+docker compose up -d`}</Code>
+            <p className={styles.p}>
+              To go back to an earlier backup on the same server, stop it first and add{' '}
+              <code className={styles.inlineCode}>--replace</code>. That moves the current data
+              aside rather than deleting it. With a binary install, run the same commands as{' '}
+              <code className={styles.inlineCode}>/opt/neutrino/neutrino backup</code> with the
+              settings from <code className={styles.inlineCode}>neutrino.env</code>, and add the
+              backup folder to <code className={styles.inlineCode}>ReadWritePaths</code>.
+            </p>
             <p className={styles.p}>
               Back up your <code className={styles.inlineCode}>JWT_SECRET</code> and
               <code className={styles.inlineCode}>WORKER_SECRET</code> alongside the data.
@@ -484,18 +484,24 @@ find /backups/neutrino -maxdepth 1 -mtime +14 -type d -exec rm -rf {} +`}</Code>
             <p className={styles.p}>
               Migrations are embedded in the binary and run on startup, so an upgrade is
               pull, restart, done. Take a backup first — migrations move forward only, and
-              there is no downgrade path.
+              there is no downgrade path. <code className={styles.inlineCode}>latest</code> is
+              the newest build. To stay on one release instead, use its tag, such as{' '}
+              <code className={styles.inlineCode}>ghcr.io/wcherry/neutrino:v1.0.0</code>; release
+              images are kept, and older builds in between are not.
             </p>
             <Code>{`# Back up first (see above), then:
 docker compose pull
 docker compose up -d
 
 # Or for a binary install:
-sudo systemctl stop neutrino
-sudo curl -fsSL -o /usr/local/bin/neutrino \\
-  ${GITHUB_URL}/releases/latest/download/neutrino-linux-x86_64
-sudo chmod +x /usr/local/bin/neutrino
-sudo systemctl start neutrino`}</Code>
+ARCH=$(uname -m)
+curl -fsSLO ${GITHUB_URL}/releases/latest/download/neutrino-linux-$ARCH.tar.gz
+curl -fsSLO ${GITHUB_URL}/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+sudo systemctl stop neutrino-worker neutrino
+sudo rm -rf /opt/neutrino
+sudo tar -xzf neutrino-linux-$ARCH.tar.gz -C /opt
+sudo systemctl start neutrino neutrino-worker`}</Code>
           </section>
 
           <section id="troubleshooting" className={styles.block}>
@@ -514,14 +520,12 @@ sudo systemctl start neutrino`}</Code>
               so a crash loop can be coming from either. The last lines before each exit
               say which: the start script prints{' '}
               <code className={styles.inlineCode}>worker exited</code> or{' '}
-              <code className={styles.inlineCode}>server exited</code> with its status. A
-              worker that dies at startup is usually the face-detection model — see{' '}
-              <code className={styles.inlineCode}>FACE_MODEL_PATH</code>.
+              <code className={styles.inlineCode}>server exited</code> with its status.
             </p>
 
-            <h3 className={styles.h3}>Faces, deletions or old versions are never processed</h3>
+            <h3 className={styles.h3}>Deletions or old versions are never processed</h3>
             <p className={styles.p}>
-              All three are the worker&apos;s: face grouping, erasing accounts once their
+              Both are the worker&apos;s: erasing accounts once their
               deletion grace window closes, and pruning version history. If you overrode the
               container&apos;s command, or run from a binary install without a second unit for
               it, the worker is not running. Look for{' '}

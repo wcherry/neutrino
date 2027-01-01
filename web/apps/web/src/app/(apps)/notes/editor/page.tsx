@@ -10,7 +10,6 @@ import {
   filesystemApi,
   storageApi,
   driveReadContent,
-  driveReadBytes,
   driveAutosaveEncryptedContent,
   encryptionApi,
   mintFileKey,
@@ -25,6 +24,9 @@ import { useUser } from '@neutrino/auth';
 import { useEncryptedDocumentContent } from '@/hooks/useEncryptedDocumentContent';
 import { indexOnSave } from '@/lib/searchIndexUpdate';
 import { looksLikeJsonBody } from '@/lib/storedBody';
+import { isUnreachable, type FileInfo } from '@/lib/api';
+import { type FileSource, discardUnsent, holdOpen, openSource, readFileInfo, saveFile, SavedOnDevice, serverSource } from '@/lib/offlineFiles';
+import { useKeptOffline } from '@/hooks/useKeptOffline';
 import { useContentVersionGuard } from '@/hooks/useContentVersionGuard';
 import { VersionConflictDialog } from '@/components/VersionConflictDialog';
 import { useFileSync } from '@/hooks/useFileSync';
@@ -41,10 +43,13 @@ import { useCommands } from '@neutrino/commands';
 import styles from './page.module.css';
 import { useDocumentPreview } from '@/hooks/useDocumentPreview';
 import { renderElementPreview } from '@/lib/documentPreview';
+import { useFileTitle } from '@/lib/pageTitle';
 
-type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type SaveStatus = 'idle' | 'saving' | 'saved' | 'error' | 'device';
 
 const AUTOSAVE_DELAY_MS = 2000;
+/** How long after a save that failed it is tried again. */
+const SAVE_AGAIN_MS = 15000;
 /** Fallback poll used only while the live-update socket is down. */
 const OFFLINE_POLL_MS = 15000;
 
@@ -186,11 +191,13 @@ function NoteEditor({ noteId }: { noteId: string }) {
   const [startAdding, setStartAdding] = useState(false);
   const frontMatterTitle = frontMatter && fmLib ? frontMatterTitleKey(fmLib, frontMatter) : null;
   const displayTitle = frontMatterTitle ?? title;
+  useFileTitle(displayTitle);
   const [showBacklinks, setShowBacklinks] = useState(true);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
   const blockEditorRef = useRef<BlockEditorHandle>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveSoonRef = useRef<(delay?: number) => void>(() => {});
   const lastSavedRef = useRef({ content: '', title: '' });
   /** Editor holds edits that have not reached the server yet. */
   const dirtyRef = useRef(false);
@@ -240,6 +247,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
     id: noteId,
     filename: 'note.md',
   });
+  const keptOffline = useKeptOffline(noteId, awaitDek);
 
   // ── Live updates ──────────────────────────────────────────────────────────
   // Peers signal "this note changed"; the content itself is re-read (and
@@ -258,7 +266,9 @@ function NoteEditor({ noteId }: { noteId: string }) {
 
   const { data: note, isLoading: metaLoading } = useQuery({
     queryKey: ['note', noteId],
-    queryFn: () => storageApi.getFileInfo(noteId),
+    queryFn: () => readFileInfo(noteId),
+    // Asked even when the browser says it is offline: the note may be kept here.
+    networkMode: 'always',
     enabled: !!noteId,
     // Metadata is the change detector for remote edits: always refetch on
     // focus, and poll as a fallback whenever the socket is unavailable.
@@ -275,12 +285,18 @@ function NoteEditor({ noteId }: { noteId: string }) {
   const readRef = useRef<{ text: string; version: number | undefined } | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
-  const readAsVersion = async (read: () => Promise<string>): Promise<string> => {
-    const version = noteRef.current?.contentVersion;
-    const text = await read();
-    readRef.current = { text, version };
+  const readAsVersion = async (read: (source: FileSource, info: FileInfo) => Promise<string>): Promise<string> => {
+    // Opened from the edits on this device, when it holds any; read again from the server.
+    const source = seededRef.current ? serverSource(noteId, currentUser?.id) : await openSource(noteId, currentUser?.id);
+    const info = source.unsent ? await source.info() : noteRef.current!;
+    const text = await read(source, info);
+    readRef.current = { text, version: info.contentVersion };
+    if (!seededRef.current) unsentRef.current = source.unsent;
     return text;
   };
+  /** The note was opened with edits the server has yet to be given. */
+  const unsentRef = useRef<FileSource['unsent']>(null);
+  useEffect(() => (noteId ? holdOpen(noteId) : undefined), [noteId]);
 
   // Content is fetched directly from the drive API, the same pattern
   // docs/sheets/slides use, rather than embedded in a notes-specific response.
@@ -290,7 +306,8 @@ function NoteEditor({ noteId }: { noteId: string }) {
     dataUpdatedAt: contentUpdatedAt,
   } = useQuery({
     queryKey: ['note-content', noteId, dekResolved],
-    queryFn: () => readAsVersion(async () => {
+    networkMode: 'always',
+    queryFn: () => readAsVersion(async (source, info) => {
       // `awaitDek`, not `dekRef.current` — the same reason the save path below
       // uses it. The ref is empty while the key is still being fetched, and on
       // a reload this query is gated on `dekResolved`, which only means the
@@ -302,7 +319,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
       const dek = await awaitDek();
       if (dek && !isNewEncryption) {
         await initSodium();
-        // `driveReadBytes`, not `downloadFile`: a note created a moment ago has
+        // `driveReadBytes` underneath, not `downloadFile`: a note created a moment ago has
         // no body at all, and the download endpoint answers that with 409
         // `NO_CONTENT` — which `downloadFile` throws. Nothing catches it, and a
         // 4xx is not retried, so the read stayed in error for the life of the
@@ -317,7 +334,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
         // hands back a key a moment later. The plaintext path below already
         // reads through `driveReadContent`, which swallows the same 409; this
         // is the encrypted path catching up with it.
-        const stored = await driveReadBytes(noteId);
+        const stored = source.unsent ? source.unsent.bytes : await source.bytes(info);
         if (stored.byteLength === 0) return '';
         // Saves write raw ciphertext bytes. A note saved by the old
         // notes-CRUD API before it was fixed wrote the base64url *text* of
@@ -479,6 +496,18 @@ function NoteEditor({ noteId }: { noteId: string }) {
       appliedUpdatedAtRef.current = note.updatedAt;
       versionGuard.observe(version);
       seededRef.current = true;
+      if (unsentRef.current) {
+        const { rename } = unsentRef.current;
+        unsentRef.current = null;
+        if (rename && !titleTouchedRef.current) {
+          titleRef.current = rename;
+          setTitle(rename);
+        }
+        // Not what the server has, so there is something to save.
+        lastSavedRef.current = { content: '', title: note.name };
+        saveSoonRef.current();
+        return;
+      }
       preview.loaded(notePreviewSignature(noteContent), !!note.coverThumbnailUrl);
     };
 
@@ -564,12 +593,10 @@ function NoteEditor({ noteId }: { noteId: string }) {
         // rather than a plaintext write.
         const dek = await awaitDek();
         if (!dek) throw new Error('no-dek');
-        const meta = await driveAutosaveEncryptedContent(
-          noteId,
-          serialized,
-          'note.md',
-          dek,
-          versionGuard.check(),
+        const check = versionGuard.check();
+        const meta = await saveFile(
+          { fileId: noteId, userId: currentUser?.id, name: 'note.md', dek, check, rename: titleChanged ? nextTitle : undefined },
+          (onSealed) => driveAutosaveEncryptedContent(noteId, serialized, 'note.md', dek, check, { onSealed }),
         );
         versionGuard.saved(meta.contentVersion);
         lastSavedRef.current = { content: serialized, title: nextTitle };
@@ -641,6 +668,11 @@ function NoteEditor({ noteId }: { noteId: string }) {
         // Tell anyone else viewing this note to re-read it.
         broadcastFileUpdate();
       } catch (err) {
+        if (err instanceof SavedOnDevice || isUnreachable(err)) {
+          setSaveStatus(err instanceof SavedOnDevice ? 'device' : 'error');
+          if (!debounceRef.current) saveSoonRef.current(SAVE_AGAIN_MS);
+          return;
+        }
         setSaveStatus('error');
         // Locked vault, or the keyring never reached this browser. The note is
         // still in the editor, so unlocking and saving again loses nothing.
@@ -665,15 +697,25 @@ function NoteEditor({ noteId }: { noteId: string }) {
    * first. See `titleRef`/`blocksRef`.
    */
   function scheduleAutosave() {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    dirtyRef.current = true;
     editSeqRef.current += 1;
     setSaveStatus('idle');
-    debounceRef.current = setTimeout(
-      () => save(serializeNote(frontMatterRef.current, blocksRef.current), titleRef.current),
-      AUTOSAVE_DELAY_MS,
-    );
+    saveSoonRef.current();
   }
+  saveSoonRef.current = (delay = AUTOSAVE_DELAY_MS) => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    dirtyRef.current = true;
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      void save(serializeNote(frontMatterRef.current, blocksRef.current), titleRef.current);
+    }, delay);
+  };
+
+  // Back online: a save that is waiting need not wait any longer.
+  useEffect(() => {
+    const onOnline = () => { if (dirtyRef.current) saveSoonRef.current(0); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
 
   function handleBlocksChange(nextBlocks: Block[]) {
     blocksTouchedRef.current = true;
@@ -815,6 +857,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
           onFormat={(action) => blockEditorRef.current?.applyFormat(action)}
           showBacklinks={showBacklinks}
           onToggleBacklinks={() => setShowBacklinks((v) => !v)}
+          offline={keptOffline}
         />
         <button className={styles.backBtn} onClick={handleBack}>
           <ArrowLeft size={16} />
@@ -833,6 +876,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
           <span className={styles.saveStatus}>
             {saveStatus === 'saving' && 'Saving…'}
             {saveStatus === 'saved' && 'Saved'}
+            {saveStatus === 'device' && 'Saved on this device'}
             {saveStatus === 'error' && 'Save failed'}
           </span>
         </div>
@@ -888,7 +932,7 @@ function NoteEditor({ noteId }: { noteId: string }) {
         )}
       </div>
 
-      <VersionConflictDialog guard={versionGuard} noun="note" onSave={handleManualSave} />
+      <VersionConflictDialog guard={versionGuard} noun="note" onSave={handleManualSave} onReload={() => discardUnsent(noteId)} />
     </div>
   );
 }

@@ -3,7 +3,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { addKeyHandler, useDismiss } from '@neutrino/commands';
+import { addKeyHandler, focusBeforeMenu, useDismiss } from '@neutrino/commands';
 import { usePresence } from '../../motion/presence';
 import styles from './Modal.module.css';
 
@@ -50,7 +50,7 @@ export function Modal({
   useEffect(() => {
     if (!open) return;
 
-    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const previouslyFocused = focusBeforeMenu();
 
     // Focus trap
     const focusable = modalRef.current?.querySelectorAll<HTMLElement>(

@@ -210,6 +210,7 @@ impl EmailVerificationService {
             body: content.text,
             html: Some(content.html),
             headers: Vec::new(),
+            calendar: None,
         };
         if let Err(e) = self.mailer.send(message).await {
             tracing::error!("could not send a verification email: {}", e);

@@ -5,6 +5,7 @@ export {
   generateFileKey,
   encryptFile,
   decryptFile,
+  decryptFileInPieces,
   encryptFileNeb1,
   decryptNeb1,
   decryptNeb1Chunk,

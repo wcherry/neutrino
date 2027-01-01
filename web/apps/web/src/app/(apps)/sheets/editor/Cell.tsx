@@ -21,11 +21,24 @@ function sideBorder(side?: 'none' | 'thin' | 'medium' | 'thick'): string {
     return side && side !== 'none' ? BORDER_WEIGHTS[side] : 'none';
 }
 
-export const Cell = React.memo(function Cell(props: CellProps & {
+type GridCellProps = CellProps & {
     selected?: boolean;
     style?: React.CSSProperties;
     cfResult?: CellCFResult;
-}) {
+};
+
+function sameEntries(a: object = {}, b: object = {}): boolean {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length
+        && keys.every((k) => Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+/** The grid makes `style` anew each time, so it is compared by what it says; the rest by identity. */
+function sameCell({ style: a, ...was }: GridCellProps, { style: b, ...now }: GridCellProps): boolean {
+    return sameEntries(was, now) && sameEntries(a, b);
+}
+
+export const Cell = React.memo(function Cell(props: GridCellProps) {
     const cs = props.cellStyle;
     const cf = props.cfResult;
     const hasPerSideBorder =
@@ -107,7 +120,7 @@ export const Cell = React.memo(function Cell(props: CellProps & {
             </span>
         </div>
     );
-});
+}, sameCell);
 
 export function RowHeaderCell(props: { value: number }) {
     const value = numToAlpha(props.value + 1);

@@ -193,16 +193,16 @@ change, one PR per repo, branch `feature/personal-access-tokens`:
 | shared, Apple | `neutrino_shared_ios` `NeutrinoCrypto/FolderKeyRecipients.swift`: `sealNewFile(fileID:dek:folderID:…)` |
 | iOS Drive | `E2EEUploader.finish`, which reopens the DEK from the pending-key record, so collected background transfers are covered |
 | iOS Notes | `NoteContentService.createNote` |
+| iOS Docs | `DocContentService`, for a new document and for a picture put in one |
+| iOS Sheets, iOS Slides | `SheetContentService` / `SlideContentService`, on create and when a file that had no key is given one |
 | macOS Drive | `SyncEngine.upload` through `DriveAPIService.sealToFolderRecipients` |
 | shared, Android | `neutrino_shared_android` `NeutrinoApi.sealToFolderRecipients` / `keyRecipients` |
 | Android Drive | `Uploader.upload` (`Transfers.kt`) |
+| Android Docs, Sheets, Notes | `DocContentService`, `SheetContentService`, `NoteContentService`: the same places as iOS |
+| Atlas | `neutrino_atlaskit` `DriveVaultRemote.create` |
 | Windows | `neutrino-core` `Engine::seal_to_folder_recipients`, after `upload_new` |
 
 Each client caches a folder's list for a minute, so a batch of uploads asks once.
-
-Not yet wired: Docs, Sheets and Slides on iOS, Sheets on Android, and Atlas. Files they create in
-an agent's folder reach the agent through the owner's catch-up: the shield action on the token's
-row in Settings, or a move into the folder from the web.
 
 Fan-out is best effort in every client, as on the web. The file is already stored and the uploader
 can open it. A wrap that didn't reach the agent shows up in `unkeyed-files`, where the owner's

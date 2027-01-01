@@ -41,6 +41,7 @@ import NewEventModal from './NewEventModal';
 import ReminderModal from './ReminderModal';
 import { RemindersSidebar } from './RemindersSidebar';
 import { CalendarsSidebar } from './CalendarsSidebar';
+import { InvitationsModal, InvitationsPanel, useInvitations } from './invitations';
 import { calendarMap, calendarOf, holidayEvents, isReadOnlyEvent, visibleEvents } from './calendars';
 import { isTaskEvent, taskEvents, type TaskOccurrence } from './calendarTasks';
 import { geofenceFields, type Geofence } from './places';
@@ -103,6 +104,8 @@ export default function CalendarPage() {
   const [editingEvent, setEditingEvent] = useState<EventEdit | null>(null);
   const [scopePrompt, setScopePrompt] = useState<ScopePrompt | null>(null);
   const [showNewEvent, setShowNewEvent] = useState(false);
+  const [showInvitations, setShowInvitations] = useState(false);
+  const invitations = useInvitations();
   const [newEventDate, setNewEventDate] = useState<Date>(() => new Date());
   const [reminderModal, setReminderModal] = useState<{ open: boolean; editing: ReminderResponse | null; scope?: RecurrenceScope }>({ open: false, editing: null });
 
@@ -113,6 +116,9 @@ export default function CalendarPage() {
       calendarRouter.replace('/calendar');
     } else if (newParam === 'reminder') {
       setReminderModal({ open: true, editing: null });
+      calendarRouter.replace('/calendar');
+    } else if (searchParams.get('invitations')) {
+      setShowInvitations(true);
       calendarRouter.replace('/calendar');
     }
   }, [searchParams, calendarRouter]);
@@ -180,7 +186,7 @@ export default function CalendarPage() {
     },
   });
 
-  // A Google, Outlook or Apple calendar is refreshed through its account's connection; the
+  // A Google, Outlook, Apple or Yahoo calendar is refreshed through its account's connection; the
   // server also pulls every connection on its own every 15 minutes.
   const { data: connectionsData } = useQuery({
     queryKey: ['calendar-connections'],
@@ -284,6 +290,7 @@ export default function CalendarPage() {
       qc.invalidateQueries({ queryKey: ['reminders'] });
       setShowNewEvent(false);
     },
+    onError: (err) => toast.error(errorMessage(err, 'Could not save the event')),
   });
 
   const deleteEvent = useMutation({
@@ -323,6 +330,7 @@ export default function CalendarPage() {
       setSelectedEvent(edit.scope ? null : updated);
       setEditingEvent(null);
     },
+    onError: (err) => toast.error(errorMessage(err, 'Could not save the event')),
   });
 
   /** Opens the form on an event, asking first which occurrences it is for if it repeats. */
@@ -357,7 +365,9 @@ export default function CalendarPage() {
 
   function requestDelete(occurrence: CalendarOccurrence) {
     if (isReadOnlyEvent(occurrence, calendarsById)) return;
-    if (occurrence.series) setScopePrompt({ action: 'delete', kind: 'event', occurrence });
+    // Somebody else's event: deleting it says no to all of it.
+    if (occurrence.series && occurrence.invitation) deleteEvent.mutate({ occurrence, scope: 'all' });
+    else if (occurrence.series) setScopePrompt({ action: 'delete', kind: 'event', occurrence });
     else deleteEvent.mutate({ occurrence });
   }
 
@@ -715,6 +725,7 @@ export default function CalendarPage() {
                 onEdit={() => requestEdit(selectedEvent)}
               />
               <div style={{ padding: 16 }}>
+                <InvitationsPanel invitations={invitations} />
                 {calendarsPanel}
                 {remindersPanel}
                 {tasksPanel}
@@ -722,6 +733,7 @@ export default function CalendarPage() {
             </div>
           ) : (
             <div className={styles.sidebarSection}>
+              <InvitationsPanel invitations={invitations} />
               {calendarsPanel}
               {remindersPanel}
               {tasksPanel}
@@ -740,6 +752,8 @@ export default function CalendarPage() {
           isPending={createEvent.isPending}
         />
       )}
+
+      {showInvitations && <InvitationsModal invitations={invitations} onClose={() => setShowInvitations(false)} />}
 
       {/* View event modal */}
       {viewingEvent && (

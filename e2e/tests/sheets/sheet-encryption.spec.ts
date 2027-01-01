@@ -169,7 +169,7 @@ test.describe('Spreadsheet E2EE encryption', () => {
     const sheetId = new URL(page.url()).searchParams.get('id')!;
 
     // Wait for the editor to be interactive.
-    await expect(page.getByRole('button', { name: 'Sheets' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Sheets', exact: true })).toBeVisible({ timeout: 15_000 });
 
     // Click cell A1 and type a distinctive value.
     const distinctValue = `SECRET_CELL_${Date.now()}`;

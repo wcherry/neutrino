@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Check, ChevronRight, Copy, Link2, Link2Off, Loader2, RefreshCw, ShieldAlert, ShieldCheck, ShieldX, Upload } from 'lucide-react';
 import { Button, Spinner, useToast } from '@neutrino/ui';
-import { authApi, calendarApi, useAuth, type UpdateProfileRequest, type ConnectionProvider, type ConnectionResponse, type CreateAppleConnectionRequest, type CalendarResponse } from '@/lib/api';
+import { authApi, calendarApi, useAuth, type UpdateProfileRequest, type ConnectionProvider, type ConnectionResponse, type CreateAppleConnectionRequest, type CreateYahooConnectionRequest, type CalendarResponse } from '@/lib/api';
 import { initSodium, loadKeyPair, hasKeyPair, subscribeToLockState, toBase64, fromBase64, toBase64url, fingerprintFor, keyPairMatches, clearSession } from '@neutrino/e2e-crypto';
 import { clearSearchIndex } from '@neutrino/search';
 import { clearDriveImageCache } from '@/lib/driveImages';
@@ -15,9 +15,14 @@ import { requestEncryptionGate } from '@/components/E2EEUnlockGate';
 import { KeyManagementPanel } from './KeyManagementPanel';
 import { CalendarAppsSection } from './CalendarAppsSection';
 import { HolidaysSection } from './HolidaysSection';
+import { ExportSection } from './ExportSection';
+import { PushSection } from './PushSection';
+import { stopPush } from '@/lib/push';
 import { SavedPlacesSection } from './SavedPlacesSection';
 import { PROVIDER_LABELS, connectFailureMessage } from './connectErrors';
 import { AppleConnectModal } from './AppleConnectModal';
+import { YahooConnectModal } from './YahooConnectModal';
+import { TwoWaySync } from './TwoWaySync';
 import { AI_KEY_PAGES } from '@/lib/aiKeyPages';
 import { useAiSettings, type AiSettings } from '@/hooks/useAiSettings';
 import { usePhotoSettings } from '@/hooks/usePhotoSettings';
@@ -37,6 +42,7 @@ import { InheritedNote, useLocked } from './InheritedNote';
 import styles from './page.module.css';
 import dynamic from 'next/dynamic';
 
+const ConnectedAppsSection = dynamic(() => import('./ConnectedAppsSection').then((m) => m.ConnectedAppsSection), { ssr: false });
 const AccessTokensSection = dynamic(() => import('./AccessTokensSection').then((m) => m.AccessTokensSection), { ssr: false });
 
 // ---------------------------------------------------------------------------
@@ -71,6 +77,7 @@ const PROVIDER_DESCRIPTIONS: Record<ConnectionProvider, string> = {
   google: 'Sync via Google Calendar API',
   outlook: 'Sync via Microsoft Graph API',
   apple: 'Sync via CalDAV',
+  yahoo: 'Sync via CalDAV',
 };
 
 /** Read by `useSearchIndexSync` to skip the periodic background index sync. */
@@ -149,6 +156,7 @@ function ConnectionRow({
           </button>
         )}
       </div>
+      {connected && <TwoWaySync connection={connection} />}
     </div>
   );
 }
@@ -239,6 +247,7 @@ const qc = useQueryClient();
   const [dayStartHour, setDayStartHourState] = usePreference('calendar.dayStartHour');
   const [dayEndHour, setDayEndHourState] = usePreference('calendar.dayEndHour');
   const [showAppleModal, setShowAppleModal] = useState(false);
+  const [showYahooModal, setShowYahooModal] = useState(false);
 
   /**
    * Whether a key exists is partly a local question (does this device hold a
@@ -445,6 +454,16 @@ const qc = useQueryClient();
     onError: (err) => toastError(connectFailureMessage('apple', err)),
   });
 
+  const connectYahoo = useMutation({
+    mutationFn: (req: CreateYahooConnectionRequest) => calendarApi.connectYahoo(req),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['calendar-connections'] });
+      qc.invalidateQueries({ queryKey: ['calendars'] });
+      setShowYahooModal(false);
+    },
+    onError: (err) => toastError(connectFailureMessage('yahoo', err)),
+  });
+
   const disconnect = useMutation({
     mutationFn: (id: string) => calendarApi.disconnectConnection(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['calendar-connections'] }),
@@ -524,6 +543,8 @@ const qc = useQueryClient();
       // shell does not carry Drive's Live Photo code into every route.
       void import('@/lib/livePhotos/clipLoader').then((m) => m.resetLiveClipCache());
       await clearSearchIndex().catch(() => {});
+      await import('@/lib/offlineFiles').then((m) => m.forgetOfflineFiles());
+      await stopPush(false);
       // The React Query cache is deliberately left alone, as sign-out leaves
       // it: clearing it makes every mounted query on the shell refetch, and
       // with the tokens already gone each one 401s into the client's own
@@ -628,8 +649,8 @@ const qc = useQueryClient();
             </p>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Provider</label>
-              <select
+              <label htmlFor="settings-provider" className={styles.formLabel}>Provider</label>
+              <select id="settings-provider"
                 className={styles.formInput}
                 value={aiProvider}
                 disabled={aiProviderLocked}
@@ -643,8 +664,8 @@ const qc = useQueryClient();
             </div>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>API key</label>
-              <input
+              <label htmlFor="settings-api-key" className={styles.formLabel}>API key</label>
+              <input id="settings-api-key"
                 className={styles.formInput}
                 type="password"
                 value={aiApiKey}
@@ -723,6 +744,8 @@ const qc = useQueryClient();
       {/* ── Notifications tab ───────────────────────────────────────────── */}
       {activeTab === 'notifications' && (
         <div className={styles.content}>
+          <PushSection />
+
           <section className={styles.section}>
             <h2 className={styles.sectionTitle}>Email notifications</h2>
             <div className={styles.checkList}>
@@ -866,7 +889,7 @@ const qc = useQueryClient();
               <Spinner size="sm" />
             ) : (
               <div className={styles.connectionList}>
-                {(['google', 'outlook', 'apple'] as ConnectionProvider[]).map((provider) => {
+                {(['google', 'outlook', 'apple', 'yahoo'] as ConnectionProvider[]).map((provider) => {
                   const conn = connections.find((c) => c.provider === provider);
                   const calendar = providerCalendar(provider);
                   return (
@@ -878,6 +901,7 @@ const qc = useQueryClient();
                       onConnect={() => {
                         if (provider === 'google') connectGoogle.mutate();
                         else if (provider === 'outlook') connectOutlook.mutate();
+                        else if (provider === 'yahoo') setShowYahooModal(true);
                         else setShowAppleModal(true);
                       }}
                       onDisconnect={() => conn && disconnect.mutate(conn.id)}
@@ -902,8 +926,8 @@ const qc = useQueryClient();
             <h2 className={styles.sectionTitle}>Account</h2>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Email</label>
-              <input
+              <label htmlFor="settings-email" className={styles.formLabel}>Email</label>
+              <input id="settings-email"
                 className={styles.formInput}
                 type="email"
                 value={user?.email ?? ''}
@@ -926,6 +950,8 @@ const qc = useQueryClient();
               </Link>
             </div>
           </section>
+
+          <ExportSection />
 
           {/* ── Danger zone ─────────────────────────────────────────── */}
           <section className={styles.section}>
@@ -1051,9 +1077,9 @@ const qc = useQueryClient();
 
             {showExportKey && (
               <div className={styles.formGroup}>
-                <label className={styles.formLabel}>Your encryption key — keep this secret</label>
+                <label htmlFor="settings-your-encryption-key-keep-this-secret" className={styles.formLabel}>Your encryption key — keep this secret</label>
                 <div className={styles.keyExportRow}>
-                  <textarea
+                  <textarea id="settings-your-encryption-key-keep-this-secret"
                     className={styles.keyExportBox}
                     value={exportedKeyJson}
                     readOnly
@@ -1070,8 +1096,8 @@ const qc = useQueryClient();
             )}
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Import key from another device</label>
-              <textarea
+              <label htmlFor="settings-import-key-from-another-device" className={styles.formLabel}>Import key from another device</label>
+              <textarea id="settings-import-key-from-another-device"
                 className={styles.keyExportBox}
                 placeholder='Paste exported key JSON here…'
                 value={importKeyValue}
@@ -1094,6 +1120,9 @@ const qc = useQueryClient();
               </button>
             </div>
           </section>
+
+          {/* ── Connected apps, such as Claude ───────────────────────── */}
+          <ConnectedAppsSection />
 
           {/* ── Access tokens (#361) ────────────────────────────────── */}
           <AccessTokensSection keyUnlocked={keyStatus === 'unlocked'} />
@@ -1141,9 +1170,10 @@ const qc = useQueryClient();
                 onChange={(e) => setAutoFaceDetect(e.target.checked)}
               />
               <div className={styles.checkInfo}>
-                <div className={styles.checkLabel}>Detect faces in new photos</div>
+                <div className={styles.checkLabel}>Find the people in my photos</div>
                 <div className={styles.checkDesc}>
-                  Automatically scan each newly uploaded photo for faces in the background.
+                  While Photos is open, this device looks for faces and groups them by person. Your photos
+                  never leave it unencrypted, and the names are encrypted too.
                 </div>
               </div>
             </label>
@@ -1214,6 +1244,13 @@ const qc = useQueryClient();
           onClose={() => setShowAppleModal(false)}
           onConnect={(req) => connectApple.mutate(req)}
           isPending={connectApple.isPending}
+        />
+      )}
+      {showYahooModal && (
+        <YahooConnectModal
+          onClose={() => setShowYahooModal(false)}
+          onConnect={(req) => connectYahoo.mutate(req)}
+          isPending={connectYahoo.isPending}
         />
       )}
 

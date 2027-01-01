@@ -13,6 +13,7 @@ import { EmbeddedDiagramView } from '@/app/(apps)/diagrams/editor/EmbeddedDiagra
 import { selectionPage } from '@/app/(apps)/diagrams/editor/io/selectionImage';
 import { useEmbeddedDiagramPage, useEmbeddedDrawing } from '@/components/CanvasEmbeds/useEmbeddedCanvas';
 import { LazyEmbeddedDrawingView as EmbeddedDrawingView } from '@/components/CanvasEmbeds/LazyEmbeddedDrawingView';
+import SharedTextArea from './SharedTextArea';
 import styles from './page.module.css';
 import { DriveImage } from '@/components/DriveImage';
 
@@ -383,7 +384,7 @@ export default function SlideCanvas({
               onClick={(e) => e.stopPropagation()}
             >
               {isEditing ? (
-                <textarea
+                <SharedTextArea
                   className={styles.textEditArea}
                   autoFocus
                   onFocus={(e) => {
@@ -395,7 +396,11 @@ export default function SlideCanvas({
                     }
                   }}
                   spellCheck={spellCheck}
-                  defaultValue={editingInitialText !== null ? editingInitialText : textEl.content}
+                  value={textEl.content}
+                  startWith={editingInitialText}
+                  onEdit={(change) => onUpdateElement(el.id, (elem) => (
+                    elem.type === 'text' ? { ...elem, content: change(elem.content) } : elem
+                  ))}
                   style={{
                     fontSize: `${textEl.style.fontSize * 0.75}px`,
                     fontWeight: textEl.style.bold ? 700 : 400,
@@ -411,14 +416,10 @@ export default function SlideCanvas({
                     lineHeight: textEl.style.lineHeight ?? 1.3,
                     textShadow: textEl.style.shadow ? `2px 2px 4px ${textEl.style.shadowColor ?? 'rgba(0,0,0,0.5)'}` : undefined,
                   }}
-                  onBlur={(e) => {
-                    onUpdateElement(el.id, (elem) => ({ ...elem, content: e.target.value } as TextElement));
-                    onStopEdit();
-                  }}
+                  onBlur={onStopEdit}
                   onKeyDown={(e) => {
                     // Escape is the standard "finish editing a text box" gesture
-                    // (Slides/PowerPoint commit rather than discard) — blur so the
-                    // existing onBlur handler commits the content.
+                    // (Slides/PowerPoint commit rather than discard).
                     if (e.key === 'Escape') e.currentTarget.blur();
                   }}
                   onClick={(e) => e.stopPropagation()}

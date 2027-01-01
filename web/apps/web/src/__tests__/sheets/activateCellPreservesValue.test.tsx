@@ -33,7 +33,6 @@ function useHarness(initial: Map<string, CellProps>) {
     const [selectionAnchor, setSelectionAnchor] = useState<string | undefined>();
     const [selectionActive, setSelectionActive] = useState<string | undefined>();
     const dataRef = useRef(initial);
-    const dirtyRef = useRef(false);
     const snapshotBeforeEditRef = useRef<Map<string, CellProps> | null>(null);
 
     // SheetEditor.tsx:267 — dataRef follows committed state synchronously.
@@ -49,8 +48,7 @@ function useHarness(initial: Map<string, CellProps>) {
         selectionActive,
         setSelectionAnchor,
         setSelectionActive,
-        dirtyRef,
-        pushToUndo: () => {},
+        markUndo: () => {},
         snapshotBeforeEditRef,
     });
 

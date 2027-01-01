@@ -39,7 +39,10 @@ vi.mock('@neutrino/ui', () => ({
   ModalBody: () => null,
 }));
 
-import { HamburgerMenu } from '../../app/(apps)/docs/editor/MenuBar';
+import { HamburgerMenu as FullHamburgerMenu } from '../../app/(apps)/docs/editor/MenuBar';
+
+/** The menu with only the handlers a test is about. */
+const HamburgerMenu = FullHamburgerMenu as React.ComponentType<Partial<React.ComponentProps<typeof FullHamburgerMenu>>>;
 
 function menu(label: string, within: Item[] = captured): Item[] {
   const found = within.find(i => i.label === label);
@@ -57,9 +60,11 @@ beforeEach(() => {
   captured = [];
 });
 
+const offline = { kept: false, busy: false, toggle: vi.fn() };
+
 describe('MenuBar — field codes', () => {
   it('offers every built-in code under Insert → Field', () => {
-    render(<HamburgerMenu editor={null} />);
+    render(<HamburgerMenu offline={offline} editor={null} />);
     const labels = menu('Field', menu('Insert')).map(i => i.label);
 
     for (const label of ['Title', 'Page number', 'Page count', 'Date', 'Author']) {
@@ -73,6 +78,7 @@ describe('MenuBar — field codes', () => {
     const onInsertFieldDialog = vi.fn();
     render(
       <HamburgerMenu
+        offline={offline}
         editor={null}
         onRefreshFields={onRefreshFields}
         onToggleFieldCodes={onToggleFieldCodes}
@@ -93,14 +99,14 @@ describe('MenuBar — field codes', () => {
   });
 
   it('ticks the code/value switch when codes are showing', () => {
-    render(<HamburgerMenu editor={null} showFieldCodes />);
+    render(<HamburgerMenu offline={offline} editor={null} showFieldCodes />);
     const labels = menu('Field', menu('Insert')).map(i => i.label);
     expect(labels).toContain('Show field codes ✓');
   });
 
   it('puts Document properties in the File menu', () => {
     const onDocProperties = vi.fn();
-    render(<HamburgerMenu editor={null} onDocProperties={onDocProperties} />);
+    render(<HamburgerMenu offline={offline} editor={null} onDocProperties={onDocProperties} />);
 
     entry('Document properties…', menu('File')).action?.();
     expect(onDocProperties).toHaveBeenCalled();

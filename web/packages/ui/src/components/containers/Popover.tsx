@@ -22,6 +22,8 @@ export interface PopoverProps {
   children: React.ReactNode;
   placement?: PopoverPlacement;
   className?: string;
+  /** What the popover is, for a screen reader. The trigger carries its own `aria-expanded`. */
+  label?: string;
 }
 
 export function Popover({
@@ -31,6 +33,7 @@ export function Popover({
   children,
   placement = 'bottom-start',
   className = '',
+  label,
 }: PopoverProps) {
   const id = useId();
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -63,14 +66,13 @@ export function Popover({
 
   return (
     <div className={styles.wrapper} ref={wrapperRef}>
-      <div aria-expanded={open} aria-controls={open ? id : undefined}>
-        {trigger}
-      </div>
+      <div>{trigger}</div>
       {mounted && (
         <div
           id={id}
           className={contentClasses}
           role="dialog"
+          aria-label={label}
           aria-modal="false"
           aria-hidden={open ? undefined : true}
           data-motion="scale"

@@ -84,7 +84,7 @@
 
 .savingLabel {
   font-size: var(--text-xs);
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   align-self: center;
 }
 
@@ -216,13 +216,13 @@
   --color-text: var(--color-neutral-200);
   --color-text-primary: var(--color-neutral-200);
   --color-text-secondary: var(--color-neutral-400);
-  --color-text-muted: var(--color-neutral-500);
+  --color-text-muted: var(--color-neutral-400);
   --color-accent: var(--color-primary);
 }
 
 .panelPlaceholder {
   font-size: var(--text-xs);
-  color: var(--color-neutral-600);
+  color: var(--color-neutral-400);
   line-height: 1.5;
   margin: 0;
   text-align: center;
@@ -259,14 +259,14 @@
 
 .applyHeaderBtnAccent {
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
   border-color: transparent;
 }
 
 .applyHeaderBtnAccent:hover {
   opacity: 0.88;
   background: var(--color-primary);
-  color: var(--palette-gray-100);
+  color: var(--color-text-on-accent);
 }
 
 /* ── Slider rows ─────────────────────────────────────────────────────────── */
@@ -290,7 +290,7 @@
 }
 
 .sliderValue {
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   font-variant-numeric: tabular-nums;
 }
 
@@ -345,7 +345,7 @@
 .sectionTitle {
   font-size: var(--font-size-11);
   font-weight: 600;
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   margin-bottom: 12px;
@@ -394,7 +394,7 @@
 
 .rotationHint {
   font-size: var(--font-size-11);
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   margin: 4px 0 8px;
 }
 
@@ -437,7 +437,7 @@
   justify-content: center;
   height: 100vh;
   gap: 16px;
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   text-align: center;
   background: var(--palette-gray-5);
 }
@@ -599,7 +599,7 @@
 
 .bgColorLabel {
   font-size: var(--text-xs);
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   flex-shrink: 0;
 }
 
@@ -627,7 +627,7 @@
 
 .bgHint {
   font-size: var(--font-size-10);
-  color: var(--color-neutral-600);
+  color: var(--color-neutral-400);
   margin: 0;
   line-height: 1.4;
 }
@@ -637,7 +637,7 @@
   border: none;
   cursor: pointer;
   font-size: var(--font-size-11);
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   padding: var(--space-1) 0;
   text-decoration: underline;
   text-align: left;
@@ -702,7 +702,7 @@
 }
 
 .toolPropValue {
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   font-variant-numeric: tabular-nums;
 }
 
@@ -773,7 +773,7 @@
   background: var(--palette-gray-10);
   border-bottom: 1px solid var(--palette-gray-16);
   font-size: var(--font-size-10);
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -787,7 +787,7 @@
   border-radius: calc(3px * var(--radius-scale));
   background: transparent;
   cursor: pointer;
-  color: var(--color-neutral-500);
+  color: var(--color-neutral-400);
   transition: color 150ms ease;
 }
 

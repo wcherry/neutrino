@@ -2,7 +2,7 @@ use crate::drive::filesystem::{
     dto::{
         BulkMoveRequest, BulkResult, BulkTrashRequest, CreateFolderRequest, CreateShortcutRequest,
         DriveFileType, FileResponse, FolderContentsOrderField, FolderContentsQuery,
-        FolderContentsResponse, FolderResponse, RecentQuery, SharedWithMeQuery,
+        FolderContentsResponse, FolderResponse, ListFoldersResponse, RecentQuery, SharedWithMeQuery,
         ShortcutListResponse, ShortcutResponse, StarredContentsResponse, TrashContentsQuery,
         TrashContentsResponse, TrashOrderField, UpdateFileRequest, UpdateFolderRequest,
     },
@@ -54,6 +54,28 @@ pub async fn create_folder(
         .create_folder(&principal.acting_user(), body)
         .await?;
     Ok(HttpResponse::Created().json(folder))
+}
+
+/// List every folder in the caller's own Drive, at any depth.
+///
+/// Each names its parent, so a client can build the tree from one request. Folders in the trash,
+/// in a team, or shared by someone else are left out.
+#[utoipa::path(
+    get,
+    path = "/api/v1/drive/folders",
+    responses((status = 200, description = "The folders, by name", body = ListFoldersResponse)),
+    security(("bearer_auth" = [])),
+    tag = "filesystem"
+)]
+#[get("/folders")]
+pub async fn list_folders(
+    state: web::Data<FilesystemApiState>,
+    user: AuthenticatedUser,
+) -> Result<web::Json<ListFoldersResponse>, ApiError> {
+    let folders = state.filesystem_repo.list_all_folders(&user.user_id)?;
+    Ok(web::Json(ListFoldersResponse {
+        folders: folders.into_iter().map(Into::into).collect(),
+    }))
 }
 
 /// List the files, folders and shortcuts inside one folder.
@@ -673,6 +695,7 @@ pub async fn get_shared_with_me(
 
 pub fn configure(conf: &mut web::ServiceConfig) {
     conf.service(create_folder)
+        .service(list_folders)
         .service(get_folder_contents)
         .service(get_recent)
         .service(update_folder)
@@ -698,7 +721,7 @@ pub fn configure(conf: &mut web::ServiceConfig) {
 #[openapi(
     paths(
         create_folder,
-        get_folder_contents,
+        list_folders, get_folder_contents,
         get_recent,
         update_folder,
         trash_folder,
@@ -723,6 +746,7 @@ pub fn configure(conf: &mut web::ServiceConfig) {
         UpdateFolderRequest,
         FolderResponse,
         FolderContentsResponse,
+        ListFoldersResponse,
         FolderContentsOrderField,
         UpdateFileRequest,
         FileResponse,

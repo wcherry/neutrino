@@ -63,6 +63,7 @@ type PlannedProps = {
     formatDisabled?: boolean;
     isMerged: boolean;
     onMergeCells: () => void;
+    offline: { kept: boolean; busy: boolean; toggle: () => Promise<void> };
 
     onInsertChart?: () => void;
 };
@@ -94,6 +95,7 @@ function baseProps(overrides: Partial<PlannedProps> = {}): PlannedProps {
         formatDisabled: false,
         isMerged: false,
         onMergeCells: vi.fn(),
+        offline: { kept: false, busy: false, toggle: vi.fn() },
 
         onInsertChart: undefined,
         ...overrides,
@@ -175,7 +177,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...props} />);
             openMenuAndHover('Edit');
 
-            fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}`, 'i') }));
+            fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${label}`, 'i') }));
 
             expect(props[propName]).toHaveBeenCalledTimes(1);
         });
@@ -185,7 +187,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...props} />);
             openMenuAndHover('Edit');
 
-            const undoBtn = screen.getByRole('button', { name: /^undo/i });
+            const undoBtn = screen.getByRole('menuitem', { name: /^undo/i });
             expect(undoBtn).toBeDisabled();
 
             fireEvent.click(undoBtn);
@@ -197,7 +199,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...props} />);
             openMenuAndHover('Edit');
 
-            const redoBtn = screen.getByRole('button', { name: /^redo/i });
+            const redoBtn = screen.getByRole('menuitem', { name: /^redo/i });
             expect(redoBtn).toBeDisabled();
 
             fireEvent.click(redoBtn);
@@ -208,8 +210,8 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...baseProps({ canUndo: true, canRedo: true })} />);
             openMenuAndHover('Edit');
 
-            expect(screen.getByRole('button', { name: /^undo/i })).not.toBeDisabled();
-            expect(screen.getByRole('button', { name: /^redo/i })).not.toBeDisabled();
+            expect(screen.getByRole('menuitem', { name: /^undo/i })).not.toBeDisabled();
+            expect(screen.getByRole('menuitem', { name: /^redo/i })).not.toBeDisabled();
         });
     });
 
@@ -219,7 +221,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...props} />);
             openMenuAndHover('Format');
 
-            fireEvent.click(screen.getByRole('button', { name: /^bold/i }));
+            fireEvent.click(screen.getByRole('menuitem', { name: /^bold/i }));
 
             expect(props.onStyleChange).toHaveBeenCalledTimes(1);
             expect(props.onStyleChange).toHaveBeenCalledWith({ fontWeight: 'bold' });
@@ -234,7 +236,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             // (e.g. "Bold ✓").
             expect(screen.getByText(/^Bold/)).toHaveTextContent('✓');
 
-            fireEvent.click(screen.getByRole('button', { name: /^bold/i }));
+            fireEvent.click(screen.getByRole('menuitem', { name: /^bold/i }));
 
             expect(props.onStyleChange).toHaveBeenCalledTimes(1);
             expect(props.onStyleChange).toHaveBeenCalledWith({ fontWeight: 'normal' });
@@ -247,7 +249,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...props} />);
             openMenuAndHover('Format');
 
-            fireEvent.click(screen.getByRole('button', { name: /clear formatting/i }));
+            fireEvent.click(screen.getByRole('menuitem', { name: /clear formatting/i }));
 
             expect(props.onStyleChange).toHaveBeenCalledTimes(1);
             const arg = (props.onStyleChange as ReturnType<typeof vi.fn>).mock.calls[0][0] as Record<string, unknown>;
@@ -266,7 +268,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...props} />);
             openMenuAndHover('Format');
 
-            fireEvent.click(screen.getByRole('button', { name: /text color/i }));
+            fireEvent.click(screen.getByRole('menuitem', { name: /text color/i }));
 
             expect(screen.getByText('Text color')).toBeInTheDocument();
             expect(promptSpy).not.toHaveBeenCalled();
@@ -286,7 +288,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...props} />);
             openMenuAndHover('Format');
 
-            fireEvent.click(screen.getByRole('button', { name: /fill color/i }));
+            fireEvent.click(screen.getByRole('menuitem', { name: /fill color/i }));
 
             expect(screen.getByText('Fill color')).toBeInTheDocument();
             expect(promptSpy).not.toHaveBeenCalled();
@@ -305,7 +307,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             openMenuAndHover('Format');
 
             expect(screen.queryByText('Unmerge cells')).not.toBeInTheDocument();
-            fireEvent.click(screen.getByRole('button', { name: 'Merge cells' }));
+            fireEvent.click(screen.getByRole('menuitem', { name: 'Merge cells' }));
 
             expect(props.onMergeCells).toHaveBeenCalledTimes(1);
         });
@@ -316,7 +318,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             openMenuAndHover('Format');
 
             expect(screen.queryByText('Merge cells')).not.toBeInTheDocument();
-            fireEvent.click(screen.getByRole('button', { name: 'Unmerge cells' }));
+            fireEvent.click(screen.getByRole('menuitem', { name: 'Unmerge cells' }));
 
             expect(props.onMergeCells).toHaveBeenCalledTimes(1);
         });
@@ -328,7 +330,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...baseProps({ onInsertChart })} />);
             openMenuAndHover('Insert');
 
-            fireEvent.click(screen.getByRole('button', { name: /insert chart/i }));
+            fireEvent.click(screen.getByRole('menuitem', { name: /insert chart/i }));
 
             expect(onInsertChart).toHaveBeenCalledTimes(1);
         });
@@ -358,7 +360,7 @@ describe('sheets HamburgerMenu — category reorganisation (planned)', () => {
             render(<HamburgerMenu {...baseProps()} />);
             openMenuAndHover('Help');
 
-            fireEvent.click(screen.getByRole('button', { name: /keyboard shortcuts & help/i }));
+            fireEvent.click(screen.getByRole('menuitem', { name: /keyboard shortcuts & help/i }));
 
             expect(screen.getByText('Neutrino Sheets — Help')).toBeInTheDocument();
             expect(screen.getByText('Keyboard shortcuts')).toBeInTheDocument();

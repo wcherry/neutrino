@@ -30,7 +30,7 @@ async function createSpreadsheet(page: Page): Promise<string> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Spreadsheet' }).click();
   await expect(page).toHaveURL(/\/sheets\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Sheets' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Sheets', exact: true })).toBeVisible({ timeout: 10_000 });
   const match = page.url().match(/[?&]id=([^&]+)/);
   if (!match) throw new Error(`Could not extract spreadsheet ID from URL: ${page.url()}`);
   return match[1];
@@ -41,7 +41,7 @@ async function createDoc(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Create new item' }).click();
   await page.getByRole('menuitem', { name: 'Document' }).click();
   await expect(page).toHaveURL(/\/docs\/editor\/?\?id=/, { timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Docs' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Docs', exact: true })).toBeVisible({ timeout: 10_000 });
 }
 
 async function dispatchSheetPaste(page: Page, spreadsheetId: string): Promise<void> {

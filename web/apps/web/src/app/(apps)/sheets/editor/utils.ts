@@ -342,8 +342,9 @@ export function expandRange(start: string, end: string): string[] {
     const s = start.match(/^([A-Z]+)(\d+)$/);
     const e = end.match(/^([A-Z]+)(\d+)$/);
     if (!s || !e) return [];
-    const c1 = alphaToNum(s[1]), r1 = parseInt(s[2]);
-    const c2 = alphaToNum(e[1]), r2 = parseInt(e[2]);
+    // A range may be written from any corner.
+    const [c1, c2] = [alphaToNum(s[1]), alphaToNum(e[1])].sort((a, b) => a - b);
+    const [r1, r2] = [parseInt(s[2]), parseInt(e[2])].sort((a, b) => a - b);
     const cells: string[] = [];
     for (let c = c1; c <= c2; c++) {
         const col = numToAlpha(c);
@@ -518,7 +519,10 @@ export function parseDeps(raw: string): string[] {
     // We do not track cross-sheet deps in the within-sheet dependency graph.
     const withoutCrossSheet = raw
         .replace(/'[^']*'!\$?[A-Za-z]+\$?\d+(?::\$?[A-Za-z]+\$?\d+)?/g, '')
-        .replace(/[A-Za-z_][A-Za-z0-9_]*!\$?[A-Za-z]+\$?\d+(?::\$?[A-Za-z]+\$?\d+)?/g, '');
+        .replace(/[A-Za-z_][A-Za-z0-9_]*!\$?[A-Za-z]+\$?\d+(?::\$?[A-Za-z]+\$?\d+)?/g, '')
+        // Text that looks like a reference isn't one.
+        .replace(/"[^"]*"/g, '""')
+        .toUpperCase();
     // Match optional $ prefixes on column and row; strip them when building the dep ID.
     const pattern = /(\$?[A-Z]+\$?\d+)(?::(\$?[A-Z]+\$?\d+))?/g;
     let match;
@@ -534,4 +538,15 @@ export function parseDeps(raw: string): string[] {
     }
     // One reference names each cell once; only several can overlap.
     return references.length === 1 ? references[0] : Array.from(new Set(references.flat()));
+}
+
+/** The cells a formula reads on other sheets, which `parseDeps` leaves out. */
+export function crossSheetReferences(raw: string): { sheet: string; id: string }[] {
+    if (!raw.startsWith('=') || !raw.includes('!')) return [];
+    const pattern = /(?:'([^']*)'|([A-Za-z_][A-Za-z0-9_]*))!\$?([A-Za-z]+)\$?(\d+)(?::\$?([A-Za-z]+)\$?(\d+))?/g;
+    return [...raw.matchAll(pattern)].flatMap(m => {
+        const start = `${m[3]}${m[4]}`.toUpperCase();
+        const ids = m[5] ? expandRange(start, `${m[5]}${m[6]}`.toUpperCase()) : [start];
+        return ids.map(id => ({ sheet: m[1] ?? m[2], id }));
+    });
 }

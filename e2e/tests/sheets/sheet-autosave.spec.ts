@@ -144,7 +144,7 @@ test.describe('Sheets autosave — save on back-button navigation', () => {
     );
 
     // Click the "Sheets" back button (aria-label="Sheets")
-    await page.getByRole('button', { name: 'Sheets' }).click();
+    await page.getByRole('button', { name: 'Sheets', exact: true }).click();
 
     // The save must have been issued before or during the navigation
     await saveRequest;

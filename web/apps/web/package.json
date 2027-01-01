@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "postbuild": "node scripts/stamp-sw-build-id.mjs && node scripts/join-inline-scripts.mjs && node scripts/check-route-budgets.mjs",
+    "postbuild": "node scripts/stamp-sw-build-id.mjs && node scripts/join-inline-scripts.mjs && node scripts/list-offline-files.mjs && node scripts/check-route-budgets.mjs",
     "check:budgets": "node scripts/check-route-budgets.mjs",
     "start": "next start",
     "lint": "next lint",
@@ -31,9 +31,9 @@
     "@neutrino/api-diagrams": "workspace:*",
     "@neutrino/api-docs": "workspace:*",
     "@neutrino/api-drawing": "workspace:*",
-    "@neutrino/api-lists": "workspace:*",
     "@neutrino/api-drive": "workspace:*",
     "@neutrino/api-links": "workspace:*",
+    "@neutrino/api-lists": "workspace:*",
     "@neutrino/api-photos": "workspace:*",
     "@neutrino/api-search": "workspace:*",
     "@neutrino/api-sheets": "workspace:*",
@@ -47,6 +47,7 @@
     "@neutrino/hooks": "workspace:*",
     "@neutrino/layout": "workspace:*",
     "@neutrino/markdown": "workspace:*",
+    "@neutrino/offline": "workspace:*",
     "@neutrino/preferences": "workspace:*",
     "@neutrino/search": "workspace:*",
     "@neutrino/sheet-embed": "workspace:*",
@@ -75,6 +76,7 @@
     "@tiptap/react": "^2.5.0",
     "@tiptap/starter-kit": "^2.5.0",
     "@types/file-saver": "^2.0.7",
+    "@vladmandic/face-api": "1.7.15",
     "@zip.js/zip.js": "^2.8.34",
     "date-holidays": "^3.37.0",
     "dictionary-en": "^4.0.0",
@@ -92,7 +94,6 @@
     "next": "^15.0.0",
     "nspell": "^2.1.5",
     "pdfmake": "^0.3.9",
-    "pptxgenjs": "^3.12.0",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "react-hook-form": "^7.51.0",
@@ -100,8 +101,8 @@
     "react-qr-code": "^2.2.0",
     "recharts": "^3.8.1",
     "xlsx": "^0.18.5",
-    "yaml": "^2.6.0",
     "y-prosemirror": "^1.3.7",
+    "yaml": "^2.6.0",
     "yjs": "^13.6.31",
     "zod": "^3.23.0",
     "zustand": "^4.5.0"
@@ -115,6 +116,7 @@
     "@types/react-dom": "^18.3.0",
     "eslint": "^8.57.0",
     "eslint-config-next": "^15.0.0",
+    "fake-indexeddb": "^6.0.0",
     "typescript": "^5.4.0"
   }
 }

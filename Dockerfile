@@ -85,10 +85,12 @@ COPY Cargo.lock* ./
 RUN mkdir src && echo "fn main(){}" > src/main.rs && \
     mkdir -p xtask/src && echo "fn main(){}" > xtask/src/main.rs && \
     mkdir -p worker/src && echo "fn main(){}" > worker/src/main.rs && \
-    mkdir -p decrypt/src && echo "fn main(){}" > decrypt/src/main.rs
+    mkdir -p decrypt/src && echo "fn main(){}" > decrypt/src/main.rs && \
+    mkdir -p push-relay/src && echo "fn main(){}" > push-relay/src/main.rs
 COPY xtask/Cargo.toml xtask/Cargo.toml
 COPY worker/Cargo.toml worker/Cargo.toml
 COPY decrypt/Cargo.toml decrypt/Cargo.toml
+COPY push-relay/Cargo.toml push-relay/Cargo.toml
 
 RUN mkdir -p -m 0700 ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
 ARG GITHUB_TOKEN
@@ -131,14 +133,8 @@ COPY --from=rust-builder /app/target/release/worker /usr/local/bin/worker
 COPY --from=web-builder /app/web/apps/web/out /app/web
 COPY entrypoint.sh /entrypoint.sh
 COPY start-all.sh /usr/local/bin/start-all
-RUN chmod +x /entrypoint.sh /usr/local/bin/start-all
-
-# Facial-recognition model for the background worker.
-ARG FACE_MODEL_URL=https://github.com/atomashpolskiy/rustface/raw/master/model/seeta_fd_frontal_v1.0.bin
-RUN mkdir -p /usr/local/models \
-    && curl -fsSL -o /usr/local/models/seeta_fd_frontal_v1.0.bin "$FACE_MODEL_URL" \
-    && chown -R appuser:appuser /usr/local/models
-ENV FACE_MODEL_PATH=/usr/local/models/seeta_fd_frontal_v1.0.bin
+COPY neutrino.sh /usr/local/bin/neutrino
+RUN chmod +x /entrypoint.sh /usr/local/bin/start-all /usr/local/bin/neutrino
 
 ENV WEB_DIR=/app/web
 

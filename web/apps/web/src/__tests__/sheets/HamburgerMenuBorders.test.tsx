@@ -68,6 +68,7 @@ function baseProps(overrides: Partial<Props> = {}): Props {
         formatDisabled: false,
         isMerged: false,
         onMergeCells: vi.fn(),
+        offline: { kept: false, busy: false, toggle: vi.fn() },
         ...overrides,
     } as Props;
 }
@@ -100,7 +101,7 @@ describe('sheets HamburgerMenu — Format > Borders (stale directional-border fi
         render(<HamburgerMenu {...props} />);
         openBordersSubmenu();
 
-        fireEvent.click(screen.getByRole('button', { name: label }));
+        fireEvent.click(screen.getByRole('menuitem', { name: label }));
 
         expect(props.onStyleChange).toHaveBeenCalledTimes(1);
         expect(props.onStyleChange).toHaveBeenCalledWith(

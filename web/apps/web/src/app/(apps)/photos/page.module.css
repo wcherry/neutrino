@@ -78,7 +78,7 @@
   border-radius: var(--radius-md);
   overflow: hidden;
   cursor: pointer;
-  background: var(--color-surface-subtle, var(--color-neutral-100));
+  background: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
   transition: transform 0.15s, box-shadow 0.15s;
 }
@@ -88,6 +88,7 @@
   box-shadow: var(--shadow-md, 0 4px 6px -1px rgba(0, 0, 0, 0.1));
 }
 
+.photoOverlay:focus-within,
 .photoCard:hover .photoOverlay {
   opacity: 1;
 }
@@ -235,7 +236,7 @@
 
 .uploadZone:hover {
   border-color: var(--color-primary);
-  background: var(--color-primary-subtle, var(--palette-blue-97));
+  background: var(--color-accent-subtle);
 }
 
 .uploadZoneText {
@@ -270,7 +271,7 @@
 
 .albumCover {
   aspect-ratio: 4/3;
-  background: var(--color-surface-subtle, var(--color-neutral-100));
+  background: var(--color-bg-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -316,47 +317,28 @@
   transition: background-color 0.15s;
 }
 
+.personCard,
+.personAlbum {
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+
+.personAlbum {
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
 .personCard:hover {
   background-color: var(--color-bg-subtle);
 }
 
-.personFaceStrip {
+.personPortrait {
   width: 100%;
   aspect-ratio: 1;
   border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--color-surface-subtle, var(--color-neutral-100));
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  grid-template-rows: repeat(2, 1fr);
-}
-
-.personFaceThumb {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.personFaceThumbPlaceholder {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--color-surface-subtle, var(--color-neutral-100));
-  color: var(--color-text-tertiary);
-}
-
-.personAvatarPlaceholder {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-tertiary);
-  grid-column: 1 / -1;
-  grid-row: 1 / -1;
 }
 
 .personName {
@@ -395,7 +377,7 @@
 .modalDropZone:hover,
 .modalDropZoneActive {
   border-color: var(--color-primary);
-  background: var(--color-primary-subtle, var(--palette-blue-97));
+  background: var(--color-accent-subtle);
 }
 
 .modalDropIcon {
@@ -440,11 +422,11 @@
   gap: var(--space-1);
   padding: 3px var(--space-2);
   border-radius: var(--radius-full, 9999px);
-  background: var(--color-primary-subtle, var(--palette-blue-97));
+  background: var(--color-accent-subtle);
   color: var(--color-primary);
   font-size: var(--font-size-xs);
   font-weight: 500;
-  border: 1px solid var(--color-primary-muted, var(--palette-blue-89));
+  border: 1px solid var(--color-primary-muted, var(--color-border-strong));
 }
 
 .filterChipRemove {
@@ -499,7 +481,7 @@
 
 .filterDropdownTrigger:hover {
   border-color: var(--color-primary);
-  background: var(--color-primary-subtle, var(--palette-blue-97));
+  background: var(--color-accent-subtle);
 }
 
 .filterDropdownMenu {
@@ -563,7 +545,7 @@
   width: 24px;
   height: 24px;
   border-radius: var(--radius-full, 9999px);
-  background: var(--color-surface-subtle, var(--color-neutral-100));
+  background: var(--color-bg-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -582,10 +564,10 @@
 
 .errorBanner {
   padding: var(--space-3) var(--space-4);
-  background: var(--color-danger-subtle, var(--palette-red-97-2));
+  background: var(--color-error-subtle);
   border: 1px solid var(--color-danger, var(--palette-red-51));
   border-radius: var(--radius-md);
-  color: var(--color-danger, var(--palette-red-51));
+  color: var(--color-error);
   font-size: var(--font-size-sm);
   display: flex;
   justify-content: space-between;
@@ -639,4 +621,18 @@
 /* A wrapper that only gives a guided tour one element to point at (`data-tour`); it draws nothing. */
 .tourGroup {
   display: contents;
+}
+
+.scanLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.scanNote {
+  max-width: 48ch;
+  font-size: var(--font-size-sm);
 }

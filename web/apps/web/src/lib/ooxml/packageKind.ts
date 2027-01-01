@@ -15,6 +15,7 @@
  */
 
 import type { OoxmlApp } from '@neutrino/api-core';
+import { packNeutrinoModel, readNeutrinoModel } from '@/lib/ooxmlContainer';
 
 export type PackageKind = 'document' | 'template';
 
@@ -37,8 +38,8 @@ const MAIN_CONTENT_TYPE: Record<OoxmlApp, Record<PackageKind, string>> = {
 };
 
 // Matched by suffix so the rewrite does not depend on how the writer spelled
-// the part name or ordered the attributes — Office, LibreOffice, pptxgenjs and
-// the `docx` package all differ.
+// the part name or ordered the attributes — Office, LibreOffice, `writePptx`
+// and the `docx` package all differ.
 const MAIN_CONTENT_TYPE_RE: Record<OoxmlApp, RegExp> = {
   docs: /application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.(?:document|template)\.main\+xml/,
   sheets: /application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.(?:sheet|template)\.main\+xml/,
@@ -78,5 +79,9 @@ export async function setPackageKind(
   const next = xml.replace(MAIN_CONTENT_TYPE_RE[app], MAIN_CONTENT_TYPE[app][kind]);
   if (next === xml) return pkg;
   zip.file('[Content_Types].xml', next);
-  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  const out = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  // The editor's model counts only while the rest of the package is as it was when the model was
+  // written, and this has just changed the rest.
+  const model = await readNeutrinoModel(pkg, app);
+  return model === null ? out : packNeutrinoModel(out, app, model);
 }

@@ -328,6 +328,18 @@ pub fn series(conn: &mut Conn, user_id: &str, calendar_id: &str, master_id: &str
     Ok(assemble(conn, master.into_iter().collect())?.pop())
 }
 
+/// One live series, whoever's it is.
+pub fn live_series(conn: &mut Conn, master_id: &str) -> Result<Option<Series>, ApiError> {
+    let master: Option<EventRecord> = events::table
+        .filter(events::id.eq(master_id))
+        .filter(events::deleted_at.is_null())
+        .filter(events::recurring_event_id.is_null())
+        .select(EventRecord::as_select())
+        .first(conn)
+        .optional()?;
+    Ok(assemble(conn, master.into_iter().collect())?.pop())
+}
+
 fn assemble(conn: &mut Conn, masters: Vec<EventRecord>) -> Result<Vec<Series>, ApiError> {
     let ids: Vec<String> = masters.iter().map(|m| m.id.clone()).collect();
     let exceptions: Vec<EventRecord> = events::table

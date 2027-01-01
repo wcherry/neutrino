@@ -43,11 +43,10 @@ function parseFormulaRefs(raw: string): FormulaRefHighlight[] {
     }
     return Array.from(seen.values());
 }
-import { computeCell, propagateDeps, functionsList, type SheetRef } from '../formula';
+import { computeCell, propagateDeps, settleOffsets, functionsList, type SheetRef } from '../formula';
 import { columnCompletion } from '../autocomplete';
 import { insertCellRef, isFormulaPickActive } from '../formulaBarCellPick';
-import { applyPatch, buildReversePatch } from '../cellPatch';
-import type { UndoPatch } from '../cellPatch';
+import { applyPatch } from '../cellPatch';
 import { MAX_COLS } from '../constants';
 
 export function useCellEditing({
@@ -60,9 +59,7 @@ export function useCellEditing({
     selectionActive,
     setSelectionAnchor,
     setSelectionActive,
-    dirtyRef,
-    pushToUndo,
-    pushPatchToUndo,
+    markUndo,
     snapshotBeforeEditRef,
     getAllSheets,
     eagerDataRef,
@@ -77,10 +74,8 @@ export function useCellEditing({
     selectionActive: string | undefined;
     setSelectionAnchor: React.Dispatch<React.SetStateAction<string | undefined>>;
     setSelectionActive: React.Dispatch<React.SetStateAction<string | undefined>>;
-    dirtyRef: React.MutableRefObject<boolean>;
-    pushToUndo: (snapshot: Map<string, CellProps>) => void;
-    /** Optional patch-based undo push — avoids O(n) Map clone on each edit. */
-    pushPatchToUndo?: (patch: UndoPatch) => void;
+    /** Makes the edit that goes with it one step of undo. */
+    markUndo: () => void;
     snapshotBeforeEditRef: React.MutableRefObject<Map<string, CellProps> | null>;
     /** Returns the current list of all sheets for cross-sheet formula resolution. */
     getAllSheets?: () => SheetRef[];
@@ -132,9 +127,6 @@ export function useCellEditing({
     // Written as a plain function (not useCallback) and stored in a ref so it can
     // safely close over the latest state without triggering re-renders.
     //
-    // Undo recording: instead of storing a full Map snapshot, we collect the
-    // set of cell IDs that changed during this commit (the edited cell + its
-    // transitive dependents) and build a compact before/after patch.
     const activateCell = (id: string) => {
         // Guard against re-activating the same cell. Enter moves to the next cell
         // and a subsequent click on that same cell would commit currentCell (itself)
@@ -251,43 +243,22 @@ export function useCellEditing({
                 const { value, deps: newDeps } = computeCell(rawToCommit, next, allSheets, currentCell.id);
                 const oldDeps = latestCell.deps ?? [];
 
-                // Collect IDs that will be mutated so we can build an undo patch.
-                const changedIds = new Set<string>([currentCell.id]);
-
                 // Reconcile the dependency graph for the cell being committed.
                 for (const depId of oldDeps.filter(d => !newDeps.includes(d))) {
-                    changedIds.add(depId);
                     const depCell = next.get(depId);
                     if (depCell) next.set(depId, { ...depCell, dependents: (depCell.dependents ?? []).filter(d => d !== currentCell.id) });
                 }
                 for (const depId of newDeps.filter(d => !oldDeps.includes(d))) {
-                    changedIds.add(depId);
                     const depCell = next.get(depId) ?? { id: depId, raw: '', value: '', edit: false };
                     next.set(depId, { ...depCell, dependents: [...(depCell.dependents ?? []), currentCell.id] });
                 }
                 next.set(currentCell.id, { ...latestCell, raw: rawToCommit, edit: false, value, deps: newDeps });
                 propagateDeps(currentCell.id, next, new Set([currentCell.id]), allSheets);
+                settleOffsets(next, allSheets);
 
-                // Collect all cells touched by propagateDeps into changedIds.
-                for (const [k, v] of next) {
-                    if (!base.has(k) || base.get(k) !== v) changedIds.add(k);
-                }
-
-                // Push the undo record only if the raw value actually changed.
+                // A step of undo only if the raw value actually changed.
                 const prevRaw = snapshotBeforeEditRef.current?.get(currentCell.id)?.raw ?? '';
-                if (prevRaw !== (currentCell.raw ?? '')) {
-                    if (pushPatchToUndo) {
-                        // Compact patch: before = values from the pre-edit snapshot,
-                        // after = new computed values for the same IDs.
-                        const before = buildReversePatch(snapshotBeforeEditRef.current ?? base, changedIds);
-                        const after: Record<string, CellProps | undefined> = {};
-                        for (const cid of changedIds) after[cid] = next.get(cid);
-                        pushPatchToUndo({ before, after });
-                    } else if (snapshotBeforeEditRef.current) {
-                        // Fallback: push the full pre-edit snapshot (legacy callers).
-                        pushToUndo(snapshotBeforeEditRef.current);
-                    }
-                }
+                if (prevRaw !== (currentCell.raw ?? '')) markUndo();
             }
 
             // Capture the pre-edit state for this new edit session.
@@ -323,6 +294,7 @@ export function useCellEditing({
                         const { value: correctValue } = computeCell(committedCell.raw, result, allSheets, currentCell.id);
                         result.set(currentCell.id, { ...committedCell, value: correctValue });
                         propagateDeps(currentCell.id, result, new Set([currentCell.id]), allSheets);
+                        settleOffsets(result, allSheets);
                     }
                 }
 
@@ -357,7 +329,6 @@ export function useCellEditing({
         const existing = dataRef.current.get(id) ?? { id, value: '', raw: '', edit: true };
         const nextCell = { ...existing, raw: text, edit: true };
 
-        dirtyRef.current = true;
         typedSinceActivationRef.current = true;
         setCurrentCell(nextCell);
         setSelectionAnchor(id);
@@ -391,12 +362,11 @@ export function useCellEditing({
             if (document.activeElement !== current) current.focus();
             current.setSelectionRange(typed.length, text.length);
         }, 0);
-    }, [dataRef, dirtyRef, formulaInputRef, selectionAnchor, setCurrentCell, setData, setSelectionAnchor, setSelectionActive, snapshotBeforeEditRef, startTransition]);
+    }, [dataRef, formulaInputRef, selectionAnchor, setCurrentCell, setData, setSelectionAnchor, setSelectionActive, snapshotBeforeEditRef, startTransition]);
 
     // ── Formula bar handlers ─────────────────────────────────────────────────
     const handleTextChange = (event: React.ChangeEvent<HTMLInputElement>) => {
         event.stopPropagation();
-        dirtyRef.current = true;
         typedSinceActivationRef.current = true;
         const typed = event.target.value;
         // AutoComplete: typing at the end of the text offers the one value in this
@@ -517,7 +487,6 @@ export function useCellEditing({
         const { raw: newRaw, cursorPos } = insertCellRef(currentCell.raw ?? '', cursor, cellId);
 
         setCurrentCell(prev => ({ ...prev, raw: newRaw } as CellProps));
-        dirtyRef.current = true;
 
         startTransition(() => {
             // Patch only the one formula cell — avoids O(n) Map clone.
@@ -532,7 +501,7 @@ export function useCellEditing({
             const inp = formulaInputRef.current;
             if (inp) { inp.focus(); inp.setSelectionRange(cursorPos, cursorPos); }
         }, 0);
-    }, [currentCell, dataRef, dirtyRef, formulaInputRef, setCurrentCell, setData, setSelectionAnchor, setSelectionActive, startTransition]);
+    }, [currentCell, dataRef, formulaInputRef, setCurrentCell, setData, setSelectionAnchor, setSelectionActive, startTransition]);
 
     const handleFormulaPickMouseMove = useCallback((cellId: string) => {
         if (!currentCell || !pickAnchorRef.current) return;
@@ -553,7 +522,6 @@ export function useCellEditing({
         const { raw: newRaw, cursorPos } = insertCellRef(currentCell.raw ?? '', cursor, ref);
 
         setCurrentCell(prev => ({ ...prev, raw: newRaw } as CellProps));
-        dirtyRef.current = true;
 
         startTransition(() => {
             // Patch only the one formula cell — avoids O(n) Map clone.
@@ -568,7 +536,7 @@ export function useCellEditing({
             const inp = formulaInputRef.current;
             if (inp) { inp.focus(); inp.setSelectionRange(cursorPos, cursorPos); }
         }, 0);
-    }, [currentCell, dataRef, dirtyRef, formulaInputRef, setCurrentCell, setData, setSelectionActive, startTransition]);
+    }, [currentCell, dataRef, formulaInputRef, setCurrentCell, setData, setSelectionActive, startTransition]);
 
     const toggleAllFunctions = useCallback(() => {
         setShowAllFunctions(prev => !prev);
@@ -580,7 +548,6 @@ export function useCellEditing({
         setCurrentCell(prev => ({ ...prev, raw: newRaw } as CellProps));
         setShowAllFunctions(false);
         setShowFunctions(false);
-        dirtyRef.current = true;
         setFormulaPickMode(true);
         if (currentCell) {
             startTransition(() => {
@@ -595,28 +562,15 @@ export function useCellEditing({
             const input = formulaInputRef.current;
             if (input) { input.focus(); input.setSelectionRange(newRaw.length, newRaw.length); }
         }, 0);
-    }, [currentCell, dataRef, dirtyRef, formulaInputRef, setCurrentCell, setData, startTransition]);
+    }, [currentCell, dataRef, formulaInputRef, setCurrentCell, setData, startTransition]);
 
     // ── Style application ────────────────────────────────────────────────────
     const applyStyle = useCallback((style: Partial<CellStyle>) => {
         const anchor = selectionAnchorLatestRef.current ?? selectionAnchor;
         if (!anchor) return;
-        dirtyRef.current = true;
         const cells = getRangeCells(anchor, selectionActive ?? anchor);
         setData(prev => {
-            if (pushPatchToUndo) {
-                // Record only the cells that will change, not the full Map.
-                const before = buildReversePatch(prev, cells);
-                const after: Record<string, CellProps | undefined> = {};
-                for (const cellId of cells) {
-                    const cell = prev.get(cellId) ?? { id: cellId, value: '', raw: '', edit: false };
-                    after[cellId] = { ...cell, cellStyle: { ...cell.cellStyle, ...style } };
-                }
-                pushPatchToUndo({ before, after });
-                return applyPatch(prev, after);
-            }
-            // Legacy path: full-clone undo + full-clone apply.
-            pushToUndo(new Map(prev));
+            markUndo();
             const next = new Map(prev);
             for (const cellId of cells) {
                 const cell = next.get(cellId) ?? { id: cellId, value: '', raw: '', edit: false };
@@ -624,27 +578,15 @@ export function useCellEditing({
             }
             return next;
         });
-    }, [selectionAnchor, selectionActive, dirtyRef, pushToUndo, pushPatchToUndo, setData]);
+    }, [selectionAnchor, selectionActive, markUndo, setData]);
 
     // Applies a distinct style patch per cell (e.g. a table-style preset) as a
-    // single undo entry. Mirrors applyStyle's two undo branches exactly, but
-    // each cell gets its own patch from `styles` instead of one shared style.
+    // single undo entry: each cell gets its own patch from `styles` instead of
+    // one shared style.
     const applyStyleMap = useCallback((styles: Map<string, Partial<CellStyle>>) => {
         if (styles.size === 0) return;
-        dirtyRef.current = true;
         setData(prev => {
-            if (pushPatchToUndo) {
-                const before = buildReversePatch(prev, styles.keys());
-                const after: Record<string, CellProps | undefined> = {};
-                for (const [cellId, patch] of styles) {
-                    const cell = prev.get(cellId) ?? { id: cellId, value: '', raw: '', edit: false };
-                    after[cellId] = { ...cell, cellStyle: { ...cell.cellStyle, ...patch } };
-                }
-                pushPatchToUndo({ before, after });
-                return applyPatch(prev, after);
-            }
-            // Legacy path: full-clone undo + full-clone apply.
-            pushToUndo(new Map(prev));
+            markUndo();
             const next = new Map(prev);
             for (const [cellId, patch] of styles) {
                 const cell = next.get(cellId) ?? { id: cellId, value: '', raw: '', edit: false };
@@ -652,7 +594,7 @@ export function useCellEditing({
             }
             return next;
         });
-    }, [dirtyRef, pushToUndo, pushPatchToUndo, setData]);
+    }, [markUndo, setData]);
 
     // ── Merge / unmerge ──────────────────────────────────────────────────────
     const mergeCells = useCallback(() => {
@@ -667,7 +609,7 @@ export function useCellEditing({
             const maxC = minC + (anchorCell!.colSpan ?? 1) - 1;
             const maxR = minR + (anchorCell!.rowSpan ?? 1) - 1;
             setData(prev => {
-                pushToUndo(new Map(prev));
+                markUndo();
                 const next = new Map(prev);
                 const anchor = next.get(selectionAnchor)!;
                 next.set(selectionAnchor, { ...anchor, colSpan: undefined, rowSpan: undefined });
@@ -681,7 +623,6 @@ export function useCellEditing({
                 }
                 return next;
             });
-            dirtyRef.current = true;
             return;
         }
 
@@ -705,7 +646,7 @@ export function useCellEditing({
         const anchorId = `${numToAlpha(minC)}${minR}`;
 
         setData(prev => {
-            pushToUndo(new Map(prev));
+            markUndo();
             const next = new Map(prev);
             const anchor = next.get(anchorId) ?? { id: anchorId, value: '', raw: '', edit: false };
             next.set(anchorId, { ...anchor, colSpan: maxC - minC + 1, rowSpan: maxR - minR + 1, mergeAnchor: undefined });
@@ -716,8 +657,7 @@ export function useCellEditing({
             }
             return next;
         });
-        dirtyRef.current = true;
-    }, [selectionAnchor, selectionActive, data, dirtyRef, pushToUndo, setData]);
+    }, [selectionAnchor, selectionActive, data, markUndo, setData]);
 
     // ── Derived values ───────────────────────────────────────────────────────
     const selectedCells = useMemo(() => {

@@ -1006,6 +1006,7 @@ fn put_event(
                         timezone: m.timezone.clone(),
                         calendar_id: Some(calendar_id.to_string()),
                         availability: Some(m.availability),
+                        invite_guests: false,
                     },
                 )?
                 .id
@@ -1069,6 +1070,7 @@ fn whole(f: &vevent::EventFields) -> UpdateEventRequest {
         timezone: Some(f.timezone.clone().unwrap_or_default()),
         calendar_id: None,
         availability: Some(f.availability),
+        invite_guests: false,
     }
 }
 

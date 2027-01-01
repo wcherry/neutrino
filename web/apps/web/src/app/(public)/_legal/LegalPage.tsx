@@ -6,7 +6,7 @@ import styles from './legal.module.css';
 export const CONTACT_EMAIL = 'support@getneutrino.app';
 
 /** The day the current text of both policies took effect. Change it with the text. */
-export const EFFECTIVE_DATE = 'December 30, 2026';
+export const EFFECTIVE_DATE = 'December 31, 2026';
 
 interface LegalPageProps {
   title: string;

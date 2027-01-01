@@ -43,4 +43,5 @@ export {
   type LayerOptions,
   type Phase,
 } from './dispatcher';
+export { focusBeforeMenu, focusFirstItem, installMenuKeys } from './menus';
 export { useCommand, useCommands, useDismiss, useKeyHandler, useKeymap, type UseCommandOptions } from './react';

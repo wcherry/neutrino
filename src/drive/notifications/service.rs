@@ -7,6 +7,7 @@ use crate::drive::notifications::{
     repository::NotificationsRepository,
 };
 use crate::drive::notifications::email;
+use crate::push::{sender::Push, store::{Category, News}};
 use crate::shared::mail::{Mailer, Message};
 use crate::shared::{ApiError, AuthenticatedUser};
 use std::sync::Arc;
@@ -18,6 +19,7 @@ pub struct NotificationService {
     /// The public origin links in email point at (`PUBLIC_URL`).
     base_url: String,
     hub: Arc<NotificationHub>,
+    push: Option<Arc<Push>>,
 }
 
 impl NotificationService {
@@ -32,7 +34,14 @@ impl NotificationService {
             mailer,
             base_url,
             hub,
+            push: None,
         }
+    }
+
+    /// Push what is emailed, to the devices that asked for it.
+    pub fn with_push(mut self, push: Arc<Push>) -> Self {
+        self.push = Some(push);
+        self
     }
 
     pub async fn notify(
@@ -89,12 +98,14 @@ impl NotificationService {
             let repo = self.repo.clone();
             let mailer = self.mailer.clone();
             let base_url = self.base_url.clone();
+            let push = self.push.clone();
             let event_type = event_type.to_string();
             tokio::spawn(async move {
                 for (notification_id, recipient_id) in stored {
-                    send_email(
+                    send_out(
                         &repo,
                         &mailer,
+                        push.as_ref(),
                         &base_url,
                         &notification_id,
                         &recipient_id,
@@ -147,11 +158,12 @@ impl NotificationService {
     }
 }
 
-/// Emails one recipient about one notification, if the event is one that is
-/// mailed and they have not turned email off, then marks it sent.
-async fn send_email(
+/// Pushes one notification to its recipient's devices and emails it to them, if the event is one
+/// that is sent and they have not turned that off.
+async fn send_out(
     repo: &Arc<NotificationsRepository>,
     mailer: &Mailer,
+    push: Option<&Arc<Push>>,
     base_url: &str,
     notification_id: &str,
     recipient_id: &str,
@@ -165,7 +177,7 @@ async fn send_email(
         let actor_id = email::actor_id(payload).map(str::to_string);
         let file_id = email::file_id(payload).map(str::to_string);
         tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
-            let Some(recipient) = repo.email_recipient(&recipient_id)? else {
+            let Some(recipient) = repo.recipient(&recipient_id)? else {
                 return Ok(None);
             };
             let actor = match actor_id {
@@ -201,12 +213,26 @@ async fn send_email(
     let Some(content) = email::compose(event_type, payload, &ctx) else {
         return;
     };
+    if let (Some(push), Some(category)) = (push, Category::of_event(event_type)) {
+        let news = News {
+            tag: notification_id.to_string(),
+            title: content.subject.clone(),
+            body: content.line.clone(),
+            path: content.link.strip_prefix(base_url.trim_end_matches('/')).unwrap_or("/").to_string(),
+        };
+        let (push, user_id) = (push.clone(), recipient_id.to_string());
+        let _ = tokio::task::spawn_blocking(move || push.queue(&user_id, category, &news)).await;
+    }
+    if !recipient.wants_email {
+        return;
+    }
     let message = Message {
         to: recipient.email,
         subject: content.subject,
         body: content.text,
         html: Some(content.html),
         headers: Vec::new(),
+        calendar: None,
     };
     match mailer.send(message).await {
         Ok(()) => {

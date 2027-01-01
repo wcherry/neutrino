@@ -306,6 +306,22 @@ impl FilesystemRepository {
     /// The subfolders of one folder, as a single sorted page.
     ///
     /// `parent_id` of `None` lists the drive root.
+    /// Every folder in `user_id`'s own Drive, by name.
+    pub fn list_all_folders(&self, user_id: &str) -> Result<Vec<FolderRecord>, ApiError> {
+        let mut conn = self.get_conn()?;
+        folders::table
+            .filter(folders::user_id.eq(user_id))
+            .filter(folders::team_id.is_null())
+            .filter(folders::deleted_at.is_null())
+            .order((folders::name.asc(), folders::id.asc()))
+            .select(FolderRecord::as_select())
+            .load(&mut conn)
+            .map_err(|e| {
+                tracing::error!("DB list all folders error: {:?}", e);
+                ApiError::internal("Database error")
+            })
+    }
+
     pub fn list_subfolders(
         &self,
         user_id: &str,
@@ -1741,6 +1757,18 @@ mod tests {
         insert_listed_file(repo, "f2", "user-1", Some("album"), "b.txt", "text/plain", 3);
         insert_listed_file(repo, "f3", "user-1", Some("album"), "c.jpg", "image/jpeg", 2);
         insert_listed_file(repo, "f4", "user-1", Some("album"), "d.txt", "text/plain", 1);
+    }
+
+    #[test]
+    fn every_folder_is_listed_with_its_parent() {
+        let repo = test_repo();
+        insert_folder(&repo, "Photos", "user-1", None);
+        insert_folder(&repo, "2025", "user-1", Some("Photos"));
+        insert_folder(&repo, "Old", "user-1", None);
+        insert_folder(&repo, "Theirs", "user-2", None);
+        repo.trash_folder("Old", "user-1").unwrap();
+        let found: Vec<_> = repo.list_all_folders("user-1").unwrap().into_iter().map(|f| (f.id, f.parent_id)).collect();
+        assert_eq!(found, vec![("2025".into(), Some("Photos".into())), ("Photos".into(), None)]);
     }
 
     #[test]

@@ -55,7 +55,7 @@
 }
 
 .error {
-  color: var(--palette-red-50);
+  color: var(--color-error);
 }
 
 /* ── Diff view ────────────────────────────────────────────────────────────── */
@@ -69,16 +69,16 @@
 }
 
 .insert {
-  background-color: var(--palette-green-94);
-  color: var(--palette-green-34);
+  background-color: var(--color-success-subtle);
+  color: var(--color-success);
   text-decoration: none;
   border-radius: calc(2px * var(--radius-scale));
   padding: 0 1px;
 }
 
 .delete {
-  background-color: var(--palette-red-96);
-  color: var(--palette-red-47);
+  background-color: var(--color-error-subtle);
+  color: var(--color-error);
   text-decoration: line-through;
   border-radius: calc(2px * var(--radius-scale));
   padding: 0 1px;

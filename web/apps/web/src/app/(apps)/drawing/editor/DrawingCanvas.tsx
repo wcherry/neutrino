@@ -1515,7 +1515,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, DrawingCanvasProps>
               borderRight: '1px solid var(--color-neutral-200)',
               borderBottom: '1px solid var(--color-neutral-200)',
               fontSize: 8,
-              color: 'var(--color-neutral-400)',
+              color: 'var(--color-neutral-500)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',

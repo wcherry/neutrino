@@ -25,6 +25,7 @@ import {
   commandSpec,
   detectPlatform,
   formatChord,
+  installMenuKeys,
   keysFor,
   runCommandById,
   useCommands,
@@ -55,6 +56,7 @@ import { ImportRunProvider } from '@/components/ImportRun';
 import type { InviteFriendsDialogProps } from '@/components/InviteFriends/InviteFriendsDialog';
 import { useNotifications } from '@/hooks/useNotifications';
 import { EmailVerificationBanner } from '@/components/EmailVerificationBanner';
+import { SignOutWithUnsentDialog } from '@/components/OfflineFiles/SignOutWithUnsentDialog';
 import { useDriveLiveUpdates } from '@/hooks/useDriveLiveUpdates';
 import { useSealMovesIntoLinks } from '@/hooks/useSealMovesIntoLinks';
 import { useClientSearch, type SearchHit } from '@/hooks/useClientSearch';
@@ -77,6 +79,7 @@ import { usePreferencesSync } from '@/lib/preferencesSync';
 import { preferences, usePreference, usePreferencesLoaded } from '@neutrino/preferences';
 import { readInstanceBrand } from '@/lib/instanceBrand';
 import { applyLayout, readLayout } from '@/lib/sidebarLayout';
+import { usePageTitle } from '@/lib/pageTitle';
 import shellStyles from './AppShellLayout.module.css';
 
 /** The editors, which get the editor frame in the new shell: no top bar, their title bar first. */
@@ -112,6 +115,8 @@ function toTopbarResult(hit: SearchHit): TopbarSearchResult {
 function notificationHref(n: NotificationItem): string | undefined {
   const payload = n.payload as Record<string, string>;
   const { resourceType, resourceId, mimeType, teamId } = payload;
+  if (n.eventType === 'event_invited') return '/calendar?invitations=1';
+  if (n.eventType.startsWith('event_')) return '/calendar';
   if (!resourceId) return undefined;
   // A key request is answered from the team's Files; an approved one opens the file.
   if (n.eventType === 'team_key_approved') return `/open/file/${encodeURIComponent(resourceId)}`;
@@ -160,6 +165,10 @@ type AuthState =
 
 // Opened from the account menu only, so it is loaded on first open and adds
 // nothing to any route's first-load JS (route budgets: scripts/check-route-budgets.mjs).
+const OfflineFiles = dynamic(
+  () => import('@/components/OfflineFiles/OfflineFiles').then((m) => m.OfflineFiles),
+  { ssr: false },
+);
 const InviteFriendsDialog = dynamic<InviteFriendsDialogProps>(
   () => import('@/components/InviteFriends/InviteFriendsDialog').then((m) => ({ default: m.InviteFriendsDialog })),
   { ssr: false },
@@ -175,6 +184,8 @@ const WelcomeWizard = dynamic<WelcomeWizardProps>(
 export function AppShellLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  usePageTitle(pathname);
+  useEffect(() => installMenuKeys(), []);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' });
@@ -483,7 +494,22 @@ export function AppShellLayout({ children }: { children: React.ReactNode }) {
     router.push(driveSearchHref(query));
   }, [router]);
 
-  async function handleSignOut() {
+  /** Files whose edits are only on this device, asked about before signing out deletes them. */
+  const [unsentAtSignOut, setUnsentAtSignOut] = useState<string[] | null>(null);
+
+  async function handleSignOut(loseUnsent = false) {
+    const offline = await import('@/lib/offlineFiles');
+    if (!loseUnsent && auth.status === 'ready') {
+      await offline.syncOffline(auth.user.id, { refresh: false });
+      const unsent = offline.offlineSummary.get().files.filter((f) => f.unsent);
+      if (unsent.length > 0) {
+        setUnsentAtSignOut(unsent.map((f) => f.name));
+        return;
+      }
+    }
+    await offline.forgetOfflineFiles();
+    // While still signed in: the server has to be told.
+    await import('@/lib/push').then((m) => m.stopPush());
     await authApi.logout().catch(() => {});
     // Decrypted image bytes and this account's Attachments folder id are held
     // in module state, which outlives the route change.
@@ -513,7 +539,7 @@ export function AppShellLayout({ children }: { children: React.ReactNode }) {
     onSettings: () => router.push('/settings'),
     onInvite: openInviteFriends,
     onImport: () => router.push('/import'),
-    onSignOut: handleSignOut,
+    onSignOut: () => { void handleSignOut(); },
     bugReportHref: BUG_REPORT_URL,
     // No Help menu in the shell: the current app's tour is replayed from the account menu.
     onTakeTour: tours.available ? () => startTour() : undefined,
@@ -662,6 +688,16 @@ export function AppShellLayout({ children }: { children: React.ReactNode }) {
             floating card there sits on top of their controls. */}
         {ready && !auth.user.id.startsWith('guest:') && !pathname?.includes('/editor') && (
           <EmailVerificationBanner />
+        )}
+        {ready && !auth.user.id.startsWith('guest:') && (
+          <OfflineFiles userId={auth.user.id} quiet={!!pathname?.includes('/editor')} />
+        )}
+        {unsentAtSignOut && (
+          <SignOutWithUnsentDialog
+            names={unsentAtSignOut}
+            onCancel={() => setUnsentAtSignOut(null)}
+            onConfirm={() => { setUnsentAtSignOut(null); void handleSignOut(true); }}
+          />
         )}
         {/* The storage meter's "Request Additional" (issue #144). Mounted here
             rather than in the sidebar because @neutrino/layout has no API
