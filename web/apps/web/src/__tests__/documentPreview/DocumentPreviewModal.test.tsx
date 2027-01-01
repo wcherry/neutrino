@@ -83,8 +83,8 @@ vi.mock('../../app/(apps)/diagrams/editor/EmbeddedDiagramView', () => ({
 // existing plaintext-fixture tests keep exercising the `driveReadContent`
 // fallback unchanged. Individual tests override the return value to exercise
 // the encrypted (`storageApi.downloadFile` + `decryptFile`) path.
-const mockUseEncryptedDocumentContent = vi.fn(() => ({
-  dekRef: { current: null },
+const mockUseEncryptedDocumentContent = vi.fn((..._args: unknown[]) => ({
+  dekRef: { current: null as Uint8Array | null },
   dekResolved: true,
   isNewEncryption: false,
   autosave: vi.fn(),

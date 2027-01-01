@@ -1,0 +1,25 @@
+# The whole browser suite, nightly and on demand. Pull requests run a few of these (tests.yml).
+name: Browser suite
+
+on:
+  schedule:
+    - cron: '47 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/browser-tests
+        with:
+          args: --shard=${{ matrix.part }}/4
+          artifact: browser-suite-${{ matrix.part }}

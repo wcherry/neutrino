@@ -76,6 +76,7 @@ const existingEvent: EventResponse = {
   location: 'Zoom',
   recurrenceRule: null,
   attendees: ['alice@example.com', 'bob@example.com'],
+  timezone: null,
   source: 'local',
   createdAt: '2025-06-01T00:00:00.000Z',
   updatedAt: '2025-06-01T00:00:00.000Z',
