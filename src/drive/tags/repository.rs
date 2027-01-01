@@ -1,5 +1,6 @@
 use crate::drive::storage::model::FileRecord;
 use crate::drive::tags::model::{NewFileTag, NewTagRecord, TagRecord};
+use crate::photos::photos::locked::file_is_not_locked;
 use crate::schema::{file_tags, files, tags};
 use crate::shared::ApiError;
 use diesel::prelude::*;
@@ -290,6 +291,7 @@ impl TagsRepository {
             .inner_join(files::table.on(files::id.eq(file_tags::file_id)))
             .filter(tags::user_id.eq(user_id))
             .filter(files::deleted_at.is_null())
+            .filter(file_is_not_locked())
             .group_by(file_tags::tag_id)
             .select((file_tags::tag_id, diesel::dsl::count_star()))
             .load(&mut conn)
@@ -311,6 +313,7 @@ impl TagsRepository {
             .inner_join(files::table.on(files::id.eq(file_tags::file_id)))
             .filter(file_tags::tag_id.eq(tag_id))
             .filter(files::deleted_at.is_null())
+            .filter(file_is_not_locked())
             .select(FileRecord::as_select())
             .order(files::name.asc())
             .load(&mut conn)

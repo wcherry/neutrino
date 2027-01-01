@@ -751,14 +751,11 @@ export default function PhotosPage() {
               <div key={memory.year} className={styles.memoriesYear}>
                 <p className={styles.memoriesYearTitle}>{memory.year}</p>
                 <div className={styles.memoriesPhotoRow}>
-                  {memory.photos.map((p) => {
-                    const thumbSrc = `/api/v1/photos/${p.id}/thumbnail`;
-                    return (
-                      <div key={p.id} className={styles.memoriesThumb}>
-                        <StoredImage src={thumbSrc} alt="" loading="lazy" />
-                      </div>
-                    );
-                  })}
+                  {memory.photos.map((p) => (
+                    <div key={p.id} className={styles.memoriesThumb}>
+                      {p.thumbnailUrl && <StoredImage src={p.thumbnailUrl} alt="" loading="lazy" />}
+                    </div>
+                  ))}
                 </div>
               </div>
             ))

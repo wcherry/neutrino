@@ -6,6 +6,7 @@ import { Heading, Spinner } from '@neutrino/ui';
 import { MapPin } from 'lucide-react';
 import { photosApi, type MapPhotoItem } from '@/lib/api';
 import 'leaflet/dist/leaflet.css';
+import { loadStoredImage } from '@neutrino/api-core';
 import { bundleMarkers } from '@/lib/leafletIcons';
 import styles from './page.module.css';
 
@@ -46,21 +47,26 @@ function PhotoMap({ items }: { items: MapPhotoItem[] }) {
       const bounds: [number, number][] = [];
 
       items.forEach((item) => {
-        const thumbSrc = `/api/v1/photos/${item.id}/thumbnail`;
         const popup = document.createElement('div');
         popup.className = styles.popup;
         const thumb = document.createElement('img');
         thumb.className = styles.popupThumb;
         thumb.alt = '';
-        thumb.onerror = () => { thumb.style.display = 'none'; };
-        thumb.src = thumbSrc;
+        thumb.style.display = 'none';
         const date = document.createElement('div');
         date.className = styles.popupDate;
         date.textContent = formatDate(item.captureDate);
         popup.append(thumb, date);
         L.marker([item.latitude, item.longitude])
           .addTo(map)
-          .bindPopup(popup);
+          .bindPopup(popup)
+          .on('popupopen', async () => {
+            if (!item.thumbnailUrl || thumb.src) return;
+            const src = await Promise.resolve(loadStoredImage(item.thumbnailUrl)).catch(() => null);
+            if (!src) return;
+            thumb.src = src;
+            thumb.style.display = '';
+          });
         bounds.push([item.latitude, item.longitude]);
       });
 

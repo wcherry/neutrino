@@ -137,9 +137,11 @@ impl LinkFoldersService {
     ) -> Result<(LinkScope, FolderContentsResponse), ApiError> {
         let scope = self.scope(caller_id)?;
         self.require_folder(&scope, folder_id)?;
-        let contents =
+        let mut contents =
             self.filesystem
                 .get_folder_contents(&scope.owner_id, Some(folder_id), query)?;
+        // The owner's business, not a visitor's.
+        contents.locked_file_ids.clear();
         Ok((scope, contents))
     }
 

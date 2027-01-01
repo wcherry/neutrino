@@ -27,6 +27,56 @@ impl PersonsRepository {
         })
     }
 
+    /// People as they may be shown: without the faces on locked photos.
+    ///
+    /// The count leaves those faces out, a cover cut from one gives way to another face, and
+    /// someone seen only on locked photos is left out altogether.
+    pub fn without_locked_faces(
+        &self,
+        people: Vec<PersonRecord>,
+    ) -> Result<Vec<PersonRecord>, ApiError> {
+        use crate::schema::photos;
+        let ids: Vec<&str> = people.iter().map(|p| p.id.as_str()).collect();
+        let mut conn = self.get_conn()?;
+        let hidden: Vec<(String, Option<String>)> = faces::table
+            .inner_join(photos::table.on(faces::photo_id.eq(photos::id)))
+            .filter(photos::is_locked.ne(0))
+            .filter(faces::person_id.eq_any(ids))
+            .select((faces::id, faces::person_id))
+            .load(&mut conn)
+            .map_err(|e| {
+                tracing::error!("DB list locked faces error: {:?}", e);
+                ApiError::internal("Database error")
+            })?;
+        drop(conn);
+        if hidden.is_empty() {
+            return Ok(people);
+        }
+
+        let mut shown = Vec::with_capacity(people.len());
+        for mut person in people {
+            let of_person = |id: &Option<String>| id.as_deref() == Some(person.id.as_str());
+            let count = hidden.iter().filter(|(_, p)| of_person(p)).count() as i32;
+            let cover_hidden = hidden.iter().any(|(f, _)| Some(f) == person.cover_face_id.as_ref());
+            if count > 0 || cover_hidden {
+                let faces = self.list_visible_faces(std::slice::from_ref(&person.id))?;
+                if faces.is_empty() {
+                    continue;
+                }
+                person.face_count = faces.len() as i32;
+                if cover_hidden {
+                    let cover = faces.into_iter().max_by_key(|f| f.thumbnail.is_some());
+                    person.cover_face_id = cover.as_ref().map(|f| f.id.clone());
+                    person.cover_thumbnail_mime_type =
+                        cover.as_ref().and_then(|f| f.thumbnail_mime_type.clone());
+                    person.cover_thumbnail = cover.and_then(|f| f.thumbnail);
+                }
+            }
+            shown.push(person);
+        }
+        Ok(shown)
+    }
+
     pub fn list_persons_for_user(&self, user_id: &str) -> Result<Vec<PersonRecord>, ApiError> {
         let mut conn = self.get_conn()?;
         persons::table
@@ -302,14 +352,19 @@ impl PersonsRepository {
             })
     }
 
-    /// Return face records for a set of persons in one query (avoids N+1).
-    pub fn list_faces_for_persons(
-        &self,
-        person_ids: &[String],
-    ) -> Result<Vec<FaceRecord>, ApiError> {
+    /// The faces of these people that aren't on a locked photo.
+    pub fn list_visible_faces(&self, person_ids: &[String]) -> Result<Vec<FaceRecord>, ApiError> {
+        use crate::schema::photos;
         let mut conn = self.get_conn()?;
         faces::table
             .filter(faces::person_id.eq_any(person_ids))
+            .filter(
+                faces::photo_id.ne_all(
+                    photos::table
+                        .filter(photos::is_locked.ne(0))
+                        .select(photos::id),
+                ),
+            )
             .select(FaceRecord::as_select())
             .load(&mut conn)
             .map_err(|e| {
@@ -318,7 +373,7 @@ impl PersonsRepository {
             })
     }
 
-    /// Return face records for photos of a specific person (for the People detail view).
+    /// Every face of a person, those on locked photos included: for matching, not for showing.
     pub fn list_faces_for_person(&self, person_id: &str) -> Result<Vec<FaceRecord>, ApiError> {
         let mut conn = self.get_conn()?;
         faces::table
@@ -512,6 +567,7 @@ impl PersonsRepository {
                 .inner_join(photos::table.on(faces::photo_id.eq(photos::id)))
                 .filter(photos::user_id.eq(user_id))
                 .filter(photos::deleted_at.is_null())
+                .filter(photos::is_locked.eq(0))
                 .filter(photos::is_archived.eq(false))
                 .filter(faces::person_id.eq(person_id))
                 .select((photos::id, photos::capture_date, photos::created_at))
@@ -545,6 +601,7 @@ impl PersonsRepository {
             .inner_join(photos::table.on(faces::photo_id.eq(photos::id)))
             .filter(photos::user_id.eq(user_id))
             .filter(photos::deleted_at.is_null())
+            .filter(photos::is_locked.eq(0))
             .filter(faces::person_id.is_not_null())
             .select((photos::id, faces::person_id))
             .distinct()

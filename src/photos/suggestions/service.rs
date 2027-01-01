@@ -50,7 +50,9 @@ impl SuggestionsService {
             String,
             crate::photos::persons::model::PersonRecord,
         > = {
-            let persons = self.persons_repo.get_persons_by_ids(&person_ids)?;
+            let persons = self
+                .persons_repo
+                .without_locked_faces(self.persons_repo.get_persons_by_ids(&person_ids)?)?;
             persons.into_iter().map(|p| (p.id.clone(), p)).collect()
         };
 

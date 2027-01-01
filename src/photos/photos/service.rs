@@ -1,3 +1,4 @@
+use crate::photos::photos::locked::{self, UnlockToken, Unlocks};
 use crate::photos::photos::{
     dto::{
         BackedUpPhotoItem, BackedUpPhotosResponse, ListPhotosResponse, MapPhotoItem,
@@ -14,7 +15,6 @@ use crate::shared::auth::AuthenticatedUser;
 use crate::shared::drive_client::{DriveClient, DriveFileRecord};
 use crate::shared::ApiError;
 use chrono::{Datelike, Utc};
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -25,6 +25,7 @@ pub struct PhotosService {
     internal_url: String,
     worker_secret: String,
     http: reqwest::Client,
+    unlocks: Unlocks,
 }
 
 impl PhotosService {
@@ -40,6 +41,7 @@ impl PhotosService {
             internal_url,
             worker_secret,
             http: reqwest::Client::new(),
+            unlocks: Unlocks::default(),
         }
     }
 
@@ -260,11 +262,11 @@ impl PhotosService {
         &self,
         user: &AuthenticatedUser,
         photo_id: &str,
+        unlock: &UnlockToken,
     ) -> Result<PhotoResponse, ApiError> {
         let photo = self.repo.get_photo(photo_id)?;
-        if photo.user_id != user.user_id {
-            return Err(ApiError::new(403, "FORBIDDEN", "Access denied"));
-        }
+        ensure_owner(&photo, user)?;
+        self.ensure_not_locked(&photo, unlock)?;
         let file = self
             .drive
             .get_file(user, &photo.file_id, "File not found")
@@ -489,7 +491,7 @@ impl PhotosService {
                 Ok(p) => p,
                 Err(_) => continue,
             };
-            if photo.user_id != user.user_id {
+            if photo.user_id != user.user_id || photo.is_locked != 0 {
                 continue;
             }
             let file = self
@@ -508,7 +510,8 @@ impl PhotosService {
 
     /// The caller's photo records for these Drive files — see
     /// `PhotosRepository::find_live_photos_by_file_ids`. Files with no record are left out, so the
-    /// caller can tell a registered picture from one that is only in Drive.
+    /// caller can tell a registered picture from one that is only in Drive. So are locked ones, which
+    /// the Drive listings those ids come from leave out too.
     pub async fn list_photos_by_file_ids(
         &self,
         user: &AuthenticatedUser,
@@ -518,7 +521,7 @@ impl PhotosService {
             .repo
             .find_live_photos_by_file_ids(&user.user_id, file_ids)?;
         let mut responses = Vec::with_capacity(records.len());
-        for record in records {
+        for record in records.into_iter().filter(|r| r.is_locked == 0) {
             let file = self
                 .drive
                 .get_file(user, &record.file_id, "File not found")
@@ -563,7 +566,7 @@ impl PhotosService {
 
     // ---- 6.7.1 Photo Map ----
 
-    pub fn get_photo_map(
+    pub async fn get_photo_map(
         &self,
         user: &AuthenticatedUser,
         bbox: Option<&str>,
@@ -596,7 +599,7 @@ impl PhotosService {
                         }
                         items.push(MapPhotoItem {
                             id: record.id.clone(),
-                            thumbnail_url: format!("/api/v1/photos/{}/thumbnail", record.id),
+                            thumbnail_url: self.thumbnail_url(user, &record).await,
                             latitude: lat,
                             longitude: lon,
                             capture_date: record.capture_date.map(|d| d.and_utc().to_rfc3339()),
@@ -646,11 +649,11 @@ impl PhotosService {
         &self,
         user: &AuthenticatedUser,
         photo_id: &str,
+        unlock: &UnlockToken,
     ) -> Result<Option<PhotoEditResponse>, ApiError> {
         let photo = self.repo.get_photo(photo_id)?;
-        if photo.user_id != user.user_id {
-            return Err(ApiError::new(403, "FORBIDDEN", "Access denied"));
-        }
+        ensure_owner(&photo, user)?;
+        self.ensure_not_locked(&photo, unlock)?;
         let edit = self.repo.get_photo_edit(photo_id)?;
         match edit {
             None => Ok(None),
@@ -682,7 +685,7 @@ impl PhotosService {
 
     // ---- 6.7.3 Memories ----
 
-    pub fn get_memories(&self, user: &AuthenticatedUser) -> Result<MemoriesResponse, ApiError> {
+    pub async fn get_memories(&self, user: &AuthenticatedUser) -> Result<MemoriesResponse, ApiError> {
         let today = Utc::now().naive_utc().date();
         let month = today.month();
         let day = today.day();
@@ -691,38 +694,27 @@ impl PhotosService {
             .repo
             .list_photos_by_month_day(&user.user_id, month, day)?;
 
-        // Group by year
-        let mut by_year: std::collections::BTreeMap<i32, Vec<MemoryPhotoItem>> =
-            std::collections::BTreeMap::new();
+        // Newest year first; this year isn't a memory.
+        let mut by_year: std::collections::BTreeMap<i32, Vec<PhotoRecord>> = Default::default();
         for r in records {
-            let year = r
-                .capture_date
-                .map(|d| d.year())
-                .unwrap_or(r.created_at.year());
-            let current_year = today.year();
-            if year == current_year {
-                continue; // Skip this year (not a memory)
+            let year = r.capture_date.unwrap_or(r.created_at).year();
+            if year != today.year() {
+                by_year.entry(year).or_default().push(r);
             }
-            by_year.entry(year).or_default().push(MemoryPhotoItem {
-                id: r.id.clone(),
-                thumbnail_url: format!("/api/v1/photos/{}/thumbnail", r.id),
-                capture_date: r.capture_date.map(|d| d.and_utc().to_rfc3339()),
+        }
+        let mut memories = Vec::with_capacity(by_year.len());
+        for (year, mut records) in by_year.into_iter().rev() {
+            records.truncate(10);
+            memories.push(MemoryYear {
+                year,
+                photos: self.memory_items(user, records).await,
             });
         }
-
-        let memories: Vec<MemoryYear> = by_year
-            .into_iter()
-            .rev()
-            .map(|(year, mut photos)| {
-                photos.truncate(10);
-                MemoryYear { year, photos }
-            })
-            .collect();
 
         Ok(MemoriesResponse { memories })
     }
 
-    pub fn get_year_in_review(
+    pub async fn get_year_in_review(
         &self,
         user: &AuthenticatedUser,
         year: Option<i32>,
@@ -731,43 +723,67 @@ impl PhotosService {
         let records = self
             .repo
             .list_photos_by_year(&user.user_id, target_year, 20)?;
-        let photos = records
-            .into_iter()
-            .map(|r| MemoryPhotoItem {
-                id: r.id.clone(),
-                thumbnail_url: format!("/api/v1/photos/{}/thumbnail", r.id),
-                capture_date: r.capture_date.map(|d| d.and_utc().to_rfc3339()),
-            })
-            .collect();
+        let photos = self.memory_items(user, records).await;
         Ok(YearInReviewResponse {
             year: target_year,
             photos,
         })
     }
 
-    // ---- 6.7.4 Locked Folder ----
-
-    fn hash_pin(pin: &str) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(pin.as_bytes());
-        format!("{:x}", hasher.finalize())
+    async fn memory_items(
+        &self,
+        user: &AuthenticatedUser,
+        records: Vec<PhotoRecord>,
+    ) -> Vec<MemoryPhotoItem> {
+        let mut items = Vec::with_capacity(records.len());
+        for r in records {
+            items.push(MemoryPhotoItem {
+                thumbnail_url: self.thumbnail_url(user, &r).await,
+                capture_date: r.capture_date.map(|d| d.and_utc().to_rfc3339()),
+                id: r.id,
+            });
+        }
+        items
     }
 
-    pub fn setup_locked_folder(&self, user: &AuthenticatedUser, pin: &str) -> Result<(), ApiError> {
+    async fn thumbnail_url(&self, user: &AuthenticatedUser, photo: &PhotoRecord) -> Option<String> {
+        let file = self.drive.get_file(user, &photo.file_id, "File not found").await;
+        file.ok()?.cover_thumbnail_url
+    }
+
+    // ---- 6.7.4 Locked Folder ----
+
+    /// Set the PIN, or change it, which takes the current one.
+    pub fn setup_locked_folder(
+        &self,
+        user: &AuthenticatedUser,
+        pin: &str,
+        current_pin: Option<&str>,
+    ) -> Result<(), ApiError> {
         if pin.is_empty() {
             return Err(ApiError::bad_request("PIN must not be empty"));
         }
-        let pin_hash = Self::hash_pin(pin);
+        if let Some(stored) = self.stored_pin(user)? {
+            let current = current_pin.ok_or_else(|| {
+                ApiError::new(403, "CURRENT_PIN_REQUIRED", "Enter your current PIN to change it")
+            })?;
+            self.unlocks.check_pin(&user.user_id, current, &stored)?;
+        }
         let now = Utc::now().naive_utc();
-        let settings = NewLockedFolderSettings {
+        self.repo.upsert_locked_folder_settings(NewLockedFolderSettings {
             user_id: user.user_id.clone(),
             is_enabled: 1,
-            pin_hash: Some(pin_hash),
+            pin_hash: Some(locked::hash_pin(pin)?),
             created_at: now,
             updated_at: now,
-        };
-        self.repo.upsert_locked_folder_settings(settings)?;
+        })?;
+        self.unlocks.close(&user.user_id);
         Ok(())
+    }
+
+    fn stored_pin(&self, user: &AuthenticatedUser) -> Result<Option<String>, ApiError> {
+        let settings = self.repo.get_locked_folder_settings(&user.user_id)?;
+        Ok(settings.and_then(|s| s.pin_hash))
     }
 
     pub fn unlock_locked_folder(
@@ -775,40 +791,61 @@ impl PhotosService {
         user: &AuthenticatedUser,
         pin: &str,
     ) -> Result<UnlockTokenResponse, ApiError> {
-        let settings = self
-            .repo
-            .get_locked_folder_settings(&user.user_id)?
+        let stored = self
+            .stored_pin(user)?
             .ok_or_else(|| ApiError::not_found("Locked folder not set up"))?;
-
-        let stored_hash = settings
-            .pin_hash
-            .ok_or_else(|| ApiError::bad_request("No PIN configured"))?;
-
-        let provided_hash = Self::hash_pin(pin);
-        if provided_hash != stored_hash {
-            return Err(ApiError::new(403, "INVALID_PIN", "Incorrect PIN"));
-        }
-
-        // Issue a simple UUID-based unlock token with a 1-hour expiry
-        let token = Uuid::new_v4().to_string();
-        let expires_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+        self.unlocks.check_pin(&user.user_id, pin, &stored)?;
         Ok(UnlockTokenResponse {
-            unlock_token: token,
-            expires_at,
+            unlock_token: self.unlocks.issue(&user.user_id),
+            expires_at: (Utc::now() + locked::UNLOCKED_FOR).to_rfc3339(),
         })
     }
 
-    pub fn lock_photo(
+    /// The locked folder's contents, for someone who has given its PIN.
+    pub async fn list_locked(
+        &self,
+        user: &AuthenticatedUser,
+        unlock: &UnlockToken,
+    ) -> Result<ListPhotosResponse, ApiError> {
+        self.unlocks.require(&user.user_id, unlock)?;
+        let mut photos = Vec::new();
+        for record in self.repo.list_locked(&user.user_id)? {
+            let file = self.drive.get_file(user, &record.file_id, "File not found").await.ok();
+            photos.push(self.to_response(record, file.as_ref()));
+        }
+        Ok(ListPhotosResponse { total: photos.len(), photos })
+    }
+
+    /// Refused until there is a PIN, or there would be no way to see the photo again.
+    pub fn lock_photo(&self, user: &AuthenticatedUser, photo_id: &str) -> Result<(), ApiError> {
+        ensure_owner(&self.repo.get_photo(photo_id)?, user)?;
+        if self.stored_pin(user)?.is_none() {
+            return Err(ApiError::new(
+                409,
+                "LOCKED_FOLDER_NOT_SET_UP",
+                "Set a PIN for the locked folder first",
+            ));
+        }
+        self.repo.set_locked(photo_id, true)
+    }
+
+    pub fn unlock_photo(
         &self,
         user: &AuthenticatedUser,
         photo_id: &str,
-        locked: bool,
+        unlock: &UnlockToken,
     ) -> Result<(), ApiError> {
-        let photo = self.repo.get_photo(photo_id)?;
-        if photo.user_id != user.user_id {
-            return Err(ApiError::new(403, "FORBIDDEN", "Access denied"));
+        ensure_owner(&self.repo.get_photo(photo_id)?, user)?;
+        self.unlocks.require(&user.user_id, unlock)?;
+        self.repo.set_locked(photo_id, false)
+    }
+
+    /// 404 for a locked photo, as if it weren't there, unless the folder is open.
+    fn ensure_not_locked(&self, photo: &PhotoRecord, unlock: &UnlockToken) -> Result<(), ApiError> {
+        if photo.is_locked != 0 && !self.unlocks.is_open(&photo.user_id, unlock) {
+            return Err(ApiError::not_found("Photo not found"));
         }
-        self.repo.set_locked(photo_id, locked)
+        Ok(())
     }
 
     // ---- 6.7.5 Location Privacy ----

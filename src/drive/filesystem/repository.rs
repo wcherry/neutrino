@@ -4,6 +4,7 @@ use crate::drive::filesystem::model::{
     UpdateFolderRecord,
 };
 use crate::drive::storage::model::FileRecord;
+use crate::photos::photos::locked::{file_is_locked, file_is_not_locked};
 use crate::schema::{
     diagram_yjs_state, doc_yjs_state, file_versions, files, folders, relay_heads, relay_updates,
     shortcuts,
@@ -355,6 +356,31 @@ impl FilesystemRepository {
         })
     }
 
+    /// The ids of the locked photos a folder listing left out, for a client that keeps a copy of the
+    /// folder and would otherwise take them for deleted.
+    pub fn list_locked_file_ids(
+        &self,
+        user_id: &str,
+        folder_id: Option<&str>,
+    ) -> Result<Vec<String>, ApiError> {
+        let mut conn = self.get_conn()?;
+        let mut query = files::table
+            .filter(files::user_id.eq(user_id))
+            .filter(files::team_id.is_null())
+            .filter(files::deleted_at.is_null())
+            .filter(file_is_locked())
+            .select(files::id)
+            .into_boxed();
+        query = match folder_id {
+            Some(id) => query.filter(files::folder_id.eq(id.to_string())),
+            None => query.filter(files::folder_id.is_null()),
+        };
+        query.load(&mut conn).map_err(|e| {
+            tracing::error!("DB list locked files error: {:?}", e);
+            ApiError::internal("Database error")
+        })
+    }
+
     /// The files directly inside one folder, as a single sorted page,
     /// optionally narrowed to a set of MIME `LIKE` patterns.
     ///
@@ -381,6 +407,7 @@ impl FilesystemRepository {
             .filter(files::user_id.eq(user_id))
             .filter(files::team_id.is_null())
             .filter(files::deleted_at.is_null())
+            .filter(file_is_not_locked())
             .select(FileRecord::as_select())
             .limit(page.limit)
             .offset(page.offset)
@@ -703,6 +730,7 @@ impl FilesystemRepository {
             .filter(files::user_id.eq(user_id))
             .filter(files::team_id.is_null())
             .filter(files::deleted_at.is_not_null())
+            .filter(file_is_not_locked())
             .select(FileRecord::as_select())
             .order(files::deleted_at.desc())
             .load(&mut conn)
@@ -1104,6 +1132,7 @@ impl FilesystemRepository {
             .filter(files::user_id.eq(user_id))
             .filter(files::team_id.is_null())
             .filter(files::deleted_at.is_null())
+            .filter(file_is_not_locked())
             .into_boxed();
 
         if let Some(mime_filter) = mime_filter {
@@ -1130,6 +1159,7 @@ impl FilesystemRepository {
             .filter(files::team_id.is_null())
             .filter(files::is_starred.eq(true))
             .filter(files::deleted_at.is_null())
+            .filter(file_is_not_locked())
             .select(FileRecord::as_select())
             .order(files::starred_at.desc())
             .load(&mut conn)
