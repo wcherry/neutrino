@@ -1,7 +1,7 @@
 /** A document's stored `.docx`: reading it, with the live state to go on from. */
 
 import type { Schema } from '@tiptap/pm/model';
-import { driveReadBytes, storageApi, type FileInfo } from '@/lib/api';
+import { driveDownloadVersionBytes, driveReadBytes, storageApi, type FileInfo } from '@/lib/api';
 import { measurePhase } from '@neutrino/utils';
 import { decryptFile } from '@neutrino/e2e-crypto';
 import type { LayoutMeta } from '@/lib/docBody';
@@ -13,8 +13,7 @@ export type DocMeta = FileInfo & { canEdit: boolean };
 export type DocFile = LiveFile<DocMeta>;
 
 /** The stored package, decrypted if it needs it. Empty for a document that was never saved. */
-async function readPackage(docId: string, dek: Uint8Array | null): Promise<{ bytes: Uint8Array; wasPlaintext: boolean }> {
-  const stored = await measurePhase('doc:fetch', () => driveReadBytes(docId));
+async function readPackage(stored: Uint8Array, dek: Uint8Array | null): Promise<{ bytes: Uint8Array; wasPlaintext: boolean }> {
   // Created here a moment ago: a `.docx` is a zip, which the server can't make.
   if (stored.byteLength === 0) return { bytes: stored, wasPlaintext: true };
   // Uploaded before there was encryption. Ciphertext never starts as a zip does.
@@ -62,7 +61,7 @@ export async function readDocFile(
       return metaOf(await read());
     },
     body: async () => {
-      const { bytes, wasPlaintext } = await readPackage(docId, dek);
+      const { bytes, wasPlaintext } = await readPackage(await measurePhase('doc:fetch', () => driveReadBytes(docId)), dek);
       return { bytes, wasPlaintext, stamp: await readLiveState(bytes) };
     },
     seed: async ({ bytes }) => {
@@ -76,4 +75,10 @@ export async function readDocFile(
     },
   });
   return file;
+}
+
+/** What a document said in one of its saved versions. */
+export async function readDocVersion(docId: string, versionId: string, dek: Uint8Array | null): Promise<object | null> {
+  const { bytes } = await readPackage(await driveDownloadVersionBytes(docId, versionId), dek);
+  return (await readModel(bytes))?.doc ?? null;
 }
