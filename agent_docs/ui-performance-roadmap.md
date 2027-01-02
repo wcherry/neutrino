@@ -211,6 +211,13 @@ Separately, interaction costs on the L sheet:
 > **Stage 4:** the duplicate `/auth/me` is gone. B1's scroll helper no longer sets the time it
 > measures (it advanced by the window's overscan; the list took six times the passes); B3's large-grid
 > switch is 648 → 344 ms after caching date formatters, still over budget (`ui-roadmap.md`, Stage 4).
+>
+> **#364:** every package in `web/packages` now says `"sideEffects": false` (or only its CSS). Without
+> it, `src/lib/api.ts`, which re-exports every API package, and a few whole imports of
+> `@neutrino/ui` kept code nobody on the page used: the avatar, fill and image pickers on every file
+> list, the photo readers in the shell. `/drive` 1 218 → 1 095 KB, the other file lists about 135 KB
+> less, `/settings` 1 122 → 1 007 KB with its tabs' own parts loaded when opened. A new package must
+> carry the flag, and must not do anything on import.
 
 **Confirmed and unchanged in shape since `performance-testing.md` §8.4.**
 
