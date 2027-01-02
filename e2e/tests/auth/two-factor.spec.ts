@@ -47,6 +47,9 @@ test('two-factor sign-in asks for the code, and wrong tries have to wait', async
   for (let n = 0; n < 5; n++) {
     expect((await post('login', { email, password: PASSWORD, totpCode: '000000' })).status()).toBe(401);
   }
+  // From a page that needs no session: Drive, still loading, would go to sign-in by itself once its
+  // token is gone, and cut off the visit below.
+  await page.goto('/privacy');
   await page.evaluate(() => localStorage.clear());
   await page.goto('/sign-in');
   await page.getByLabel('Email').fill(email);
