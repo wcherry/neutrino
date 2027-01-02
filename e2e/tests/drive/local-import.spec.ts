@@ -139,7 +139,13 @@ test.describe('Drive — import folders from the computer', () => {
     await expect(dialog).toBeVisible({ timeout: 5_000 });
 
     // A webkitdirectory input takes a directory path; Playwright walks it.
-    await dialog.getByTestId('local-import-folder-input').setInputFiles(fixture.folder);
+    // What the browser is about to ask is explained first (#330), and the picker opens from that click.
+    await dialog.getByRole('button', { name: 'Choose folders' }).click();
+    const note = page.getByRole('dialog', { name: 'Your browser may mention uploading' });
+    await expect(note).toBeVisible();
+    const chooser = page.waitForEvent('filechooser');
+    await note.getByRole('button', { name: 'Continue' }).click();
+    await (await chooser).setFiles(fixture.folder);
 
     await expect(dialog.getByText('4 files').first()).toBeVisible({ timeout: 10_000 });
 

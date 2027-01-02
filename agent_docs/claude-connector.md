@@ -1,16 +1,11 @@
 # The Claude connector
 
 Lets Claude, in chat or in Claude Duet, use a person's Neutrino account through a **custom
-connector**: they paste `https://<server>/mcp` into Claude, sign in to Neutrino, tick what Claude
-may read, and can see and stop it in Settings → Security → Connected apps.
+connector**: they paste `https://<server>/mcp` into Claude, sign in to Neutrino, choose what
+Claude may do, and can see and stop it in Settings → Security → Connected apps.
 
-Built in two steps:
-
-1. **This one:** connecting and disconnecting, and two tools that read the calendar. Small enough
-   to deploy and try in Duet. Nobody at Anthropic documents that custom connectors work there, so
-   that is to be seen before more is built.
-2. **Then:** adding and changing events, tasks and reminders; deleting them, as a separate
-   permission that is off unless ticked; and names of files and folders in the folders ticked.
+It reads the calendar, reminders and tasks, adds and changes them, deletes them (a separate
+permission, off unless ticked), and sees names of files and folders in the folders ticked.
 
 What is in files, documents and notes is not planned. It is end-to-end encrypted: for Claude to
 read it, the server or Anthropic would have to hold a key.
@@ -25,7 +20,7 @@ Plain OAuth 2.1 with PKCE, as MCP asks. `src/connector/`.
 | `GET /.well-known/oauth-protected-resource[/mcp]` | names this server as the one to ask |
 | `GET /.well-known/oauth-authorization-server` | where the rest is |
 | `POST /mcp/register` | says which client id to use; stores nothing |
-| `/connect` (web page) | sign in, see who asks, tick, Connect or Cancel |
+| `/connect` (web page) | sign in, see who asks, choose, Connect or Cancel |
 | `POST /mcp/token` | code → tokens, refresh token → new tokens |
 | `POST /mcp/revoke` | the app disconnecting itself |
 
@@ -66,6 +61,14 @@ Scopes, the limit of 600 requests a minute and the activity log are those of per
 tokens (`personal-access-tokens.md`). In `audit_events` the actor is `connector` and the action is
 the tool's name.
 
+What a connection may be given is `PERMISSIONS` in `service.rs`: `calendar:` and `tasks:` with
+`read`, `write` and `delete`, and `drive:list`. `calendar:delete` and `tasks:delete` exist for
+connections alone. A personal access token is refused them, because its `write` has always deleted
+too. Unlike there, `write` here does not delete.
+
+A connection keeps what it was given. To change that, the person disconnects and connects again.
+One made before a tool existed doesn't have it.
+
 ## `/mcp`
 
 Each request is answered whole, in JSON, and nothing is kept between two: no sessions, no streams.
@@ -81,13 +84,33 @@ A request from a web page of another site (`Origin`) is refused.
 
 ## Tools
 
-In `tools.rs`. Each checks its permission and what was ticked with the code the API uses, and a
+In `tools/`. Each checks its permission and what was ticked with the code the API uses, and a
 connection lists only the tools it can use.
 
 | Tool | Needs | |
 |---|---|---|
-| `list_calendars` | `calendar:read` | ids and names |
-| `list_events` | `calendar:read` | what takes place between two times |
+| `list_calendars`, `list_events` | `calendar:read` | |
+| `create_event`, `update_event` | `calendar:write` | |
+| `delete_event` | `calendar:delete` | |
+| `list_reminders` | `calendar:read` | a task's reminders also need `tasks:read` |
+| `create_reminder`, `update_reminder` | `calendar:write` | the same with `tasks:write`; one of its own needs all calendars |
+| `delete_reminder` | `calendar:delete` | the same with `tasks:delete` |
+| `list_task_lists`, `list_tasks` | `tasks:read` | |
+| `create_task`, `update_task` | `tasks:write` | finishing a task is `update_task` |
+| `delete_task` | `tasks:delete` | |
+| `list_folder`, `find_files` | `drive:list` | names, types, sizes and dates; locked files left out |
+
+What the writing tools do differently from the API, because an assistant guesses where an app
+doesn't:
+
+* **Times.** A time without an offset is refused unless `time_zone` is given, never taken for UTC.
+  What repeats at a time needs the time zone.
+* **Repeating events.** A change or deletion must say `occurrence` or `whole_series`. An
+  `occurrence` the event doesn't have is refused; the service would make an event out of it. A whole
+  series can be moved to another time of day, not to other days.
+* **Notes.** Only the first 500 characters are shown, so longer ones can be added to but not
+  replaced.
+* **Guests.** Nobody can be invited. Guests who were already invited do hear of a change.
 
 `list_events` works out repeating events itself, with their changed and cancelled occurrences, as
 the calendar shows them: an assistant left to read a repeat rule gets days wrong. It gives at most
@@ -114,6 +137,7 @@ Not checked by any test here: Claude itself, and Duet.
 
 ## Tests
 
-`src/connector/tests.rs` (who can be connected, codes, renewals, both protocols, tools, activity),
+`src/connector/tests.rs` (who can be connected, codes, renewals, both protocols, activity),
+`src/connector/tools_tests.rs` (what each tool reaches and changes),
 `web/apps/web/src/__tests__/connect/`, and `e2e/tests/settings/connected-apps.spec.ts`, which
 connects as an app on this computer would, through the browser.

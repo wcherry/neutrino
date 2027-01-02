@@ -103,8 +103,8 @@ pub async fn check_reset(
 ///
 /// The password is checked against the workspace policy before the link is spent, so a refused
 /// one can be retried with the same link. Succeeding clears a forced expiry and a failed-sign-in
-/// lockout, signs every device out, revokes any other reset link and emails the owner that the
-/// password changed. Encryption keys are unaffected.
+/// lockout, signs every device out, disconnects connected apps, revokes app passwords, access
+/// tokens and any other reset link, and emails the owner that the password changed. Encryption keys are unaffected.
 #[utoipa::path(
     post,
     path = "/api/v1/auth/password/reset",
@@ -125,6 +125,8 @@ pub async fn reset_password(
     state: web::Data<PasswordResetApiState>,
     client_ip: web::Data<ClientIpSource>,
     connector: Option<web::Data<std::sync::Arc<crate::connector::service::ConnectorService>>>,
+    app_passwords: Option<web::Data<crate::auth::app_passwords::api::AppPasswordsApiState>>,
+    access_tokens: Option<web::Data<std::sync::Arc<crate::auth::access_tokens::service::AccessTokensService>>>,
     req: HttpRequest,
     body: web::Json<ResetPasswordRequest>,
 ) -> Result<HttpResponse, ApiError> {
@@ -136,11 +138,21 @@ pub async fn reset_password(
         body.totp_code.as_deref(),
         from.as_deref(),
     )?;
-    // Whoever knew the old password may have connected an app of their own. The password is
-    // already changed, so a failure here is logged, not returned.
+    // Whoever knew the old password may have connected an app of their own, or made an app password
+    // or an access token. The password is already changed, so a failure here is logged, not returned.
     if let Some(connector) = connector {
         if let Err(e) = connector.disconnect_all(&user.id, chrono::Utc::now().naive_utc()) {
             tracing::error!("could not disconnect apps after a password reset: {}", e);
+        }
+    }
+    if let Some(app_passwords) = app_passwords {
+        if let Err(e) = app_passwords.app_passwords.revoke_all(&user.id) {
+            tracing::error!("could not revoke app passwords after a password reset: {}", e);
+        }
+    }
+    if let Some(access_tokens) = access_tokens {
+        if let Err(e) = access_tokens.revoke_all(&user.id) {
+            tracing::error!("could not revoke access tokens after a password reset: {}", e);
         }
     }
     state.resets.send_changed_notice(&user).await;

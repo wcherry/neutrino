@@ -384,6 +384,9 @@ export function DrawingEditor() {
 
   // ── Load ──────────────────────────────────────────────────────────
 
+  /** The drawing on screen, once it has been read with its key. */
+  const loadedIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!drawingId) {
       setError('No drawing ID provided');
@@ -391,8 +394,14 @@ export function DrawingEditor() {
       return;
     }
     if (!dekResolved) return;
+    // Lock and unlock re-resolve the key, which runs this again. Once a drawing is open that must
+    // not reload it over the edits and the rename made since; before then (the page opened before
+    // the keyring was unlocked, say) it is exactly what opens it.
+    if (loadedIdRef.current === drawingId) return;
 
     let cancelled = false;
+    setError(null);
+    setLoading(true);
 
     async function load() {
       try {
@@ -402,9 +411,13 @@ export function DrawingEditor() {
         serverTitleRef.current = drawing.title;
         versionGuard.observe(drawing.contentVersion);
 
-        const { raw, wasPlaintext, unreadable } = dekRef.current
-          ? await readStoredDrawing(drawingId!, dekRef.current)
-          : { raw: '', wasPlaintext: false, unreadable: false };
+        // No key, so no way to tell an empty drawing from one that cannot be read. A blank canvas
+        // here could be saved over the real drawing as soon as the key arrived.
+        if (!dekRef.current) {
+          setError('Unlock your encryption key to open this drawing.');
+          return;
+        }
+        const { raw, wasPlaintext, unreadable } = await readStoredDrawing(drawingId!, dekRef.current);
         if (cancelled) return;
 
         // Bytes this key cannot open. Nothing is rendered and nothing is
@@ -445,6 +458,7 @@ export function DrawingEditor() {
         // be written even if nothing is drawn — otherwise the drawing has no
         // content at all until somebody happens to touch it.
         const loaded = stored ?? createDocument({ title: drawing.title });
+        loadedIdRef.current = drawingId;
         if (!stored) isDirtyRef.current = true;
         historyRef.current = [loaded];
         historyIndexRef.current = 0;

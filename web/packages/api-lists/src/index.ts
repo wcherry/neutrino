@@ -20,6 +20,8 @@ export interface ListMetaResponse {
   updatedAt: string;
   /** Server-side content revision; sent back as `expectedContentVersion` on save. */
   contentVersion: number;
+  /** Drive's picture of the list, drawn by the editor; null until one has been stored. */
+  coverThumbnailUrl: string | null;
 }
 
 export interface ListResponse extends ListMetaResponse {
@@ -40,6 +42,7 @@ interface DriveFileDto {
   createdAt: string;
   updatedAt: string;
   contentVersion: number;
+  coverThumbnailUrl?: string | null;
   /** Only on `/info`, which is permission-checked. */
   yourRole?: string;
 }
@@ -58,6 +61,7 @@ function toMeta(file: DriveFileDto): ListMetaResponse {
     createdAt: toIsoUtc(file.createdAt),
     updatedAt: toIsoUtc(file.updatedAt),
     contentVersion: file.contentVersion,
+    coverThumbnailUrl: file.coverThumbnailUrl ?? null,
   };
 }
 

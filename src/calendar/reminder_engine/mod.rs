@@ -2,13 +2,14 @@
 //!
 //! The phones schedule their own, and an open page shows its own; this is what reaches a browser
 //! with the app closed. A repeating reminder is due again once the one before it is dealt with,
-//! which clears `notified_at`.
+//! which clears `notified_at`. One on a repeating event moves on by itself (`reminders::following`).
 
 use std::sync::Arc;
 
 use chrono::{Duration, NaiveDateTime, Utc};
 use diesel::prelude::*;
 
+use crate::calendar::reminders::following;
 use crate::calendar::reminders::model::ReminderRecord;
 use crate::push::sender::Push;
 use crate::push::store::{self as push_store, Category, News};
@@ -16,16 +17,29 @@ use crate::schema::{calendars, events, reminders};
 use crate::shared::ApiError;
 
 const PERIOD: std::time::Duration = std::time::Duration::from_secs(10);
+/// How often the reminders on repeating events are brought up to date, in rounds: every five
+/// minutes, and when the server starts.
+const FOLLOW_EVERY: u64 = 30;
 /// A reminder found later than this, because the server was down, is no longer news.
 const TOO_LATE: Duration = Duration::hours(12);
 
 pub async fn run(push: Arc<Push>) {
     let mut tick = tokio::time::interval(PERIOD);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
+    for n in 0u64.. {
         tick.tick().await;
         let push = push.clone();
-        let done = tokio::task::spawn_blocking(move || push.db(|c| round(c, Utc::now().naive_utc()))).await;
+        let done = tokio::task::spawn_blocking(move || {
+            push.db(|c| {
+                let now = Utc::now().naive_utc();
+                round(c, now)?;
+                if n % FOLLOW_EVERY == 0 {
+                    following::round(c, now)?;
+                }
+                Ok(())
+            })
+        })
+        .await;
         match done {
             Ok(Ok(())) => {}
             Ok(Err(e)) => tracing::error!(error = ?e, "reminders: a round failed"),

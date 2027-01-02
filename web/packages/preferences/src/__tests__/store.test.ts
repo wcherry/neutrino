@@ -371,7 +371,7 @@ describe('the typed value map', () => {
       'appearance.theme': true, 'appearance.look': true, 'appearance.density': true, 'shell.sidebarCollapsed': true,
       'calendar.weekStart': true, 'calendar.dayStartHour': true, 'calendar.dayEndHour': true,
       'docs.spellCheck': true, 'docs.splitParagraphs': true, 'photos.autoFaceDetect': true, 'drawing.brush': true,
-      'search.syncDisabled': true, 'keyboard.preset': true, 'keyboard.bindings': true, 'ai.provider': true, 'ai.apiKey': true,
+      'search.syncDisabled': true, 'import.folderNoteDismissed': true, 'keyboard.preset': true, 'keyboard.bindings': true, 'ai.provider': true, 'ai.apiKey': true,
       'apps.enabled': true, 'teamSpace.view': true, 'teamSpace.sort': true, 'teamSpace.sortDirection': true,
       'listing.views': true, 'drive.landing': true, 'drive.quickAccessDays': true, 'onboarding.toursSeen': true, 'onboarding.welcome': true, 'dayAtAGlance.settings': true, 'editor.toolbars': true, 'editor.panels': true, 'team.pins': true, 'team.commands': true, 'team.library': true,
       'appearance.textSize': true, 'appearance.shape': true, 'appearance.font': true, 'appearance.accent': true, 'a11y.reduceMotion': true,

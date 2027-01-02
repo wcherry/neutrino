@@ -68,6 +68,7 @@ export const EDITOR_TOOLBARS: Record<EditorToolbarId, { label: string; tools: To
   slides: {
     label: 'Slides',
     tools: [
+      { id: 'history', label: 'Undo and redo', caption: 'History' },
       { id: 'lines', label: 'Lines and arrows', caption: 'Lines' },
       { id: 'video', label: 'Video options (a video selected)', caption: 'Video' },
       { id: 'textFont', label: 'Font and size (text selected)', caption: 'Font' },

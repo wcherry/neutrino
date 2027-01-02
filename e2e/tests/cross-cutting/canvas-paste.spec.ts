@@ -86,7 +86,8 @@ async function openDoc(request: APIRequestContext, page: Page) {
   const id = await createFile(request, page, 'Report', DOCX);
   await page.goto(`/docs/editor?id=${id}`);
   const editor = page.locator('.ProseMirror');
-  await expect(editor).toBeVisible({ timeout: 15_000 });
+  // Shown before it has loaded, and it takes no paste until then.
+  await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
   await editor.click();
   return editor;
 }

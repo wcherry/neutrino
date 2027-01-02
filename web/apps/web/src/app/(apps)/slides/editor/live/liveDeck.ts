@@ -72,6 +72,9 @@ function putSlide(m: YMap, prev: Slide | undefined, next: Slide) {
   putCollection<SlideElement>(elements, prev?.elements ?? [], next.elements ?? [], putElement);
 }
 
+/** Changes within this long of each other are one undo step: a drag, not each move of the mouse. */
+const HISTORY_DELAY = 500;
+
 const EMPTY = { slides: [] } as unknown as SlidePresentation;
 
 export class LiveDeck {
@@ -102,6 +105,11 @@ export class LiveDeck {
 
   load(state: Uint8Array): void {
     Y.applyUpdate(this.ydoc, state, SNAPSHOT);
+  }
+
+  /** Undo and redo of the edits made here. What others did is left as it is. */
+  history(): Y.UndoManager {
+    return new Y.UndoManager([this.meta, this.slides], { trackedOrigins: new Set([LOCAL]), captureTimeout: HISTORY_DELAY });
   }
 
   /** The state to save, without the content of anything deleted. */
