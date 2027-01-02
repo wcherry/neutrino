@@ -85,3 +85,47 @@ test('HEIC photos and PDFs open', async ({ page, request }) => {
   await page.getByRole('listitem', { name: 'paper.pdf' }).dblclick();
   await expect(page.locator('iframe[title="paper.pdf"]')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
 });
+
+/** Pages no other test opens are where a blocked script would go unnoticed. */
+test('every page opens within the policy', async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(`${new URL(page.url()).pathname}: ${e.message}`));
+  const visit = async (address: string) => {
+    const res = await page.goto(address);
+    expect(res!.headers()['content-security-policy'], address).toContain("script-src 'self'");
+    await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
+    await expect(page.locator('body'), address).not.toBeEmpty();
+  };
+  for (const address of ['/', '/self-host', '/privacy', '/terms', '/verify-email', '/register', '/forgot-password',
+    '/reset-password', '/connect', '/invitation', '/share']) await visit(address);
+
+  const email = `policy_${Date.now()}_${Math.random().toString(36).slice(2, 8)}@example.com`;
+  await request.post('http://localhost:9880/api/v1/auth/register', { data: { name: 'Policy', email, password: 'Password123!' } });
+  await page.goto('/sign-in');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill('Password123!');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(/\/drive/, { timeout: 15_000 });
+  await setUpEncryption(page);
+  for (const address of ['/drive/shared', '/drive/recent', '/drive/starred', '/drive/trash', '/drive/tags', '/drive/requests',
+    '/docs', '/sheets', '/slides', '/notes', '/lists', '/diagrams', '/drawing', '/atlas', '/photos', '/photos/map', '/calendar',
+    '/calendar/settings', '/teams', '/search', '/import', '/invite', '/profile', '/admin',
+    ...['account', 'security', 'appearance', 'calendar', 'keyboard', 'notifications'].map((t) => `/settings?tab=${t}`)]) await visit(address);
+  expect(errors).toEqual([]);
+});
+
+test('the video sites slides can show are allowed in a frame', async ({ page }) => {
+  const opened: string[] = [];
+  const sites = ['https://www.youtube.com/embed/x', 'https://player.vimeo.com/video/1', 'https://www.loom.com/embed/x'];
+  for (const url of sites) await page.route(url, (route) => { opened.push(url); return route.fulfill({ contentType: 'text/html', body: 'video' }); });
+  await page.goto('/sign-in');
+  await page.evaluate((urls) => {
+    for (const url of urls) {
+      const frame = document.createElement('iframe');
+      frame.src = url;
+      document.body.append(frame);
+    }
+  }, sites);
+  await expect.poll(() => opened.length).toBe(sites.length);
+});
