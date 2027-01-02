@@ -50,7 +50,7 @@ export const test = base.extend({
     });
 
     // Pages are served with a content policy (agent_docs/security-headers.md). Breaking it is a
-    // failure even while browsers only report it.
+    // failure even when the test itself didn't need what was blocked.
     const violations: string[] = [];
     page.on('console', msg => {
       if (/Content Security Policy|Refused to (load|execute|evaluate|connect|frame|run)/i.test(msg.text())) {
