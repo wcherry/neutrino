@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { QuotaInfo } from '@neutrino/api-drive';
+import { preferences } from '@neutrino/preferences';
 import type { ImportSummary } from '@/lib/takeout';
 
 const { pushMock, getQuota, canEncryptFor, buildLocalImportSteps } = vi.hoisted(() => ({
@@ -115,6 +116,61 @@ beforeEach(() => {
       run: () => new Promise<ImportSummary>(() => {}),
     },
   ]);
+});
+
+describe('LocalImport — before the folder picker', () => {
+  const chooseFolders = () => fireEvent.click(screen.getByRole('button', { name: 'Choose folders' }));
+  const watchPicker = () => vi.spyOn(screen.getByTestId('local-import-folder-input'), 'click').mockImplementation(() => {});
+
+  beforeEach(() => preferences.set('import.folderNoteDismissed', false));
+
+  it('explains the browser’s question first, then opens the picker', () => {
+    renderPanel();
+    const picker = watchPicker();
+    chooseFolders();
+    expect(screen.getByText(/Nothing is uploaded until/)).toBeTruthy();
+    expect(picker).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(picker).toHaveBeenCalledTimes(1);
+    expect(preferences.get('import.folderNoteDismissed')).toBe(false);
+  });
+
+  it('opens no picker when cancelled', () => {
+    renderPanel();
+    const picker = watchPicker();
+    chooseFolders();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(picker).not.toHaveBeenCalled();
+  });
+
+  it('goes straight to the picker once told not to show it again', () => {
+    renderPanel();
+    const picker = watchPicker();
+    chooseFolders();
+    fireEvent.click(screen.getByLabelText(/Don’t show this again/));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(picker).toHaveBeenCalledTimes(1);
+
+    chooseFolders();
+    expect(picker).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes a dropped folder without the note', async () => {
+    renderPanel();
+    const file = new File(['abc'], 'a.txt', { type: 'text/plain' });
+    const child = { isFile: true, isDirectory: false, name: 'a.txt', fullPath: '/Trip/a.txt', file: (ok: (f: File) => void) => ok(file) };
+    const batches = [[child], []];
+    const folder = {
+      isFile: false, isDirectory: true, name: 'Trip', fullPath: '/Trip',
+      createReader: () => ({ readEntries: (ok: (e: unknown[]) => void) => ok(batches.shift() ?? []) }),
+    };
+    fireEvent.drop(screen.getByTestId('local-import-drop-area'), {
+      dataTransfer: { items: [{ kind: 'file', webkitGetAsEntry: () => folder }], files: [] },
+    });
+    expect(await screen.findByText(/Found in “Trip”/)).toBeTruthy();
+    expect(screen.queryByText(/Nothing is uploaded until/)).toBeNull();
+  });
 });
 
 describe('LocalImport — what was picked', () => {

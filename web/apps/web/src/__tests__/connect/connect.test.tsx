@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const auth = vi.hoisted(() => ({
@@ -16,10 +16,11 @@ const auth = vi.hoisted(() => ({
   disconnectApp: vi.fn(),
   getConnectionActivity: vi.fn(),
 }));
-const listCalendars = vi.hoisted(() => vi.fn());
+const calendar = vi.hoisted(() => ({ listCalendars: vi.fn(), listTaskLists: vi.fn() }));
+const getFolderContents = vi.hoisted(() => vi.fn());
 vi.mock('@neutrino/auth', () => ({ authApi: auth, useAuth: () => ({ user: null }) }));
-vi.mock('@neutrino/api-calendar', () => ({ calendarApi: { listCalendars } }));
-vi.mock('@neutrino/api-drive', () => ({ sealAgentKeys: vi.fn(), filesystemApi: {} }));
+vi.mock('@neutrino/api-calendar', () => ({ calendarApi: calendar }));
+vi.mock('@neutrino/api-drive', () => ({ sealAgentKeys: vi.fn(), filesystemApi: { getFolderContents } }));
 
 import ConnectPage from '@/app/(public)/connect/page';
 import { ConnectedAppsSection } from '@/app/(apps)/settings/ConnectedAppsSection';
@@ -32,10 +33,12 @@ const real = window.location;
 beforeEach(() => {
   vi.clearAllMocks();
   Object.defineProperty(window, 'location', { configurable: true, value: { ...go, search: ADDRESS, origin: 'https://n.example' } });
-  auth.getProfile.mockResolvedValue({ email: 'ada@example.com' });
+  auth.getProfile.mockResolvedValue({ id: 'u1', email: 'ada@example.com' });
   auth.getConnectionRequest.mockResolvedValue({ appName: 'Claude', issuer: 'https://n.example' });
   auth.approveConnection.mockResolvedValue(`${CALLBACK}?code=c`);
-  listCalendars.mockResolvedValue({
+  calendar.listTaskLists.mockResolvedValue({ taskLists: [{ id: 'shop', name: 'Shopping' }] });
+  getFolderContents.mockResolvedValue({ folders: [{ id: 'f1', name: 'Reports' }] });
+  calendar.listCalendars.mockResolvedValue({
     calendars: [
       { id: 'home', name: 'Home', kind: 'local' },
       { id: 'work', name: 'Work', kind: 'connection' },
@@ -49,10 +52,10 @@ describe('/connect', () => {
   it('gives the ticked calendars, and goes where the server says', async () => {
     render(<ConnectPage />);
     fireEvent.click(await screen.findByLabelText(/All calendars/));
-    expect(screen.queryByLabelText('US holidays')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(screen.getByRole('alert').textContent).toContain('at least one');
-    fireEvent.click(screen.getByLabelText('Work'));
+    fireEvent.click(await screen.findByLabelText('Work'));
+    expect(screen.queryByLabelText('US holidays')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     await waitFor(() => expect(go.assign).toHaveBeenCalledWith(`${CALLBACK}?code=c`));
     expect(auth.approveConnection).toHaveBeenCalledWith({
@@ -62,8 +65,43 @@ describe('/connect', () => {
       codeChallengeMethod: 'S256',
       state: 's&t',
       resource: 'https://n.example/mcp',
-      scopes: [{ permission: 'calendar:read', resources: ['work'] }],
+      scopes: [
+        { permission: 'calendar:read', resources: ['work'] },
+        { permission: 'tasks:read', resources: '*' },
+      ],
     });
+  });
+
+  it('lets it change things, delete them only when that is ticked too, and see names in picked folders', async () => {
+    render(<ConnectPage />);
+    const pick = async (area: string, level: string) =>
+      fireEvent.click(within(await screen.findByRole('radiogroup', { name: `${area} access` })).getByText(level));
+    expect((await screen.findAllByRole('radio', { checked: true })).map((r) => r.textContent)).toEqual(['Read', 'Read', 'No access']);
+    await pick('Calendar and reminders', 'No access');
+    expect(screen.queryByLabelText(/also delete/)).toBeNull();
+    await pick('Tasks', 'Read & change');
+    await pick('Files and folders', 'Names only');
+    fireEvent.click(await screen.findByLabelText('Reports'));
+    expect(getFolderContents).toHaveBeenCalledWith('u1');
+    expect((screen.getByLabelText('It may also delete tasks') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(auth.approveConnection).toHaveBeenCalled());
+    expect(auth.approveConnection.mock.lastCall![0].scopes).toEqual([
+      { permission: 'tasks:read', resources: '*' },
+      { permission: 'tasks:write', resources: '*' },
+      { permission: 'drive:list', resources: ['f1'] },
+    ]);
+  });
+
+  it('sends what it may delete', async () => {
+    render(<ConnectPage />);
+    for (const button of await screen.findAllByText('Read & change')) fireEvent.click(button);
+    fireEvent.click(screen.getByLabelText('It may also delete events, reminders and tasks'));
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(auth.approveConnection).toHaveBeenCalled());
+    const { scopes } = auth.approveConnection.mock.lastCall![0];
+    expect(scopes).toContainEqual({ permission: 'calendar:delete', resources: '*' });
+    expect(scopes).toContainEqual({ permission: 'tasks:delete', resources: '*' });
   });
 
   it('tells the app when the person says no', async () => {

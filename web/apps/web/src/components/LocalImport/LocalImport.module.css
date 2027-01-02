@@ -103,10 +103,10 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-3);
-  min-height: 132px;
+  min-height: 200px;
   padding: var(--space-4);
   text-align: center;
-  border: 1px dashed var(--color-border);
+  border: 2px dashed var(--color-border);
   border-radius: calc(8px * var(--radius-scale));
   background: var(--color-bg-subtle);
   transition: border-color 0.15s, background-color 0.15s;
@@ -115,6 +115,29 @@
 .dropAreaActive {
   border-color: var(--color-primary);
   background: var(--color-bg-hover);
+}
+
+.dropIcon {
+  color: var(--color-text-secondary);
+}
+
+.dropTitle {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.pickNote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.pickNote p {
+  margin: 0;
 }
 
 .dropText {

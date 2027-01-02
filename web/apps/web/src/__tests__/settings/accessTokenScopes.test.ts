@@ -51,6 +51,13 @@ describe('describeScopes', () => {
         { permission: 'drive:read', resources: ['f1', 'f2'] },
       ]),
     ).toBe('Calendar: read & write (all calendars) · Tasks: read (1 list) · Drive: read (2 folders)');
+    expect(
+      describeScopes([
+        { permission: 'tasks:read', resources: '*' },
+        { permission: 'tasks:write', resources: '*' },
+        { permission: 'tasks:delete', resources: '*' },
+      ]),
+    ).toBe('Tasks: read, write & delete (all lists)');
     expect(describeScopes([{ permission: 'drive:list', resources: ['f1'] }])).toBe(
       'Drive: names only (1 folder)',
     );

@@ -129,7 +129,7 @@ pub enum ReminderOwner {
 }
 
 /// A reminder is reached through what it belongs to: its event's calendar (`calendar:*`), or its
-/// task's lists (`tasks:*`, read or write as `wanted` is). A standalone reminder needs the whole
+/// task's lists (`tasks:*`, read, write or delete as `wanted` is). A standalone reminder needs the whole
 /// calendar area.
 pub fn ensure_reminder_owner(
     pool: &DbPool,
@@ -143,10 +143,10 @@ pub fn ensure_reminder_owner(
     match owner {
         ReminderOwner::Event(event_id) => ensure_event(pool, principal, wanted, event_id),
         ReminderOwner::Task(task_id) => {
-            let tasks_wanted = if wanted == Permission::CalendarRead {
-                Permission::TasksRead
-            } else {
-                Permission::TasksWrite
+            let tasks_wanted = match wanted {
+                Permission::CalendarRead => Permission::TasksRead,
+                Permission::CalendarDelete => Permission::TasksDelete,
+                _ => Permission::TasksWrite,
             };
             ensure_task(pool, principal, tasks_wanted, task_id)
         }

@@ -17,6 +17,8 @@ pub struct ReminderRecord {
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
     pub linked_task_id: Option<String>,
+    /// See `following`.
+    pub lead_seconds: Option<i64>,
 }
 
 #[derive(Debug, Insertable)]
@@ -42,5 +44,6 @@ pub struct UpdateReminderRecord {
     pub completed: Option<bool>,
     pub recurrence_rule: Option<Option<String>>,
     pub notified_at: Option<Option<NaiveDateTime>>,
+    pub lead_seconds: Option<Option<i64>>,
     pub updated_at: NaiveDateTime,
 }

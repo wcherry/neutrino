@@ -49,6 +49,9 @@ test('an app is connected in the browser, reads what was ticked, and is disconne
   expect((await no).get('error')).toBe('access_denied');
 
   await page.goto(address);
+  const tasksAccess = page.getByRole('radiogroup', { name: 'Tasks access' });
+  await tasksAccess.getByRole('radio', { name: 'Read & change' }).click();
+  await expect(page.getByLabel('It may also delete tasks')).not.toBeChecked();
   const yes = new Promise<URLSearchParams>((r) => { arrived = r; });
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   const answer = await yes;
@@ -63,12 +66,20 @@ test('an app is connected in the browser, reads what was ticked, and is disconne
     });
   const listed = await (await call('tools/call', { name: 'list_calendars', arguments: {} })).json();
   expect(listed.result.structuredContent.calendars.length).toBeGreaterThan(0);
+  await call('tools/call', { name: 'create_task', arguments: { title: 'Buy milk' } });
+  const tasks = await (await call('tools/call', { name: 'list_tasks', arguments: {} })).json();
+  expect(tasks.result.structuredContent.tasks.map((t: { title: string }) => t.title)).toContain('Buy milk');
+  const tools = await (await call('tools/list')).json();
+  const names = tools.result.tools.map((t: { name: string }) => t.name);
+  expect(names).toContain('update_task');
+  expect(names).not.toContain('delete_task');
+  expect(names).not.toContain('create_event');
 
   await page.goto(`${BASE_URL}/settings?tab=security`);
   await setUpEncryption(page);
   await page.goto(`${BASE_URL}/settings?tab=security`);
   const row = page.getByTestId('connected-app-row');
-  await expect(row).toContainText('Calendar: read (all calendars)', { timeout: 15_000 });
+  await expect(row).toContainText('Calendar: read (all calendars) · Tasks: read & write (all lists)', { timeout: 15_000 });
   await row.getByRole('button', { name: /^Activity of/ }).click();
   await expect(page.getByText('list_calendars')).toBeVisible();
   await row.getByRole('button', { name: /^Disconnect/ }).click();

@@ -210,11 +210,14 @@ export interface CreatedAppPassword {
 // ── Personal access tokens (#361) ─────────────────────────────────────────────
 
 /** What a token may do. `notes:*` are accepted by the server as aliases of `drive:*`. */
+/** The two that delete are only for connected apps: an access token's `write` deletes too. */
 export type AccessTokenPermission =
   | 'calendar:read'
   | 'calendar:write'
+  | 'calendar:delete'
   | 'tasks:read'
   | 'tasks:write'
+  | 'tasks:delete'
   | 'drive:list'
   | 'drive:read'
   | 'drive:write';

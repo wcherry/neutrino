@@ -33,7 +33,8 @@ pub struct ApproveConnectionRequest {
     pub state: Option<String>,
     /// The address of the server the app wants to use, when it says: this one's `/mcp`.
     pub resource: Option<String>,
-    /// What the account holder ticked. Only `calendar:read` can be given today.
+    /// What the account holder ticked. `calendar:read`, `:write` and `:delete`,
+    /// `tasks:read`, `:write` and `:delete`, and `drive:list`.
     pub scopes: Vec<Scope>,
 }
 

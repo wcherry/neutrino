@@ -157,6 +157,7 @@ diesel::table! {
         created_at -> Timestamp,
         updated_at -> Timestamp,
         linked_task_id -> Nullable<Text>,
+        lead_seconds -> Nullable<BigInt>,
     }
 }
 

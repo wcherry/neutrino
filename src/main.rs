@@ -1793,6 +1793,10 @@ admin-only require an account with the admin role; the routes under `/api/v1/int
             // Static web app — registered last so API routes take priority.
             .configure(configure_web_app(&web_dir))
     })
+    // Longer than reverse proxies keep an idle connection (nginx 60 s, Traefik 90 s, Caddy 120 s), so
+    // it is theirs to close. Closing first, as the default 5 s did, can cut off a request that was
+    // sent at that moment.
+    .keep_alive(std::time::Duration::from_secs(130))
     .bind(&bind_addr)?
     .run()
     .await

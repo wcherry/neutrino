@@ -136,6 +136,12 @@ impl TasksService {
         }
     }
 
+    pub fn get_task(&self, user: &AuthenticatedUser, task_id: &str) -> Result<TaskResponse, ApiError> {
+        let task = self.repo.find_task_by_id(task_id, &user.user_id)?;
+        let tags = self.repo.find_tags_by_task(task_id)?;
+        Ok(task_to_response(task, None, tags))
+    }
+
     pub fn create_task(
         &self,
         user: &AuthenticatedUser,

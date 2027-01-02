@@ -14,8 +14,13 @@ use utoipa::ToSchema;
 pub enum Permission {
     CalendarRead,
     CalendarWrite,
+    /// Deleting events and reminders, for apps connected to the account (`crate::connector`). A
+    /// personal access token can't hold it: its `calendar:write` deletes too.
+    CalendarDelete,
     TasksRead,
     TasksWrite,
+    /// As `CalendarDelete`, for tasks.
+    TasksDelete,
     DriveList,
     DriveRead,
     DriveWrite,
@@ -26,8 +31,10 @@ impl Permission {
         match self {
             Permission::CalendarRead => "calendar:read",
             Permission::CalendarWrite => "calendar:write",
+            Permission::CalendarDelete => "calendar:delete",
             Permission::TasksRead => "tasks:read",
             Permission::TasksWrite => "tasks:write",
+            Permission::TasksDelete => "tasks:delete",
             Permission::DriveList => "drive:list",
             Permission::DriveRead => "drive:read",
             Permission::DriveWrite => "drive:write",
@@ -40,8 +47,10 @@ impl Permission {
         Some(match s {
             "calendar:read" => Permission::CalendarRead,
             "calendar:write" => Permission::CalendarWrite,
+            "calendar:delete" => Permission::CalendarDelete,
             "tasks:read" => Permission::TasksRead,
             "tasks:write" => Permission::TasksWrite,
+            "tasks:delete" => Permission::TasksDelete,
             "drive:list" => Permission::DriveList,
             "drive:read" | "notes:read" => Permission::DriveRead,
             "drive:write" | "notes:write" => Permission::DriveWrite,
@@ -51,6 +60,11 @@ impl Permission {
 
     pub fn is_drive(self) -> bool {
         matches!(self, Permission::DriveList | Permission::DriveRead | Permission::DriveWrite)
+    }
+
+    /// Only for an app connected to the account, never for a personal access token.
+    pub fn for_connections_only(self) -> bool {
+        matches!(self, Permission::CalendarDelete | Permission::TasksDelete)
     }
 
     /// Content the server can't read: the token needs an agent key to be any use.
@@ -122,6 +136,7 @@ impl<'de> Deserialize<'de> for Resources {
 pub struct Scope {
     /// `calendar:read`, `calendar:write`, `tasks:read`, `tasks:write`, `drive:list`,
     /// `drive:read`, `drive:write`; `notes:read` and `notes:write` are accepted for the Drive two.
+    /// Only a connected app's may be `calendar:delete` or `tasks:delete`.
     #[schema(value_type = String, example = "calendar:read")]
     pub permission: Permission,
     /// `"*"` or a list of calendar, task list or folder ids. Drive scopes name folders.

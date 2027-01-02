@@ -85,7 +85,8 @@ pub fn compose_reset(base_url: &str, name: &str, token: &str) -> Content {
 pub fn compose_changed(base_url: &str, name: &str) -> Content {
     let greeting = greeting(name);
     let line = "The password for your Neutrino account was just reset, \
-                and every device signed in to it has been signed out.";
+                and every device signed in to it has been signed out. \
+                App passwords, access tokens and connected apps have stopped working too.";
     let warning = "If you didn't do this, reset your password again straight away \
                    and tell your administrator.";
     let action = "Sign in";
