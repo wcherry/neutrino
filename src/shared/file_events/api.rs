@@ -307,7 +307,8 @@ mod tests {
 
     fn req_with_token(file_id: &str, token: &str) -> HttpRequest {
         TestRequest::get()
-            .uri(&format!("/files/{file_id}/ws?token={token}"))
+            .uri(&format!("/files/{file_id}/ws"))
+            .insert_header(("Authorization", format!("Bearer {token}")))
             .to_http_request()
     }
 
