@@ -74,40 +74,6 @@ impl AlbumsService {
         self.to_response(album)
     }
 
-    /// Create or refresh the smart album for a named person.
-    /// Returns the album (creating it if it doesn't already exist) and syncs all photo IDs.
-    pub fn upsert_person_smart_album(
-        &self,
-        user_id: &str,
-        person_id: &str,
-        person_name: &str,
-        photo_ids: &[String],
-    ) -> Result<AlbumResponse, ApiError> {
-        let existing = self
-            .albums_repo
-            .find_auto_album_for_person(user_id, person_id)?;
-        let album_id = if let Some(existing_album) = existing {
-            existing_album.id
-        } else {
-            let id = Uuid::new_v4().to_string();
-            let title = format!("Photos of {}", person_name);
-            let new_album = NewAlbumRecord {
-                id: &id,
-                user_id,
-                title: &title,
-                description: None,
-                is_auto: true,
-                person_id: Some(person_id),
-            };
-            self.albums_repo.insert_album(new_album)?.id
-        };
-
-        self.albums_repo.sync_album_photos(&album_id, photo_ids)?;
-
-        let album = self.albums_repo.get_album(&album_id)?;
-        self.to_response(album)
-    }
-
     pub fn get_album(
         &self,
         user: &AuthenticatedUser,
@@ -172,7 +138,7 @@ impl AlbumsService {
     ///
     /// Returns IDs rather than photos because turning one into a `PhotoResponse` needs the Drive
     /// file behind it, and this service holds only the photos *repository*. The API layer joins the
-    /// two through `PhotosService::list_photos_by_ids`, exactly as the persons endpoints do — which
+    /// two through `PhotosService::list_photos_by_ids`, — which
     /// also means a trashed photo drops out of its albums on its own: `get_photo` filters on
     /// `deleted_at`, so nothing here has to remember to.
     pub fn photo_ids_in_album(

@@ -441,68 +441,6 @@ diesel::table! {
     }
 }
 
-diesel::table! {
-    faces (id) {
-        id -> Text,
-        photo_id -> Text,
-        bounding_box -> Text,
-        thumbnail -> Nullable<Text>,
-        thumbnail_mime_type -> Nullable<Text>,
-        person_id -> Nullable<Text>,
-        embedding -> Nullable<Text>,
-        created_at -> Timestamp,
-    }
-}
-
-diesel::table! {
-    face_suggestions (id) {
-        id -> Text,
-        face_id -> Text,
-        person_id -> Text,
-        confidence -> Float,
-        status -> Text,
-        created_at -> Timestamp,
-        updated_at -> Timestamp,
-    }
-}
-
-diesel::table! {
-    training_signals (id) {
-        id -> Text,
-        user_id -> Text,
-        face_id -> Text,
-        person_id -> Text,
-        action -> Text,
-        processed -> Bool,
-        created_at -> Timestamp,
-    }
-}
-
-diesel::table! {
-    user_recognition_thresholds (user_id) {
-        user_id -> Text,
-        auto_tag_threshold -> Float,
-        suggest_threshold -> Float,
-        total_accepts -> Integer,
-        total_rejects -> Integer,
-        updated_at -> Timestamp,
-    }
-}
-
-diesel::table! {
-    persons (id) {
-        id -> Text,
-        user_id -> Text,
-        cover_face_id -> Nullable<Text>,
-        cover_thumbnail -> Nullable<Text>,
-        cover_thumbnail_mime_type -> Nullable<Text>,
-        face_count -> Integer,
-        name -> Nullable<Text>,
-        created_at -> Timestamp,
-        updated_at -> Timestamp,
-    }
-}
-
 // ── Sheets ───────────────────────────────────────────────────────────────────
 //
 // There is no `sheets` table: a file is a spreadsheet because its mime type
@@ -1500,8 +1438,6 @@ diesel::joinable!(task_tags -> tasks (task_id));
 diesel::joinable!(named_ranges -> files (sheet_db_id));
 
 // Photos
-diesel::joinable!(faces -> photos (photo_id));
-diesel::joinable!(face_suggestions -> faces (face_id));
 
 // Drive
 diesel::joinable!(files -> folders (folder_id));
@@ -1670,11 +1606,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     locked_folder_settings,
     albums,
     album_photos,
-    faces,
-    face_suggestions,
-    training_signals,
-    user_recognition_thresholds,
-    persons,
     // Sheets
     named_ranges,
     // Slides

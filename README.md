@@ -150,7 +150,7 @@ src/                  # Rust backend
   jobs/               # Background job queue (consumed by worker/)
   links/              # Link previews / link management
   oauth/              # OAuth clients (native app sign-in)
-  photos/             # Library, albums, faces, persons, suggestions, AI
+  photos/             # Library, albums, sealed people, AI
   search/             # Search support endpoints (index itself is client-side)
   sheets/             # Named ranges, presence, AI
   slides/             # Presentations, presence, AI
@@ -267,7 +267,6 @@ which is how Docker/Kubernetes secrets are mounted — e.g. `JWT_SECRET_PATH=/ru
 | `LOG_PATH` | *(stdout only)* | Directory for log files. Written as `service.<date>.log` and `worker.<date>.log`, rotated daily |
 | `TEMP_SWEEP_INTERVAL_SECS` | `3600` | How often to sweep upload staging files that never committed (floor: 60) |
 | `TEMP_MAX_AGE_SECS` | `21600` | How long a staging file must be untouched before a sweep removes it |
-| `REPROCESS_INTERVAL_SECS` | `1800` | How often Photos reprocesses pending face-learning work |
 | `STORAGE_ENCRYPTION_KEY` | *(optional)* | Base64 32 bytes; enables AES-GCM at-rest encryption for the server-side private store |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(optional)* | Google OAuth, for calendar sync. The consent screen needs the scopes `openid`, `email`, `calendar.events.readonly` and `calendar.events` |
 | `GOOGLE_REDIRECT_URI` | `<origin>/calendar/settings/oauth/google/callback` | Google OAuth redirect URI. Derived from the address the browser reached the app on, so it normally needs no setting — register that URL in the Google console. Set it only to override |
