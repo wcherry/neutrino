@@ -12,14 +12,8 @@ import { clearSearchIndex } from '@neutrino/search';
 import { clearDriveImageCache } from '@/lib/driveImages';
 import { getKeyringState, adoptKeyPair } from '@neutrino/auth';
 import { requestEncryptionGate } from '@/components/E2EEUnlockGate';
-import { KeyManagementPanel } from './KeyManagementPanel';
-import { CalendarAppsSection } from './CalendarAppsSection';
-import { PushSection } from './PushSection';
 import { stopPush } from '@/lib/push';
-import { SavedPlacesSection } from './SavedPlacesSection';
 import { PROVIDER_LABELS, connectFailureMessage } from './connectErrors';
-import { AppleConnectModal } from './AppleConnectModal';
-import { YahooConnectModal } from './YahooConnectModal';
 import { TwoWaySync } from './TwoWaySync';
 import { AI_KEY_PAGES } from '@/lib/aiKeyPages';
 import { useAiSettings, type AiSettings } from '@/hooks/useAiSettings';
@@ -31,7 +25,6 @@ import { APP_VERSION, BUILD_ID } from '@/lib/version';
 import { forceUploadSnapshot } from '@/lib/searchIndexSnapshot';
 import { usePreference } from '@neutrino/preferences';
 import { SettingsSearch } from './SettingsSearch';
-import { KeyboardSettings } from './KeyboardSettings';
 import { LookPicker } from './LookPicker';
 import { DisplaySettings } from './DisplaySettings';
 import { SidebarSettings } from './SidebarSettings';
@@ -40,9 +33,17 @@ import { InheritedNote, useLocked } from './InheritedNote';
 import styles from './page.module.css';
 import dynamic from 'next/dynamic';
 
-const ConnectedAppsSection = dynamic(() => import('./ConnectedAppsSection').then((m) => m.ConnectedAppsSection), { ssr: false });
-const ExportSection = dynamic(() => import('./ExportSection').then((m) => m.ExportSection), { ssr: false });
+// Each tab's own parts load when it is opened, so the page does not carry all of them (#364).
+const KeyManagementPanel = dynamic(() => import('./KeyManagementPanel').then((m) => m.KeyManagementPanel), { ssr: false });
+const CalendarAppsSection = dynamic(() => import('./CalendarAppsSection').then((m) => m.CalendarAppsSection), { ssr: false });
 const HolidaysSection = dynamic(() => import('./HolidaysSection').then((m) => m.HolidaysSection), { ssr: false });
+const ExportSection = dynamic(() => import('./ExportSection').then((m) => m.ExportSection), { ssr: false });
+const PushSection = dynamic(() => import('./PushSection').then((m) => m.PushSection), { ssr: false });
+const SavedPlacesSection = dynamic(() => import('./SavedPlacesSection').then((m) => m.SavedPlacesSection), { ssr: false });
+const AppleConnectModal = dynamic(() => import('./AppleConnectModal').then((m) => m.AppleConnectModal), { ssr: false });
+const YahooConnectModal = dynamic(() => import('./YahooConnectModal').then((m) => m.YahooConnectModal), { ssr: false });
+const KeyboardSettings = dynamic(() => import('./KeyboardSettings').then((m) => m.KeyboardSettings), { ssr: false });
+const ConnectedAppsSection = dynamic(() => import('./ConnectedAppsSection').then((m) => m.ConnectedAppsSection), { ssr: false });
 const AccessTokensSection = dynamic(() => import('./AccessTokensSection').then((m) => m.AccessTokensSection), { ssr: false });
 
 // ---------------------------------------------------------------------------

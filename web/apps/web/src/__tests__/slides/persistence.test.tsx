@@ -312,3 +312,49 @@ describe('two windows on one presentation', () => {
     expect(unseal(server.bytes)).toBeTruthy();
   });
 });
+
+describe('undo and redo', () => {
+  /** Past the time in which changes are one step. */
+  const pause = () => act(() => new Promise<void>((r) => { setTimeout(r, 550); }));
+
+  it('takes changes back one at a time, says which slide each was on, and does them again', async () => {
+    const e = await open();
+    expect(e.result.current).toMatchObject({ canUndo: false, canRedo: false });
+    const [first, second] = DECK.slides;
+    act(() => e.result.current.showsSlide(first.id));
+    edit(e, say('one'));
+    await pause();
+    act(() => e.result.current.showsSlide(second.id));
+    edit(e, (d) => ({ ...d, slides: d.slides.filter((s) => s.id !== second.id) }));
+    expect(deck(e).slides).toHaveLength(DECK.slides.length - 1);
+
+    let on: string | null = null;
+    act(() => { on = e.result.current.undo(); });
+    expect(on).toBe(second.id);
+    expect(deck(e).slides).toEqual(DECK.slides.map((s, i) => (i === 0 ? { ...s, notes: 'one' } : s)));
+    act(() => { on = e.result.current.undo(); });
+    expect(on).toBe(first.id);
+    expect(deck(e)).toEqual(DECK);
+    expect(e.result.current).toMatchObject({ canUndo: false, canRedo: true });
+    act(() => { expect(e.result.current.undo()).toBeNull(); });
+
+    act(() => { e.result.current.redo(); });
+    expect(notes(e)[0]).toBe('one');
+    await save(e);
+    expect((await stored()).slides[0].notes).toBe('one');
+  });
+
+  it('leaves what somebody else did, and what nobody did', async () => {
+    const [a, b] = [await open(), await open()];
+    edit(a, say('mine'));
+    edit(b, say('theirs', 1));
+    await settle();
+    await pause();
+    act(() => a.result.current.apply(say('by itself', 2), true));
+    act(() => { a.result.current.undo(); });
+    const left = [DECK.slides[0].notes, 'theirs', 'by itself'];
+    expect(notes(a).slice(0, 3)).toEqual(left);
+    await waitFor(() => expect(notes(b).slice(0, 3)).toEqual(left));
+    expect(a.result.current.canUndo).toBe(false);
+  });
+});

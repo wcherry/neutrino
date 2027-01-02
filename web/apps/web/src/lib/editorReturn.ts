@@ -25,7 +25,7 @@ const RETURN_KEY = 'neutrino.editorReturn';
  * Routes that are not somewhere to return to: the editors themselves, and the
  * Universal Link landing page, which only ever forwards into an editor.
  */
-const NOT_A_RETURN_ROUTE = /^\/((docs|sheets|slides|notes|diagrams|drawing|photos)\/editor|open)(\/|$)/;
+const NOT_A_RETURN_ROUTE = /^\/((docs|sheets|slides|notes|diagrams|drawing|photos|lists)\/editor|open)(\/|$)/;
 
 export function isReturnRoute(pathname: string): boolean {
   return !NOT_A_RETURN_ROUTE.test(pathname);
@@ -52,7 +52,10 @@ export function EditorReturnTracker() {
 
 export function editorReturnHref(fallback: string): string {
   try {
-    return sessionStorage.getItem(RETURN_KEY) ?? fallback;
+    const stored = sessionStorage.getItem(RETURN_KEY);
+    // A stored editor route (recorded before that editor was listed above)
+    // would send the back button to the page it is on.
+    return stored && isReturnRoute(stored.split('?')[0]) ? stored : fallback;
   } catch {
     return fallback;
   }

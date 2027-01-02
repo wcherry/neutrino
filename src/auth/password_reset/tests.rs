@@ -382,3 +382,48 @@ fn the_changed_notice_links_to_sign_in() {
     assert!(mail.text.starts_with("Hi,"));
     assert!(mail.text.contains("https://n.test/sign-in"));
 }
+
+// ── what else a reset ends ────────────────────────────────────────────────────
+
+#[actix_web::test]
+async fn a_reset_ends_access_tokens_and_app_passwords() {
+    use crate::auth::access_tokens::service::{tests as made, AccessTokensService};
+    use crate::auth::app_passwords::{api::AppPasswordsApiState, dto::CreateAppPasswordRequest, service::AppPasswordsService};
+    use crate::auth::signup_guard::client_ip::ClientIpSource;
+    use actix_web::{test, web, App};
+
+    let fx = fx();
+    let ada = crate::shared::AuthenticatedUser {
+        user_id: ada_id(&fx),
+        email: "ada@example.com".into(),
+        token: String::new(),
+        is_admin: false,
+    };
+    let app_passwords = Arc::new(AppPasswordsService::new(fx.pool.clone()));
+    let access_tokens = Arc::new(AccessTokensService::new(fx.pool.clone(), 600));
+    app_passwords.create(&ada, CreateAppPasswordRequest { name: "iPhone".into() }).unwrap();
+    access_tokens.create(&ada, made::request(vec![made::scope("calendar:read", "\"*\"")])).unwrap();
+
+    let token = link(&fx);
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(super::api::PasswordResetApiState { resets: Arc::new(fx.svc) }))
+            .app_data(web::Data::new(ClientIpSource::Peer))
+            .app_data(web::Data::new(AppPasswordsApiState { app_passwords: app_passwords.clone() }))
+            .app_data(web::Data::new(access_tokens.clone()))
+            .configure(super::api::configure),
+    )
+    .await;
+    let reset = |password: &str| {
+        test::TestRequest::post()
+            .uri("/password/reset")
+            .set_json(serde_json::json!({ "token": token, "newPassword": password }))
+            .to_request()
+    };
+    assert_eq!(test::call_service(&app, reset("x")).await.status(), 400);
+    assert_eq!(access_tokens.list(&ada).unwrap().len(), 1, "a refused reset ends nothing");
+
+    assert_eq!(test::call_service(&app, reset(NEW)).await.status(), 204);
+    assert!(app_passwords.list(&ada).unwrap().is_empty());
+    assert!(access_tokens.list(&ada).unwrap().is_empty());
+}

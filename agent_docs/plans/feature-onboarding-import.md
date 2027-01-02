@@ -134,6 +134,9 @@ export function buildLocalImportSteps(args: { planned: PlannedFile[]; baseFolder
 ## Component (apps/web/src/components/LocalImport/)
 
 - `useLocalImport(opts)` hook — scan state, destination choice, target folder, quota check, start.
+- Choosing a folder shows `FolderPickNote` first (#330), because the browser then asks to "upload" the
+  files. `showDirectoryPicker()` was considered and not used: some widely used browsers lack it, the
+  browser still asks, and it may refuse a whole home or Downloads folder, which people do import.
 - `<LocalImport />` — the reusable panel the wizard embeds (drop area with "Choose folders" /
   "Choose files", optional "From Google" Takeout card, scan summary with a destination select per
   kind, target folder, quota message, single **Import N files** button in the body, run status /

@@ -14,7 +14,7 @@ import { useEditorExit } from '@/lib/editorReturn';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft, Download, Plus, Trash2, Type, Square, Circle, ChevronDown, Play, Presentation, Copy, AlignLeft, AlignCenter, AlignRight, AlignJustify, Minus, ChevronUp, LayoutTemplate, Zap, Upload, ArrowRight, ArrowUp, ArrowDown, ArrowUpToLine, ArrowDownToLine, ZoomIn, Layers, Sun, RotateCcw, Box, Images, Grid, ChevronsRight, Eraser, Video, Table2, ImageIcon, List, ListOrdered, ArrowUpDown, Network, Pencil, Eye, Palette, PlusSquare, Stamp,
-  Bold, Baseline,
+  Bold, Baseline, Undo2, Redo2,
 } from 'lucide-react';
 import {
   Button,
@@ -346,6 +346,7 @@ export function SlideEditor() {
   const {
     status, meta, presentation, presentationRef, apply: updatePresentation,
     title, setTitle, saveTitle, isTemplate, save, saveState, remoteUsers, showsSlide, canEdit,
+    undo, redo, canUndo, canRedo,
   } = live;
   useFileTitle(title);
 
@@ -506,6 +507,15 @@ export function SlideEditor() {
     showsSlide(currentSlideId);
   }, [selectedSlideIdx, currentSlideId, showsSlide]);
   const selectSlideAt = (idx: number) => setSelectedSlideId(presentationRef.current.slides[idx]?.id ?? null);
+
+  // To the slide the change was made from, so that what it did is seen.
+  const stepHistory = (way: () => string | null) => {
+    const on = way();
+    if (on) setSelectedSlideId(on);
+  };
+  // In a text field the same keys undo the letters just typed, and the dispatcher leaves them to it.
+  useCommand('slides.undo', () => stepHistory(undo));
+  useCommand('slides.redo', () => stepHistory(redo));
 
   const elementKeysLive = !!selectedElementId && !editingElementId;
   useCommand('slides.element.delete', () => { if (selectedElementId) deleteElement(selectedElementId); }, { enabled: elementKeysLive });
@@ -1059,6 +1069,19 @@ export function SlideEditor() {
   // The toolbar as tool groups (U10, lib/editorToolbars.ts), each drawing the dividers it always
   // drew — most only appear for the kind of element selected.
   const toolbarGroups: ToolDef[] = [
+    {
+      id: 'history',
+      joined: true,
+      render: () => (
+        <>
+          <ToolbarGroup>
+            <ToolbarButton onClick={() => stepHistory(undo)} disabled={!canUndo} title="Undo"><Undo2 size={15} /></ToolbarButton>
+            <ToolbarButton onClick={() => stepHistory(redo)} disabled={!canRedo} title="Redo"><Redo2 size={15} /></ToolbarButton>
+          </ToolbarGroup>
+          <ToolbarDivider />
+        </>
+      ),
+    },
     {
       id: 'lines',
       joined: true,
@@ -2082,6 +2105,10 @@ export function SlideEditor() {
           onSendToBack={sendElementToBack}
           onDeleteElement={() => { if (selectedElementId) deleteElement(selectedElementId); }}
           rightPanelTab={openSidePanel}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={() => stepHistory(undo)}
+          onRedo={() => stepHistory(redo)}
           onSelectPanel={(id) => panels.open(id)}
           masterMode={masterMode}
           onToggleMaster={() => { setMasterMode((v) => !v); setSelectedElementId(null); }}

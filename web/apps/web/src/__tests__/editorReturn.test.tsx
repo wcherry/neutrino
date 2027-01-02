@@ -57,11 +57,16 @@ describe('editor back button', () => {
   });
 
   it('treats every editor route as somewhere not to return to', () => {
-    for (const app of ['docs', 'sheets', 'slides', 'notes', 'diagrams', 'drawing', 'photos']) {
+    for (const app of ['docs', 'sheets', 'slides', 'notes', 'diagrams', 'drawing', 'photos', 'lists']) {
       expect(isReturnRoute(`/${app}/editor`)).toBe(false);
       expect(isReturnRoute(`/${app}`)).toBe(true);
     }
     expect(isReturnRoute('/drive')).toBe(true);
     expect(isReturnRoute('/search')).toBe(true);
+  });
+
+  it('ignores an editor route left in storage by an older build', () => {
+    sessionStorage.setItem('neutrino.editorReturn', '/lists/editor?id=l-1');
+    expect(exit('/lists')).toBe('/lists');
   });
 });

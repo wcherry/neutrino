@@ -166,6 +166,9 @@ impl AccessTokensService {
             return Err(ApiError::bad_request("That name is too long"));
         }
         let mut conn = self.conn()?;
+        if let Some(s) = req.scopes.iter().find(|s| s.permission.for_connections_only()) {
+            return Err(ApiError::bad_request(format!("An access token can't be given {}", s.permission)));
+        }
         let scopes = validate_scopes(&mut conn, &user.user_id, req.scopes)?;
         let agent_public_key = match req.agent_public_key.as_deref().map(str::trim) {
             Some(k) if !k.is_empty() => Some(validate_public_key(k)?),
@@ -539,12 +542,12 @@ pub(crate) fn validate_scopes(conn: &mut SqliteConnection, user_id: &str, scopes
 /// reported as not found, whether it doesn't exist or is someone else's.
 fn check_owned(conn: &mut SqliteConnection, user_id: &str, permission: Permission, ids: &[String]) -> Result<(), ApiError> {
     let found: i64 = match permission {
-        Permission::CalendarRead | Permission::CalendarWrite => calendars::table
+        Permission::CalendarRead | Permission::CalendarWrite | Permission::CalendarDelete => calendars::table
             .filter(calendars::user_id.eq(user_id))
             .filter(calendars::id.eq_any(ids))
             .count()
             .get_result(conn),
-        Permission::TasksRead | Permission::TasksWrite => task_lists::table
+        Permission::TasksRead | Permission::TasksWrite | Permission::TasksDelete => task_lists::table
             .filter(task_lists::user_id.eq(user_id))
             .filter(task_lists::id.eq_any(ids))
             .count()
@@ -674,6 +677,17 @@ pub(crate) mod tests {
     }
 
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    #[test]
+    fn a_token_cant_hold_what_only_a_connected_app_can() {
+        let pool = pool();
+        let service = AccessTokensService::new(pool.clone(), 600);
+        let ada = user(&pool, "u1", "ada@example.com");
+        for permission in ["calendar:delete", "tasks:delete"] {
+            let refused = service.create(&ada, request(vec![scope(permission, "\"*\"")]));
+            assert_eq!(refused.err().map(|e| e.status), Some(400), "{permission}");
+        }
+    }
 
     #[test]
     fn a_token_is_shown_once_and_authenticates_with_its_scopes() {

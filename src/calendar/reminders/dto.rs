@@ -24,7 +24,7 @@ pub struct CreateReminderRequest {
     pub linked_task_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Default, Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateReminderRequest {
     pub title: Option<String>,

@@ -1,4 +1,4 @@
-use crate::calendar::reminders::model::{NewReminderRecord, ReminderRecord, UpdateReminderRecord};
+use crate::calendar::reminders::model::{NewReminderRecord, ReminderRecord};
 use crate::schema::reminders;
 use crate::shared::ApiError;
 use diesel::prelude::*;
@@ -121,35 +121,6 @@ impl RemindersRepository {
                     tracing::error!("DB get reminder error: {:?}", e);
                     ApiError::internal("Database error")
                 }
-            })
-    }
-
-    pub fn update(
-        &self,
-        id: &str,
-        user_id: &str,
-        changes: UpdateReminderRecord,
-    ) -> Result<ReminderRecord, ApiError> {
-        let mut conn = self.get_conn()?;
-        let affected = diesel::update(
-            reminders::table.filter(reminders::id.eq(id).and(reminders::user_id.eq(user_id))),
-        )
-        .set(&changes)
-        .execute(&mut conn)
-        .map_err(|e| {
-            tracing::error!("DB update reminder error: {:?}", e);
-            ApiError::internal("Database error")
-        })?;
-        if affected == 0 {
-            return Err(ApiError::not_found("Reminder not found"));
-        }
-        reminders::table
-            .filter(reminders::id.eq(id))
-            .select(ReminderRecord::as_select())
-            .first(&mut conn)
-            .map_err(|e| {
-                tracing::error!("DB get reminder after update error: {:?}", e);
-                ApiError::internal("Database error")
             })
     }
 

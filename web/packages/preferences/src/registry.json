@@ -347,6 +347,19 @@
       "legacyKey": "neutrino:search:syncDisabled"
     },
     {
+      "key": "import.folderNoteDismissed",
+      "type": {
+        "kind": "boolean"
+      },
+      "default": false,
+      "sync": "device",
+      "scopes": [
+        "device"
+      ],
+      "label": "Hide the note shown before choosing a folder to import",
+      "section": "none"
+    },
+    {
       "key": "keyboard.preset",
       "type": {
         "kind": "enum",

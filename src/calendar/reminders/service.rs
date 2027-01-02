@@ -1,4 +1,5 @@
 use crate::calendar::recurrence::{self, Completion};
+use crate::calendar::reminders::following;
 use crate::calendar::reminders::{
     dto::{
         CreateReminderRequest, ListRemindersQuery, ListRemindersResponse,
@@ -112,6 +113,8 @@ impl RemindersService {
             // A new due time is a new reminder as far as delivery goes: without this, one that
             // already fired would never fire again at the time it was moved to.
             notified_at: due_time.map(|_| None),
+            // Another time before the event: worked out again.
+            lead_seconds: due_time.map(|_| None),
             updated_at: Utc::now().naive_utc(),
         };
 
@@ -137,7 +140,28 @@ impl RemindersService {
             }
         }
 
-        let updated = self.repo.update(reminder_id, &user.user_id, changes)?;
+        let completing = changes.completed == Some(true);
+        let updated = self.repo.transaction(|conn| {
+            let mine = || reminders::table.filter(reminders::id.eq(reminder_id).and(reminders::user_id.eq(&user.user_id)));
+            let find = |conn: &mut SqliteConnection| {
+                mine()
+                    .select(ReminderRecord::as_select())
+                    .first(conn)
+                    .optional()?
+                    .ok_or_else(|| ApiError::not_found("Reminder not found"))
+            };
+            let before = find(conn)?;
+            diesel::update(mine()).set(&changes).execute(conn)?;
+            let after = find(conn)?;
+            if completing && !before.completed {
+                if let Some(event) = following::followed(conn, &after)? {
+                    if following::done(conn, &after, &event, changes.updated_at)? {
+                        diesel::update(mine()).set(reminders::completed.eq(false)).execute(conn)?;
+                    }
+                }
+            }
+            find(conn)
+        })?;
         Ok(reminder_to_response(updated))
     }
 }
@@ -256,6 +280,7 @@ fn skip(
                 completed: Some(false),
                 recurrence_rule: Some(Some(rule)),
                 notified_at: Some(None),
+                lead_seconds: None,
                 updated_at: Utc::now().naive_utc(),
             };
             diesel::update(reminders::table.filter(reminders::id.eq(&reminder.id)))

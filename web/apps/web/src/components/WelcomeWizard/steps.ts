@@ -60,7 +60,7 @@ export const STEPS: readonly StepDef[] = [
     label: 'Bring your files',
     heading: 'Bring your files with you',
     intro:
-      'Choose folders from this computer, or bring your Google data. The import runs in the background, so you can carry on or finish while it works.',
+      'Drag in folders from this computer, or bring your Google data. The import runs in the background, so you can carry on or finish while it works.',
     footnote: 'Later: New › Import folders in Drive, or Import in the account menu for Google Takeout.',
   },
   {

@@ -48,8 +48,8 @@ What is missing: an APNs key, a Firebase project, and the code in the apps.
 - **Quiet hours** hold back everything but reminders, whose time the user chose. When they end, the
   held messages are sent together.
 - **Reminders** found more than 12 hours late (the server was down) are not sent. Nor are those of a
-  deleted event or a hidden calendar; the phones do the same. A reminder on a repeating event fires
-  once, at its own time, as it does on the phones.
+  deleted event or a hidden calendar; the phones do the same. A reminder on a repeating event is
+  moved to the next time the event takes place (`recurrence-exceptions.md`).
 - **A browser belongs to whoever signed in on it last.** Signing out removes it, and so does
   anything that ends every session: signing out everywhere, a password reset, a disabled account.
 - **Endpoints are an allow-list.** A push endpoint is a URL the client gives and the server sends

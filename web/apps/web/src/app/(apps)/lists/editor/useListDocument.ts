@@ -100,7 +100,19 @@ function accessToken(): string | null {
   }
 }
 
-export function useListDocument(listId: string | null) {
+/**
+ * When the list's Drive preview may need drawing (`useDocumentPreview`): once it is on screen,
+ * and after each save. `hasPreview` says whether the file has one stored. Only for an editor:
+ * nobody else may store one.
+ */
+export interface ListDocumentEvents {
+  onLoaded?: (doc: ListDocument, hasPreview: boolean) => void;
+  onSaved?: (doc: ListDocument, hasPreview: boolean) => void;
+}
+
+export function useListDocument(listId: string | null, events: ListDocumentEvents = {}) {
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
   const currentUser = useUser();
   const toast = useToast();
   const versionGuard = useContentVersionGuard();
@@ -246,6 +258,7 @@ export function useListDocument(listId: string | null) {
         loadedRef.current = true;
         docRef.current = readList(ydoc, docRef.current);
         setDoc(docRef.current);
+        if (canEditRef.current) eventsRef.current.onLoaded?.(docRef.current, !!meta.coverThumbnailUrl);
       } catch {
         if (!cancelled) setError('Failed to load list');
       } finally {
@@ -400,6 +413,7 @@ export function useListDocument(listId: string | null) {
         snapshotSeqRef.current = seq;
         relayRef.current?.compact(seq);
         if (userId) indexOnSave(userId, { id: listId, type: 'list', title: name, content: extractListText(body) });
+        eventsRef.current.onSaved?.(docRef.current, !!meta.coverThumbnailUrl);
       })
       .catch(async (err) => {
         // Not saved: it is still dirty, so the next edit (or the unmount flush) tries again.

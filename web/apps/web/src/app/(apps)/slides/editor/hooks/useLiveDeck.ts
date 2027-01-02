@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { UndoManager } from 'yjs';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@neutrino/ui';
 import { useUser } from '@neutrino/auth';
@@ -65,6 +66,11 @@ export interface LiveDeckHandle {
    * something the user did, so there is nobody to tell when it isn't allowed.
    */
   apply: (change: (prev: SlidePresentation) => SlidePresentation, quietly?: boolean) => void;
+  /** Take back, or do again, this window's own last change. Returns the slide it was made from. */
+  undo: () => string | null;
+  redo: () => string | null;
+  canUndo: boolean;
+  canRedo: boolean;
   title: string;
   setTitle: (title: string) => void;
   /** Save a changed title now. */
@@ -89,6 +95,8 @@ export function useLiveDeck(slideId: string, renderPreview: () => Promise<Blob |
   const presentationRef = useRef(presentation);
   const deckRef = useRef<LiveDeck | null>(null);
   const onSlideRef = useRef<string | null>(null);
+  const undoRef = useRef<UndoManager | null>(null);
+  const [history, setHistory] = useState({ canUndo: false, canRedo: false });
   /** The file's name, with its extension. */
   const nameRef = useRef('');
   const [title, showTitle] = useState('');
@@ -126,6 +134,14 @@ export function useLiveDeck(slideId: string, renderPreview: () => Promise<Blob |
     onOpen: (deck, file) => {
       const isFirst = !deckRef.current;
       deckRef.current = deck;
+      const steps = deck.history();
+      undoRef.current = steps;
+      const onSteps = () => {
+        if (undoRef.current === steps) setHistory({ canUndo: steps.canUndo(), canRedo: steps.canRedo() });
+      };
+      steps.on('stack-item-added', ({ stackItem }) => { stackItem.meta.set('slide', onSlideRef.current); });
+      for (const event of ['stack-item-added', 'stack-item-popped', 'stack-cleared'] as const) steps.on(event, onSteps);
+      onSteps();
       show(deck);
       if (isFirst && !file.isNew) preview.loaded(firstSlideSignature(presentationRef.current), !!file.meta.coverThumbnailUrl);
     },
@@ -228,8 +244,14 @@ export function useLiveDeck(slideId: string, renderPreview: () => Promise<Blob |
       }
       return;
     }
-    deck.write(next, prev);
+    // What the user didn't do is not for them to undo.
+    deck.write(next, prev, quietly ? 'quiet' : undefined);
   }, [mayEdit]);
+
+  const step = useCallback((way: 'undo' | 'redo'): string | null =>
+    ((mayEdit() && undoRef.current?.[way]()?.meta.get('slide')) || null) as string | null, [mayEdit]);
+  const undo = useCallback(() => step('undo'), [step]);
+  const redo = useCallback(() => step('redo'), [step]);
 
   const showsSlide = useCallback((id: string | null) => {
     if (onSlideRef.current === id) return;
@@ -243,6 +265,7 @@ export function useLiveDeck(slideId: string, renderPreview: () => Promise<Blob |
 
   return {
     status: live.status, meta, presentation, presentationRef, canEdit: live.canEdit, apply,
+    undo, redo, ...history,
     title, setTitle, saveTitle, isTemplate,
     save: live.save, hasUnsaved: live.hasUnsaved, guard: live.guard,
     saveState: live.isOnDevice ? 'device' : live.isSaving ? 'saving' : live.isDirty ? 'unsaved' : 'saved',

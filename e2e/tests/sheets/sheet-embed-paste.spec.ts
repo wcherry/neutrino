@@ -86,7 +86,7 @@ test.describe('Sheet embed paste into doc', () => {
     await createDoc(page);
 
     const editor = page.locator('.ProseMirror');
-    await expect(editor).toBeVisible({ timeout: 10_000 });
+    await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 10_000 });
     await editor.click();
 
     await dispatchSheetPaste(page, 'fake-spreadsheet-id');
@@ -106,7 +106,7 @@ test.describe('Sheet embed paste into doc', () => {
     await createDoc(page);
 
     const editor = page.locator('.ProseMirror');
-    await expect(editor).toBeVisible({ timeout: 10_000 });
+    await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 10_000 });
     await editor.click();
 
     const namedRangeCreated = page.waitForResponse(
@@ -140,7 +140,7 @@ test('a real sheet copy pastes into a doc once, after the choice', async ({ page
   await createDoc(page);
 
   const editor = page.locator('.ProseMirror');
-  await expect(editor).toBeVisible({ timeout: 10_000 });
+  await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 10_000 });
   await editor.click();
 
   const payload = JSON.stringify({

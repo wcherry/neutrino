@@ -15,11 +15,11 @@ use crate::auth::access_tokens::audit::record_token_requests;
 use crate::auth::access_tokens::service::tests::{calendar, exec, pool, scope, user};
 use crate::auth::access_tokens::service::AccessTokensService;
 use crate::calendar::calendars::api::CalendarsApiState;
-use crate::calendar::calendars::service::CalendarsService;
 use crate::calendar::events::api::EventsApiState;
-use crate::calendar::events::attendees::AttendeesRepository;
-use crate::calendar::events::repository::EventsRepository;
-use crate::calendar::events::service::EventsService;
+use crate::calendar::reminders::api::RemindersApiState;
+use crate::calendar::tasks::api::TasksApiState;
+use crate::drive::filesystem::api::FilesystemApiState;
+use crate::drive::permissions::repository::PermissionsRepository;
 use crate::shared::{AuthenticatedUser, DbPool, TokenService};
 
 const CALLBACK: &str = "https://claude.ai/api/mcp/auth_callback";
@@ -143,7 +143,9 @@ fn a_connection_is_approved_only_as_asked_and_only_for_what_can_be_given() {
     assert_eq!(refused(|r| r.resource = Some("https://other.example/mcp".into())), 400);
     assert_eq!(refused(|r| r.scopes = vec![]), 400);
     assert_eq!(refused(|r| r.scopes = vec![scope("calendar:read", r#"["bobs"]"#)]), 400);
-    assert_eq!(refused(|r| r.scopes = vec![scope("calendar:write", "\"*\"")]), 400);
+    assert_eq!(refused(|r| r.scopes = vec![scope("calendar:delete", r#"["bobs"]"#)]), 400);
+    assert_eq!(refused(|r| r.scopes = vec![scope("drive:list", "\"*\"")]), 400);
+    assert_eq!(refused(|r| r.scopes = vec![scope("drive:write", r#"["f"]"#)]), 400);
     assert_eq!(refused(|r| r.scopes = vec![scope("drive:read", r#"["f"]"#)]), 400);
 }
 
@@ -232,19 +234,21 @@ fn a_connection_ends_when_told_when_forgotten_and_with_its_account() {
 
 macro_rules! app {
     ($w:expr) => {{
-        let events = Arc::new(EventsService::new(
-            Arc::new(EventsRepository::new($w.pool.clone())),
-            Arc::new(AttendeesRepository::new($w.pool.clone())),
-        ));
+        let s = super::tools_tests::services(&$w.pool);
         test::init_service(
             ActixApp::new()
                 .app_data(web::Data::new($w.pool.clone()))
                 .app_data(web::Data::new(Arc::new(TokenService::new_with_expiry("secret".into(), 900, 3600))))
                 .app_data(web::Data::new($w.access_tokens.clone()))
                 .app_data(web::Data::new($w.connector.clone()))
-                .app_data(web::Data::new(EventsApiState { events_service: events }))
-                .app_data(web::Data::new(CalendarsApiState {
-                    calendars_service: Arc::new(CalendarsService::new($w.pool.clone())),
+                .app_data(web::Data::new(EventsApiState { events_service: s.events }))
+                .app_data(web::Data::new(CalendarsApiState { calendars_service: s.calendars }))
+                .app_data(web::Data::new(TasksApiState { tasks_service: s.tasks }))
+                .app_data(web::Data::new(RemindersApiState { reminders_service: s.reminders }))
+                .app_data(web::Data::new(FilesystemApiState {
+                    filesystem_service: s.files,
+                    filesystem_repo: s.files_repo,
+                    permissions_repo: Arc::new(PermissionsRepository::new($w.pool.clone())),
                 }))
                 .configure(super::oauth::configure)
                 .service(
