@@ -41,7 +41,6 @@
     "@neutrino/api-themes": "workspace:*",
     "@neutrino/atlas": "workspace:*",
     "@neutrino/auth": "workspace:*",
-    "@neutrino/collab-core": "workspace:*",
     "@neutrino/commands": "workspace:*",
     "@neutrino/e2e-crypto": "workspace:*",
     "@neutrino/hooks": "workspace:*",

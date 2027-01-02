@@ -21,7 +21,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
-import { readVarint, encodeMessage } from '@neutrino/collab-core';
+import { readVarint, encodeMessage } from '@/lib/varint';
 import { refreshTokensOnce, openSocket } from '@neutrino/api-core';
 
 /** Message type for the file-updated signal (`1` is awareness, as elsewhere). */

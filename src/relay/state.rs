@@ -3,15 +3,13 @@
 use dashmap::DashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::drive::permissions::service::PermissionsService;
 use crate::drive::storage::native_types::{DIAGRAM, DOCX, DOTX, LIST, POTX, PPTX, XLSX, XLTX};
 use crate::drive::storage::service::StorageService;
-use crate::shared::live_access::FileAccess;
 use crate::shared::ApiError;
-
-pub use crate::shared::live_access::Access;
 
 /// A message for every socket on a file but the one that sent it.
 #[derive(Clone, Debug)]
@@ -86,20 +84,54 @@ const RELAYED_MIME_TYPES: &[&str] = &[
 /// Answers "may this user use the relay for this file, and how?" from Drive's own rules, so
 /// sharing and unsharing a file governs its live channel exactly as it governs its body.
 pub struct RelayAccess {
-    files: FileAccess,
+    permissions: Arc<PermissionsService>,
+    storage: Arc<StorageService>,
+    /// How often an open socket re-reads the caller's access, so unsharing a file closes the live
+    /// channel too.
+    pub recheck: Duration,
+    /// A write also re-reads it when the last check is older than this.
+    pub write_recheck: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+}
+
+/// Writing matches the autosave endpoint: owners and editors. Everyone else who can open the
+/// file follows along read-only.
+fn access_for_role(role: &str) -> Access {
+    match role {
+        "owner" | "editor" => Access::Write,
+        _ => Access::Read,
+    }
 }
 
 impl RelayAccess {
     pub fn new(permissions: Arc<PermissionsService>, storage: Arc<StorageService>) -> Self {
         RelayAccess {
-            files: FileAccess::new(permissions, storage),
+            permissions,
+            storage,
+            recheck: Duration::from_secs(60),
+            write_recheck: Duration::from_secs(5),
         }
     }
 
-    /// `FileAccess::check`, for the kinds the relay serves.
+    /// `Ok(None)` when the file does not exist, is in the trash, is of a kind the relay does not
+    /// serve, or the user has no access to it. `Err` when the question could not be answered: that
+    /// is not a refusal.
     pub fn check(&self, user_id: &str, file_id: &str) -> Result<Option<Access>, ApiError> {
-        self.files
-            .check_kind(user_id, file_id, |mime| RELAYED_MIME_TYPES.contains(&mime))
+        let Some(file) = self.storage.find_file_any_user(file_id)? else {
+            return Ok(None);
+        };
+        if file.deleted_at.is_some() || !RELAYED_MIME_TYPES.contains(&file.mime_type.as_str()) {
+            return Ok(None);
+        }
+        let role = self
+            .permissions
+            .get_effective_role(user_id, "file", file_id)?;
+        Ok(role.as_deref().map(access_for_role))
     }
 }
 

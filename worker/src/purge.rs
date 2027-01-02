@@ -138,9 +138,7 @@ const USER_OWNED_TABLES: &[(&str, &str)] = &[
 // is what `docs` did between migration 00114 dropping the table and its removal
 // from this list.
 const FILE_SCOPED_TABLES: &[&str] = &[
-    "doc_yjs_state",
     "notes",
-    "diagram_yjs_state",
     "relay_updates",
     "relay_heads",
     "diagram_comments",

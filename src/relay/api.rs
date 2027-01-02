@@ -2,7 +2,7 @@ use actix_web::{HttpRequest, HttpResponse, get, web};
 use actix_ws::{AggregatedMessage, CloseCode, CloseReason, Session};
 use futures_util::StreamExt;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::broadcast::error::RecvError;
 use tracing::warn;
 
@@ -13,11 +13,6 @@ use crate::relay::protocol::{
 use crate::relay::repository::{Catchup, RelayRepository, Started};
 use crate::relay::state::{Access, Broadcast, RelayAccess, RelayState, Room};
 use crate::shared::TokenService;
-
-/// How often an open socket re-reads the caller's access, so unsharing a file closes the live
-/// channel too. A write also re-reads it when the last check is older than `WRITE_RECHECK`.
-const ACCESS_RECHECK: Duration = Duration::from_secs(60);
-const WRITE_RECHECK: Duration = Duration::from_secs(5);
 
 fn unauthorized(message: &str) -> HttpResponse {
     HttpResponse::Unauthorized().json(serde_json::json!({
@@ -131,7 +126,7 @@ impl Connection {
             .max_frame_size(2 * 1024 * 1024)
             .aggregate_continuations()
             .max_continuation_size(2 * 1024 * 1024);
-        let mut recheck = tokio::time::interval(ACCESS_RECHECK);
+        let mut recheck = tokio::time::interval(self.checker.recheck);
         recheck.tick().await; // the first tick is immediate; access was just checked
 
         let end = loop {
@@ -474,7 +469,7 @@ impl Connection {
     }
 
     async fn may_write(&mut self) -> Result<bool, End> {
-        if self.checked_at.elapsed() >= WRITE_RECHECK {
+        if self.checked_at.elapsed() >= self.checker.write_recheck {
             self.recheck().await?;
         }
         Ok(self.access == Access::Write)
