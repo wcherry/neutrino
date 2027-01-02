@@ -71,7 +71,7 @@ separately, because they leak content regardless of how well keys are protected:
   The web app now uses the encrypted relay instead; removing the old sockets and tables is the last
   part of #382.
 - **The cover thumbnail is an unencrypted preview** of files whose bytes are ciphertext, until every
-  client seals it (`sealed-thumbnails.md`). Since
+  client seals it; the web app does (`sealed-thumbnails.md`). Since
   issue #175 it is a blob in the file store (`<user>/<file>/.thumb`) served from
   `GET /api/v1/drive/files/{id}/thumbnail` rather than base64 in the `files` row, which moved
   where the plaintext sits without changing that it is plaintext.

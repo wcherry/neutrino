@@ -56,8 +56,9 @@ export default function PrivacyPage() {
       </p>
       <p>
         <strong>Preview pictures are an exception for now.</strong> The small picture that Drive and
-        Photos show for a file is stored in a form we can read. We are changing this so that it is
-        end-to-end encrypted with the file it belongs to.
+        Photos show for a file is now end-to-end encrypted with the file it belongs to, but only when
+        the web app or an up-to-date app made it. We can read the ones older apps made until you
+        next use the web app, which encrypts them.
       </p>
       <p>
         <strong>The people in your photos</strong> are found on your own device, if you ask Photos to. Who is in which

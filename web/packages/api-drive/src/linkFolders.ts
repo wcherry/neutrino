@@ -16,7 +16,7 @@
  */
 
 import { BASE_URL, request } from '@neutrino/api-core';
-import { encryptionApi, openFileKey, sealBytes, sharingApi } from './client';
+import { encryptionApi, openFileKey, sealBytes, sealThumbnailB64, sharingApi } from './client';
 import { readThumbnail } from './thumbnails';
 import { generateThumbnailIfImage } from './encryptedWrites';
 import type {
@@ -185,7 +185,7 @@ export async function uploadToLinkFolder(
   form.append('mime_type', mimeType);
   form.append('encrypted_file_key', encryptFileKey(dek, fromBase64url(owner.publicKey)));
   form.append('key_version', String(owner.keyVersion));
-  if (thumbnailB64) form.append('thumbnail_b64', thumbnailB64);
+  if (thumbnailB64) form.append('thumbnail_b64', await sealThumbnailB64(thumbnailB64, dek));
   form.append(
     'file',
     new File([new Blob([cipher.buffer as ArrayBuffer])], file.name, {

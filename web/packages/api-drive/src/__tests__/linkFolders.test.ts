@@ -19,6 +19,8 @@ vi.mock('@neutrino/api-core', () => ({
 }));
 
 vi.mock('@neutrino/e2e-crypto', () => ({
+  sealThumbnail: (image: Uint8Array) => image,
+  toBase64: (bytes: Uint8Array) => `sealed(${new TextDecoder().decode(bytes)})`,
   initSodium: () => Promise.resolve(),
   generateFileKey: () => new Uint8Array(32).fill(9),
   // Seals record who they were sealed to, so the assertions can read it back.
@@ -34,7 +36,7 @@ vi.mock('@neutrino/e2e-crypto', () => ({
 
 vi.mock('@neutrino/utils', () => ({
   videoMimeType: () => null,
-  generateThumbnail: () => Promise.resolve('thumb-b64'),
+  generateThumbnail: () => Promise.resolve(btoa('thumb')),
   generateVideoThumbnail: () => Promise.resolve(null),
   measurePhase: <T,>(_n: string, fn: () => Promise<T>) => fn(),
   measurePhaseSync: <T,>(_n: string, fn: () => T) => fn(),
@@ -133,7 +135,7 @@ describe('uploadToLinkFolder', () => {
     });
     await uploadToLinkFolder(session, 'sub', new File(['png'], 'photo.png', { type: 'image/png' }));
     const upload = calls().find((c) => c[0] === '/api/v1/share/folder/upload')!;
-    expect((upload[1]!.body as FormData).get('thumbnail_b64')).toBe('thumb-b64');
+    expect((upload[1]!.body as FormData).get('thumbnail_b64')).toBe('sealed(thumb)');
   });
 
   it('refuses before uploading when the owner has no key to seal to', async () => {
