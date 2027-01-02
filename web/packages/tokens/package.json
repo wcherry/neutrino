@@ -2,6 +2,7 @@
   "name": "@neutrino/tokens",
   "version": "0.0.1",
   "private": true,
+  "sideEffects": ["**/*.css"],
   "main": "./src/index.css",
   "exports": {
     ".": "./src/index.css",

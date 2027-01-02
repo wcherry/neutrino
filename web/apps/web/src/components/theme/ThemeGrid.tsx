@@ -1,15 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
+import React, { useState, useRef } from 'react';
 import { MoreVertical, Plus } from 'lucide-react';
 import { AlertDialog, useToast } from '@neutrino/ui';
 import { themesApi, type CustomTheme, type ThemeColorScheme } from '@neutrino/api-themes';
 import { useTheme, type ThemeChoice } from '@/providers/ThemeProvider';
 import { useCustomThemes } from '@/providers/CustomThemesProvider';
-import { ThemeEditorModal } from './ThemeEditorModal';
 import { ThemeContextMenu } from './ThemeContextMenu';
 import { BUILTIN_THEME_TOKENS } from './builtinThemeTokens';
 import styles from './ThemeGrid.module.css';
+
+const ThemeEditorModal = dynamic(() => import('./ThemeEditorModal').then((m) => m.ThemeEditorModal), { ssr: false });
 
 // ---------------------------------------------------------------------------
 // Built-in presets — moved here from settings/page.tsx & profile/page.tsx's
@@ -72,6 +74,9 @@ export function ThemeGrid({ onSelect }: ThemeGridProps) {
   const { success: toastSuccess, error: toastError } = useToast();
 
   const [editorOpen, setEditorOpen] = useState(false);
+  // Its code loads the first time it opens; it stays mounted after, for the closing animation.
+  const editorUsed = useRef(false);
+  if (editorOpen) editorUsed.current = true;
   const [editorMode, setEditorMode] = useState<'create' | 'edit'>('create');
   const [editingTheme, setEditingTheme] = useState<CustomTheme | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<CustomTheme | null>(null);
@@ -274,14 +279,16 @@ export function ThemeGrid({ onSelect }: ThemeGridProps) {
         />
       )}
 
-      <ThemeEditorModal
-        open={editorOpen}
-        mode={editorMode}
-        theme={editingTheme}
-        onClose={() => setEditorOpen(false)}
-        onSaved={() => { void refetch(); }}
-        onDelete={(themeId) => { void afterDelete(themeId); }}
-      />
+      {editorUsed.current && (
+        <ThemeEditorModal
+          open={editorOpen}
+          mode={editorMode}
+          theme={editingTheme}
+          onClose={() => setEditorOpen(false)}
+          onSaved={() => { void refetch(); }}
+          onDelete={(themeId) => { void afterDelete(themeId); }}
+        />
+      )}
 
       <AlertDialog
         open={!!deleteTarget}

@@ -201,7 +201,7 @@ describe('ThemeGrid', () => {
   it('clicking the "Create custom theme" card opens the editor in create mode', async () => {
     renderGrid();
     await userEvent.click(screen.getByText(/create custom theme/i));
-    const modal = screen.getByTestId('theme-editor-modal');
+    const modal = await screen.findByTestId('theme-editor-modal');
     expect(modal.dataset.open).toBe('true');
     expect(modal.dataset.mode).toBe('create');
   });
@@ -291,6 +291,10 @@ describe('ThemeGrid', () => {
     mockUseCustomThemes.mockReturnValue({ themes: [ownedPrivateTheme], loaded: true, refetch: mockRefetch });
     mockUseTheme.mockReturnValue({ theme: `custom-${ownedPrivateTheme.id}` });
     const { onSelect } = renderGrid();
+    // The editor's code loads when it is first opened.
+    await openMenuFor(ownedPrivateTheme.name);
+    await userEvent.click(screen.getByRole('menuitem', { name: /edit/i }));
+    await screen.findByTestId('theme-editor-modal');
     const { onDelete } = editorModalProps.mock.lastCall![0] as { onDelete: (id: string) => void };
     onDelete(ownedPrivateTheme.id);
     expect(onSelect).toHaveBeenCalledWith('system');
