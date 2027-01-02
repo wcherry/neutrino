@@ -34,7 +34,8 @@ import { pptxBytes } from '@/app/(apps)/slides/editor/pptxExport';
 import { SLIDE_STARTER_TEMPLATES } from '@/app/(apps)/slides/editor/slideStarterTemplates';
 import type { SlidePresentation, TextElement } from '@/app/(apps)/slides/editor/slideEditorTypes';
 import { filesystemApi } from '@/lib/api';
-import { looksLikeOoxml, readLiveState, readNeutrinoModel } from '@/lib/ooxmlContainer';
+import { looksLikeOoxml, packNeutrinoModel, readLiveState, readNeutrinoModel } from '@/lib/ooxmlContainer';
+import { readPptx } from '@/lib/ooxml/pptx/read';
 import { readPackageKind, setPackageKind } from '@/lib/ooxml/packageKind';
 
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
@@ -61,7 +62,7 @@ const say = (text: string, slide = 0) => (d: SlidePresentation) =>
   ({ ...d, slides: d.slides.map((s, i) => (i === slide ? { ...s, notes: text } : s)) });
 const edit = (e: Editor, change: (d: SlidePresentation) => SlidePresentation) => act(() => e.result.current.apply(change));
 const save = (e: Editor) => act(() => e.result.current.save());
-const stored = async () => JSON.parse((await readNeutrinoModel(lastWrite().bytes, 'slides'))!) as SlidePresentation;
+const stored = () => readPptx(lastWrite().bytes);
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -164,7 +165,7 @@ describe('opening a presentation', () => {
 });
 
 describe('saving a presentation', () => {
-  it('writes PowerPoint slides, the model and the live state, all encrypted', async () => {
+  it('writes PowerPoint slides and the live state, all encrypted', async () => {
     const e = await open();
     edit(e, say('Breathe'));
     expect(e.result.current.saveState).toBe('unsaved');
@@ -219,7 +220,7 @@ describe('saving a presentation', () => {
     expect(closing()).toBe(false);
   });
 
-  it('keeps a template a template, with its model', async () => {
+  it('keeps a template a template', async () => {
     Object.assign(server, { name: 'Pitch.potx', mime: POTX_MIME, bytes: seal(await packDeck(DECK, 'template')) });
     const e = await open();
     expect(e.result.current.isTemplate).toBe(true);
@@ -231,7 +232,7 @@ describe('saving a presentation', () => {
     expect((await stored()).slides[0].notes).toBe('x');
     // A presentation made from it is the whole deck too, not only what PowerPoint's part of it holds.
     const copy = await setPackageKind(lastWrite().bytes, 'slides', 'document');
-    expect(JSON.parse((await readNeutrinoModel(copy, 'slides'))!).slides[0].notes).toBe('x');
+    expect((await readPptx(copy)).slides[0].notes).toBe('x');
   });
 
   it('renames with the extension on, also when left before the title was saved', async () => {
@@ -248,6 +249,20 @@ describe('saving a presentation', () => {
     act(() => e.result.current.setTitle('Series A'));
     e.unmount();
     expect(filesystemApi.updateFile).toHaveBeenLastCalledWith(server.id, { name: 'Series A.pptx' });
+  });
+});
+
+describe('a deck saved when the slides held only part of it', () => {
+  const plainer = () => packDeck({ ...DECK, slides: DECK.slides.map((slide) => ({ ...slide, elements: [], notes: '' })) });
+
+  it('opens complete, and is stored without the second copy by its next save', async () => {
+    server.bytes = seal(await packNeutrinoModel(await plainer(), 'slides', JSON.stringify(DECK)));
+    const e = await open();
+    expect(deck(e)).toEqual(DECK);
+    edit(e, say('x'));
+    await save(e);
+    expect(await readNeutrinoModel(lastWrite().bytes, 'slides')).toBeNull();
+    expect(await stored()).toEqual(say('x')(DECK));
   });
 });
 
